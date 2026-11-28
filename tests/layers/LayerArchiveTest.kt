@@ -13,13 +13,14 @@ class LayerArchiveTest {
   val c=InstrumentationRegistry.getInstrumentation().targetContext
   val original=c.assets.open("test-calibration.glb").use{it.readBytes()}
   val file=ModelFiles.install(c,original.inputStream())
-  val state=JSONObject("""{"schema":1,"effects":{"0":"cloth","1":"metal"},"hiddenLayers":[1],"hiddenNodes":[2],"layerStrengths":{"0":0.25,"1":0.9}}""")
+  val state=JSONObject("""{"schema":1,"effects":{"0":"cloth","1":"metal"},"hiddenLayers":[1],"hiddenNodes":[0],"soloNode":0,"layerStrengths":{"0":0.25,"1":0.9}}""")
   val out=ByteArrayOutputStream()
   ProjectArchive.write(ProjectArchive.Snapshot(file,"分层测试.glb",state),out)
   val restored=ProjectArchive.read(c,out.toByteArray().inputStream())
   assertArrayEquals(original,restored.file.readBytes())
   assertEquals(1,restored.state.getJSONArray("hiddenLayers").getInt(0))
-  assertEquals(2,restored.state.getJSONArray("hiddenNodes").getInt(0))
+  assertEquals(0,restored.state.getJSONArray("hiddenNodes").getInt(0))
+  assertEquals(0,restored.state.getInt("soloNode"))
   assertEquals(.25,restored.state.getJSONObject("layerStrengths").getDouble("0"),.000001)
   assertEquals(.9,restored.state.getJSONObject("layerStrengths").getDouble("1"),.000001)
   assertEquals("cloth",restored.state.getJSONObject("effects").getString("0"))
@@ -28,6 +29,7 @@ class LayerArchiveTest {
   val legacy=ProjectArchive.normalize(JSONObject("""{"schema":1,"effects":{"0":"skin"}}"""))
   assertEquals(0,legacy.getJSONArray("hiddenLayers").length())
   assertEquals(0,legacy.getJSONArray("hiddenNodes").length())
+  assertEquals(-1,legacy.getInt("soloNode"))
   assertEquals(0,legacy.getJSONObject("layerStrengths").length())
   for(json in listOf(
    """{"schema":1,"hiddenLayers":[-1]}""",
@@ -47,6 +49,7 @@ class LayerArchiveTest {
   assertEquals(setOf(1,3),tree.descendants(1))
   assertEquals(setOf(1,0),tree.ancestors(3))
   assertEquals(setOf(2),tree.isolate(1))
+  assertArrayEquals(booleanArrayOf(false,true,false,true),tree.visible(emptySet(),1))
   ModelHierarchy.renameNodes(doc)
   assertEquals("Starling_node_3",doc.getJSONArray("nodes").getJSONObject(3).getString("name"))
   assertEquals("夹爪",tree.nodes[3].name)
