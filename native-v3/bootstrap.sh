@@ -2664,7 +2664,7 @@ class MainActivity : Activity() {
   if(manual)status.text="保真恢复版：资源更新暂缓，程序更新正常"
  }
  override fun onResume() { super.onResume(); active=true; frames.postFrameCallback(ticker); if(initialized){if(!pausedResources)sync();appUpdates.start()} }
- override fun onPause() { saveLocalProject();active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
+ override fun onPause() { saveLocalProject();sceneMotionLast=0L;active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
 }
 EOF
 mkdir -p app/src/main/res/xml
