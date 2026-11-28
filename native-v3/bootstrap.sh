@@ -1654,7 +1654,7 @@ class MainActivity : Activity() {
   if(modelBusy()){showBusyModelNotice();return}
   val mode=StudioAssets.originalMode(this,preferred)
   if(mode==null){showAssetRecovery("原角色素材尚未恢复");return}
-  if(selected==mode&&loadedModelFile!=null&&viewer.asset!=null&&candidateMode==0)return
+  if(selected==mode&&loadedModelFile!=null&&viewer.asset!=null&&candidateMode==0&&!diagnostic&&!eyeActive)return
   val baseline=if(selected=="imported")projectPrefs.getBoolean("builtInSourceBaseline",false) else sourceBaseline
   modelSwitch=ModelSwitch(currentModelSelection(),null)
   leaveLocalProject()
@@ -1683,9 +1683,7 @@ class MainActivity : Activity() {
   }
   modelSwitch=ModelSwitch(previous,savedName)
   selectLocalModel(file,state)
-  if(load(file)){
-   projectPrefs.edit().putString("lastModel",file.name).apply()
-  }else failModelSwitch(status.text.toString())
+  if(!load(file))failModelSwitch(status.text.toString())
  }
  private fun openLibraryModel(file:File,restoring:Boolean=false){
   if(!restoring&&selected=="imported"&&loadedModelFile==file&&viewer.asset!=null)return
@@ -1737,15 +1735,18 @@ class MainActivity : Activity() {
   val attempt=modelSwitch
   modelSwitch=null
   val failedMode=selected
-  val failedName=importedFile?.let(::localModelName)
+  val failedFile=importedFile
+  val failedName=failedFile?.let(::localModelName)
   val cause=reason.removePrefix("加载失败：").removePrefix("内置模型加载失败：")
-  if(restoring||failedMode=="imported")projectPrefs.edit().remove("lastModel").apply()
+  if(restoring||failedFile!=null&&projectPrefs.getString("lastModel",null)==failedFile.name){
+   projectPrefs.edit().remove("lastModel").apply()
+  }
   discardLoadedModel()
   val previous=attempt?.previous
   val restored=when{
    previous?.mode=="imported"->{
     selectLocalModel(previous.file)
-    load(previous.file).also{if(it)projectPrefs.edit().putString("lastModel",previous.file.name).apply()}
+    load(previous.file)
    }
    previous!=null->{
     if(failedMode=="imported")restoreOriginalLook()
