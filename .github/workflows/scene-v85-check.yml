@@ -1,0 +1,35 @@
+name: Starling integrated scene compile check
+on:
+  push:
+    branches: [scene-singularity-v85]
+  pull_request:
+    branches: [main]
+    paths: ['native-v3/bootstrap.sh', '.github/workflows/scene-v85-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: scene-v85-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Generate original workbench source
+        run: bash native-v3/bootstrap.sh
+      - name: Compile arm64 debug APK
+        run: gradle -p native-v3 :app:assembleDebug --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: starling-integrated-scene-debug
+          path: native-v3/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
