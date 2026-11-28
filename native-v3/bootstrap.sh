@@ -27,8 +27,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 85
-  versionName '8.3'
+  versionCode 86
+  versionName '8.4'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -907,7 +907,7 @@ class MainActivity : Activity() {
      if(name=="reference.png")android.webkit.WebResourceResponse("image/png",null,StudioAssets.file(this@MainActivity,name).inputStream())
      else {
       val original=StudioAssets.file(this@MainActivity,"viewer.html").readText()
-      val ui=original.substringBefore("<script").replace("V2.3","V8.3").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
+      val ui=original.substringBefore("<script").replace("V2.3","V8.4").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
       val script=assets.open("studio-controls.js").bufferedReader().use{it.readText()}
       val html=ui+"<style>html,body,canvas{background:transparent!important}body.compare canvas{margin-left:43%;width:57%}</style><script>"+script+"</script></body></html>"
       android.webkit.WebResourceResponse("text/html","UTF-8",java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
@@ -950,34 +950,26 @@ class MainActivity : Activity() {
   web.visibility=android.view.View.GONE
   if(standaloneBar==null){
    val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(25,32,43));setPadding(8,8,8,8)}
-   val scroll=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false}
-   val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-   fun action(label:String,fn:()->Unit){
-    actions.addView(Button(this).apply{text=label;isAllCaps=false;setOnClickListener{
-     if(!loading&&!candidateImporting&&!exportBusy&&!modelPickerOpen&&!eyePreparing)fn()
-     else Toast.makeText(this@MainActivity,"请先完成当前操作",Toast.LENGTH_SHORT).show()
-    }})
+   fun row():LinearLayout=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;panel.addView(this,LinearLayout.LayoutParams(-1,-2))}
+   fun action(target:LinearLayout,label:String,primary:Boolean=false,fn:()->Unit){
+    target.addView(Button(this).apply{
+     text=label;isAllCaps=false;textSize=12f;minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0;setPadding(4,9,4,9)
+     setTextColor(Color.WHITE)
+     if(primary)backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(45,104,191))
+     setOnClickListener{if(!loading&&!candidateImporting&&!exportBusy&&!modelPickerOpen&&!eyePreparing)fn()
+     else Toast.makeText(this@MainActivity,"请先完成当前操作",Toast.LENGTH_SHORT).show()}
+    },LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(2,2,2,2)})
    }
-   action("导入 GLB"){Controls().send("modelImport","{}")}
-   action("模型库"){showModelLibrary()}
-   action("几何层"){showGeometryLayers()}
-   action("材质层"){showLocalLayers()}
-   action("渲染设置"){showLocalRenderSettings()}
-   action("保存工程"){saveLocalProject();status.text="当前模型工程已保存"}
-   action("导出工程"){beginProjectExport()}
-   action("导入工程"){beginProjectImport()}
-   action("渲染图片"){chooseExport()}
-   action("导出 GLB"){beginModelExport()}
-   action("最高画质"){if(viewer.asset!=null)maximumPreset() else status.text="请先导入模型"}
-   action("正面"){yaw=0f;pitch=0f;spinning=false;applyTransform()}
-   action("侧面"){yaw=90f;pitch=0f;spinning=false;applyTransform()}
-   action("背面"){yaw=180f;pitch=0f;spinning=false;applyTransform()}
-   action("放大"){zoom=(zoom*1.15f).coerceAtMost(2.5f);applyTransform()}
-   action("缩小"){zoom=(zoom/1.15f).coerceAtLeast(.3f);applyTransform()}
-   action("旋转"){spinning=!spinning;status.text=if(spinning)"自动旋转" else "已停止旋转"}
-   action("恢复原角色"){showAssetRecovery("原角色素材尚未恢复")}
-   action("检查更新"){appUpdates.check(true)}
-   scroll.addView(actions);panel.addView(scroll,LinearLayout.LayoutParams(-1,-2))
+   val files=row()
+   action(files,"导入模型",true){Controls().send("modelImport","{}")}
+   action(files,"导出模型",true){beginModelExport()}
+   action(files,"模型库"){showModelLibrary()}
+   action(files,"设置"){showStandaloneSettings()}
+   val tools=row()
+   action(tools,"几何层"){showGeometryLayers()}
+   action(tools,"材质层"){showLocalLayers()}
+   action(tools,"最高画质"){if(viewer.asset!=null)maximumPreset() else status.text="请先导入模型"}
+   action(tools,"渲染图片"){chooseExport()}
    status.setTextColor(Color.WHITE);status.setPadding(8,6,8,8);status.maxLines=3
    panel.addView(status,LinearLayout.LayoutParams(-1,-2))
    (surface.parent as FrameLayout).addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
@@ -997,6 +989,26 @@ class MainActivity : Activity() {
   status.text="本地模型模式 · 可直接导入 GLB，无需恢复原角色"
   if(viewer.asset==null)resumeLocalProject()
   if(active)appUpdates.start()
+ }
+ private fun showStandaloneSettings(){
+  val categories=arrayOf("模型与工程","画质与灯光","几何与材质","视角与构图","输出与备份","系统与更新")
+  android.app.AlertDialog.Builder(this).setTitle("设置").setItems(categories){_,i->
+   if(loading||candidateImporting||exportBusy||modelPickerOpen||eyePreparing)return@setItems
+   when(i){
+    0->standaloneMenu("模型与工程",arrayOf("导入模型 GLB","模型库","导入完整工程 ZIP","保存当前工程","恢复原角色")){n->when(n){0->Controls().send("modelImport","{}");1->showModelLibrary();2->beginProjectImport();3->{saveLocalProject();status.text="当前模型工程已保存"};4->showAssetRecovery("原角色素材尚未恢复")}}
+    1->showLocalRenderSettings()
+    2->standaloneMenu("几何与材质",arrayOf("几何部件树","材质层与效果")){n->if(n==0)showGeometryLayers()else showLocalLayers()}
+    3->standaloneMenu("视角与构图",arrayOf("正面","侧面","背面","放大","缩小","自动旋转 / 停止","复位")){n->
+     when(n){0,1,2->{yaw=n*90f;pitch=0f;spinning=false};3->zoom=(zoom*1.15f).coerceAtMost(2.5f);4->zoom=(zoom/1.15f).coerceAtLeast(.3f);5->spinning=!spinning;6->{yaw=0f;pitch=0f;zoom=1f;panX=0f;panY=0f;spinning=false}}
+     applyTransform();saveLocalProject()
+    }
+    4->standaloneMenu("输出与备份",arrayOf("导出模型 GLB","导出完整工程 ZIP","渲染图片")){n->when(n){0->beginModelExport();1->beginProjectExport();2->chooseExport()}}
+    5->standaloneMenu("系统与更新",arrayOf("检查更新","恢复原角色素材")){n->if(n==0)appUpdates.check(true)else showAssetRecovery("原角色素材尚未恢复")}
+   }
+  }.setNegativeButton("关闭",null).show()
+ }
+ private fun standaloneMenu(title:String,items:Array<String>,fn:(Int)->Unit){
+  android.app.AlertDialog.Builder(this).setTitle(title).setItems(items){_,i->if(!loading&&!candidateImporting&&!exportBusy&&!modelPickerOpen&&!eyePreparing)fn(i)}.setNegativeButton("关闭",null).show()
  }
  private fun hideStandaloneControls(){
   standaloneBar?.let{panel->panel.removeView(status);(panel.parent as? android.view.ViewGroup)?.removeView(panel)}
@@ -3281,6 +3293,100 @@ const exportButton=document.createElement('button');exportButton.textContent='�
 const uvButton=document.createElement('button');uvButton.style.margin='4px';uvButton.disabled=true;window.studioUvProbe=on=>{uvButton.textContent=on?'UV 对照 B · 点击回到 A':'UV 对照 A · 点击切换 B'};studioUvProbe(false);uvButton.onclick=()=>send('uvProbe');$('check').insertAdjacentElement('afterend',uvButton);
 const uvAutoButton=document.createElement('button');uvAutoButton.textContent='自动 UV 一致性检测';uvAutoButton.style.margin='4px';uvAutoButton.disabled=true;uvAutoButton.onclick=()=>send('uvAuto');$('check').insertAdjacentElement('afterend',uvAutoButton);
 const diag=document.createElement('button');diag.textContent='纹理诊断';diag.style.margin='4px';diag.onclick=()=>send('diagnose');$('check').insertAdjacentElement('afterend',diag);
+
+/* V8.4: reorganize original DOM nodes, preserving IDs, listeners and runtime state. */
+function organizeWorkbench(){
+ const panel=$('panel'),footer=document.querySelector('footer'),header=document.querySelector('header');
+ const style=document.createElement('style');style.textContent=`
+ header{left:12px;right:12px;top:8px}
+ header b{font-size:14px;letter-spacing:.2px}header small{display:none}
+ #settings{position:static;margin:0!important}
+ #studioQuick{position:absolute;top:32px;left:10px;right:10px;z-index:7;display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:6px;pointer-events:none}
+ #studioQuick button,#studioBottom button{margin:0!important;padding:10px 5px;min-height:40px;font-size:12px;white-space:nowrap;border-radius:9px}
+ #studioQuick button.primary{background:#285cab;border-color:#6090d9;font-weight:650}
+ #studioQuick button:last-child{min-width:42px}
+ #studioQuick button:active,#studioBottom button:active{background:#547bb5}
+ footer{bottom:8px;left:10px;right:10px;z-index:5}
+ #studioBottom{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;pointer-events:none}
+ #modelinfo,#status{margin:3px 0;font-size:11px;line-height:1.3;max-height:2.6em;overflow:hidden;text-shadow:0 1px 3px #000;pointer-events:none}
+ #panel{top:80px;bottom:82px;right:10px;max-height:none;overflow:hidden;width:min(390px,calc(100vw - 20px));padding:10px;z-index:9;background:#171f2bf9;box-shadow:0 12px 40px #0007}
+ #studioSettingHead{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+ #studioSettingHead strong{font-size:16px}#studioSettingHead button{margin:0;padding:6px 11px}
+ #studioTabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:8px}
+ #studioTabs button{margin:0!important;padding:8px 2px;min-height:36px;white-space:nowrap;font-size:11px;border-radius:7px}
+ #studioTabs button[aria-selected="true"]{background:#345b92;border-color:#80a7e0}
+ #studioSections{height:calc(100% - 112px);overflow-y:auto;overscroll-behavior:contain;padding:0 2px 12px}
+ #studioSections section[hidden]{display:none!important}
+ #studioSections h3{font-size:13px;color:#b9d3f6;margin:12px 0 6px}
+ #studioSections h3:first-child{margin-top:3px}
+ #studioSections .studioGroup{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:4px 0 11px}
+ #studioSections .studioGroup button{margin:0!important;padding:10px 7px;min-height:42px;text-align:left;font-size:12px;white-space:normal;overflow-wrap:anywhere;border-radius:8px;line-height:1.35}
+ #studioSections label,#studioSections input[type=url],#studioSections small{grid-column:1/-1;margin:4px 0!important}
+ #studioSections label{font-size:13px;padding:7px 6px;background:#ffffff07;border-radius:6px}
+ #studioSections button:disabled{opacity:.45}
+ #studioSections select{float:right;max-width:65%}
+ #studioSections label:has(select){min-height:40px;line-height:28px}
+ #studioSections input[type=range]{margin:7px 0 0}
+ #studioSections .studioNote{grid-column:1/-1;color:#9caabd;font-size:11px;line-height:1.5;margin:3px 0 7px}
+ @media(orientation:landscape) and (max-height:500px){
+  header{left:10px;top:8px;right:auto;max-width:22vw}header b{font-size:12px}
+  #studioQuick{top:5px;left:24vw;right:8px;max-width:460px;margin-left:auto}
+  #studioQuick button,#studioBottom button{min-height:34px;padding:7px 5px}
+  #panel{top:46px;bottom:55px;width:min(390px,56vw);padding:8px}
+  #studioTabs{grid-template-columns:repeat(7,minmax(0,1fr))}
+  #studioTabs button{min-height:30px;font-size:10px;padding:5px 1px}
+  #studioSections{height:calc(100% - 65px)}
+  #studioBottom{max-width:460px;margin:auto}
+  #studioSettingHead{margin-bottom:5px}
+  #studioSettingHead strong{font-size:13px}#studioSettingHead button{padding:3px 9px}
+ }
+ `;document.head.appendChild(style);
+ const el=(tag,id,txt)=>{let n=document.createElement(tag);if(id)n.id=id;if(txt)n.textContent=txt;return n};
+ const quick=el('div','studioQuick');document.body.appendChild(quick);
+ modelImportButton.textContent='导入模型';modelExportButton.textContent='导出模型';modelLibraryButton.textContent='模型库';
+ modelImportButton.classList.add('primary');modelExportButton.classList.add('primary');
+ $('settings').textContent='⚙ 设置';quick.append(modelImportButton,modelExportButton,modelLibraryButton,$('settings'));
+ const status=$('status'),modelinfo=$('modelinfo');
+ const existing=Array.from(panel.children);
+ const heading=el('div','studioSettingHead'),title=el('strong',null,'设置'),close=el('button',null,'关闭');
+ close.onclick=()=>{panel.style.display='none'};heading.append(title,close);
+ const tabs=el('div','studioTabs'),sections=el('div','studioSections');
+ tabs.setAttribute('role','tablist');
+ const allTabs=[],allSections=[];
+ function openTab(index,show=true){allTabs.forEach((t,i)=>{t.setAttribute('aria-selected',String(i===index));allSections[i].hidden=i!==index});sections.scrollTop=0;if(show)panel.style.display='block'}
+ function category(name){const t=el('button',null,name),section=el('section');t.type='button';t.setAttribute('role','tab');section.setAttribute('role','tabpanel');const index=allTabs.length;t.onclick=()=>openTab(index);tabs.appendChild(t);sections.appendChild(section);allTabs.push(t);allSections.push(section);return section}
+ const model=category('模型'),render=category('画质灯光'),material=category('材质'),view=category('视角'),output=category('输出'),system=category('系统'),pro=category('专业诊断');
+ const used=new Set();
+ function group(section,label,items,note){section.appendChild(el('h3',null,label));const g=el('div');g.className='studioGroup';if(note){const p=el('div',null,note);p.className='studioNote';g.appendChild(p)}for(const n of items){if(!n||used.has(n))continue;used.add(n);g.appendChild(n)}section.appendChild(g)}
+ const label=id=>$(id).closest('label')||$(id);
+ group(model,'模型与工程',[label('model'),$('switchModel'),geometryLayersButton,modelLayersButton,projectSaveButton,projectImportButton,projectExportButton],'导入和导出模型位于主界面顶部；完整工程 ZIP 保留效果配置。');
+ group(render,'画质与渲染',[label('quality'),maxButton,look,detailAAButton,projectSettingsButton]);
+ group(render,'灯光',[lightingButton,label('light'),label('exposure'),label('key'),label('ambient')]);
+ group(render,'参数管理',[$('save'),$('defaults')]);
+ group(material,'基础材质',[polish,sourceButton,safeButton,label('rough'),label('normal'),label('reflect')],'仅支持的材质与模型会启用相应选项。');
+ group(material,'皮肤',[sssButton,label('skin'),poreWrap,skinMicroButton,skinOpticalButton]);
+ group(material,'头发与织物',[hairButton,hairOpticalButton,clothButton,fabricDetailButton]);
+ group(material,'机械与眼部',[shellButton,shellDetailButton,irisButton,irisStrengthButton]);
+ group(view,'镜头与构图',[$('front'),$('side'),$('back'),$('spin'),$('reset'),$('compare'),lensButton,face,portraitButton]);
+ group(output,'渲染及工程',[exportButton,proofButton],'模型 GLB 和完整工程 ZIP 分别从顶部与模型分类导出。');
+ group(system,'版本与恢复',[$('check'),$('rollback'),$('endpoint')],'自动检查版本，确认后才下载更新。');
+ group(pro,'诊断与候选资产',[diag,uvButton,uvAutoButton,auditButton,compareMaterials,candidateSelect,candidateImport,signedAssetButton]);
+ group(pro,'对照报告',[detailEvidenceButton,materialEvidenceButton,lightEvidenceButton,irisEvidenceButton,skinMicroEvidence,skinOpticalEvidence,hairOpticalEvidence,fabricEvidenceButton,shellEvidenceButton]);
+ // Keep any future/unknown controls reachable, rather than silently deleting them.
+ const residual=existing.filter(n=>n.parentElement===panel&&n!==status&&!['H3','SMALL'].includes(n.tagName));
+ if(residual.length)group(pro,'其他',residual);
+ panel.replaceChildren(heading,tabs,sections);
+ const bottom=el('div','studioBottom');
+ const tool=(name,fn)=>{const b=el('button',null,name);b.onclick=fn;bottom.appendChild(b);return b};
+ tool('几何层',()=>{if($('model').value==='imported')send('geometryLayers');else openTab(0)});
+ tool('材质层',()=>{if($('model').value==='imported')send('modelLayers');else openTab(2)});
+ tool('最高画质',()=>send('maximum'));tool('渲染图片',()=>send('export'));
+ footer.replaceChildren(bottom,modelinfo,status);
+ $('settings').onclick=()=>{if(panel.style.display==='block')panel.style.display='none';else openTab(0)};
+ openTab(0,false);
+}
+organizeWorkbench();
+
 window.studioReady=()=>{send('ready');send('restore')};studioReady();
 EOF
 
