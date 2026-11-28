@@ -10,7 +10,10 @@ import kotlin.math.sin
 
 data class Vec2(val x: Float, val y: Float)
 
-/** Stone slab. [polygon] is local to (cx, cz) on the ground plane (x -> world x, y -> world z), CCW. */
+/**
+ * Stone slab. [order] = 1 - (centroid distance from platform center / farthest extent): outer slabs ~0 (assemble first),
+ * center slab ~1.
+ * [polygon] is local to (cx, cz) on the ground plane (x -> world x, y -> world z), CCW. */
 data class Slab(
     val polygon: List<Vec2>,
     val cx: Float, val cy: Float, val cz: Float,
@@ -113,7 +116,7 @@ object StageLayout {
             val tiltZ = (rng.nextFloat() * 2f - 1f) * tilt
             val thickness = (0.35f - 0.15f * outer) * (0.7f + rng.nextFloat() * 0.5f)
             val cy = (rng.nextFloat() - 0.5f) * 0.08f
-            slabs.add(Slab(local, cx, cy, cz, thickness, tiltX, tiltZ, outer))
+            slabs.add(Slab(local, cx, cy, cz, thickness, tiltX, tiltZ, 1f - outer))
         }
         return slabs
     }

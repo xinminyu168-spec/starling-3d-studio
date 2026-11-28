@@ -70,4 +70,13 @@ class StageLayoutTest {
         assertTrue(slabs.all { it.order in 0f..1f })
         assertTrue(slabs.any { it.order > 0.9f })
     }
+
+    @Test fun outerSlabsAssembleFirst() {
+        val slabs = StageLayout.build(2)
+        val dist = { s: Slab -> hypot(s.cx, s.cz) }
+        val near = slabs.minByOrNull(dist)!!
+        val far = slabs.maxByOrNull(dist)!!
+        assertTrue("near=${near.order} far=${far.order}", near.order > far.order)
+        assertTrue("far=${far.order}", far.order <= 0.05f)
+    }
 }
