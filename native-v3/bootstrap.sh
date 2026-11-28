@@ -143,7 +143,7 @@ class MainActivity : Activity() {
  private val skinBindings=mutableListOf<SkinBinding>()
  private data class Atlas(val parameter:String,val image:ByteArray,val srgb:Boolean)
  private var pendingAtlas=listOf<Atlas>()
- private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
+ private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();nodeEntities.clear();nodeTree=null;layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
  // The shared atlas has no semantic material ID. Only refine conservative
  // colour/roughness candidates; do not relabel arbitrary regions as skin/cloth.
  private fun decodedAtlas(a:Atlas,mutable:Boolean=false):android.graphics.Bitmap{
@@ -749,9 +749,11 @@ class MainActivity : Activity() {
    }
    if(selected=="imported"){
     buildLocalLayers()
+    buildNodeLayers()
     val failed=mutableListOf<String>()
     for((id,effect) in layerEffects.toMap())localLayers.find{it.id==id}?.let{layer->runCatching{applyLocalLayer(layer,effect)}.onFailure{failed.add(layer.label+"："+it.message)}}
     for(layer in localLayers)if(layer.id in hiddenLayers)runCatching{refreshLayerVisibility(layer)}.onFailure{failed.add(layer.label+" 显隐："+it.message)}
+    runCatching{refreshNodeVisibility()}.onFailure{failed.add("几何层："+it.message)}
     if(failed.isNotEmpty())modelAudit+="\n工程效果未恢复："+failed.joinToString("；")
    }
    applyStudioLook()
@@ -778,6 +780,9 @@ class MainActivity : Activity() {
  private val localLayers=mutableListOf<ModelLayer>()
  private val layerEffects=linkedMapOf<Int,String>()
  private val hiddenLayers=mutableSetOf<Int>()
+ private val hiddenNodes=mutableSetOf<Int>()
+ private var nodeTree:ModelHierarchy.Tree?=null
+ private val nodeEntities=mutableMapOf<Int,MutableList<Int>>()
  private val layerStrengths=mutableMapOf<Int,Float>()
  private var hiddenShader:Material?=null
  private var hiddenInstance:MaterialInstance?=null
@@ -954,6 +959,7 @@ class MainActivity : Activity() {
    }
    action("导入 GLB"){Controls().send("modelImport","{}")}
    action("模型库"){showModelLibrary()}
+   action("几何层"){showGeometryLayers()}
    action("材质层"){showLocalLayers()}
    action("渲染设置"){showLocalRenderSettings()}
    action("保存工程"){saveLocalProject();status.text="当前模型工程已保存"}
@@ -1125,6 +1131,7 @@ class MainActivity : Activity() {
       "modelImport"->{if(!loading&&!exportBusy){modelPickerOpen=true;try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),7)}catch(e:Exception){modelPickerOpen=false;throw e}}}
       "modelLibrary"->{if(!loading&&!exportBusy)showModelLibrary()}
       "modelLayers"->showLocalLayers()
+      "geometryLayers"->showGeometryLayers()
       "projectSettings"->showLocalRenderSettings()
       "projectSave"->{saveLocalProject();status.text="模型工程已保存"}
       "projectExport"->beginProjectExport()
@@ -1231,6 +1238,7 @@ class MainActivity : Activity() {
   .put("yaw",(yaw%360f).toDouble()).put("pitch",pitch.toDouble()).put("zoom",zoom.toDouble()).put("x",panX.toDouble()).put("y",panY.toDouble())
   .put("effects",JSONObject().also{j->for((id,effect) in layerEffects)j.put(id.toString(),effect)})
   .put("hiddenLayers",org.json.JSONArray(hiddenLayers.sorted()))
+  .put("hiddenNodes",org.json.JSONArray(hiddenNodes.sorted()))
   .put("layerStrengths",JSONObject().also{j->for((id,value) in layerStrengths)j.put(id.toString(),value.toDouble())})
  private fun saveLocalProject(){
   val f=importedFile?:return
@@ -1239,8 +1247,9 @@ class MainActivity : Activity() {
  }
  private fun restoreLocalProject(f:File){
   val saved=projectPrefs.getString("project-"+f.name,null)
-  val j=runCatching{JSONObject(saved?:localState().put("effects",JSONObject()).put("hiddenLayers",org.json.JSONArray()).put("layerStrengths",JSONObject()).toString())}.getOrDefault(JSONObject())
+  val j=runCatching{JSONObject(saved?:localState().put("effects",JSONObject()).put("hiddenLayers",org.json.JSONArray()).put("hiddenNodes",org.json.JSONArray()).put("layerStrengths",JSONObject()).toString())}.getOrDefault(JSONObject())
   restoreLook(j)
+  hiddenNodes.clear();j.optJSONArray("hiddenNodes")?.let{a->for(i in 0 until a.length()){val id=a.optInt(i,-1);if(id in 0..16383)hiddenNodes.add(id)}}
   hiddenLayers.clear();j.optJSONArray("hiddenLayers")?.let{a->for(i in 0 until a.length()){val id=a.optInt(i,-1);if(id in 0..2047)hiddenLayers.add(id)}}
   layerStrengths.clear();j.optJSONObject("layerStrengths")?.let{o->for(k in o.keys()){val id=k.toIntOrNull()?:continue;val v=o.optDouble(k,.5).toFloat();if(id in 0..2047&&v.isFinite())layerStrengths[id]=v.coerceIn(0f,1f)}}
   layerEffects.clear();j.optJSONObject("effects")?.let{effects->for(key in effects.keys()){val id=key.toIntOrNull()?:continue;val effect=effects.optString(key);if(id>=0&&effect in listOf("skin","hair","cloth","shell","eye","metal"))layerEffects[id]=effect}}
@@ -1258,7 +1267,7 @@ class MainActivity : Activity() {
   saveLocalProject()
   projectPrefs.edit().remove("lastModel").apply()
   projectPrefs.getString("builtInLook",null)?.let{runCatching{restoreLook(JSONObject(it))}}
-  layerEffects.clear();hiddenLayers.clear();layerStrengths.clear()
+  layerEffects.clear();hiddenLayers.clear();hiddenNodes.clear();layerStrengths.clear()
  }
  private fun syncLocalUi(){js("window.studioLocalState&&studioLocalState("+localState()+")")}
  private fun resumeLocalProject():Boolean{
@@ -1292,6 +1301,7 @@ class MainActivity : Activity() {
    }
    require(materials.length()<=2048){"材质层数量超限"}
    for(i in 0 until materials.length())materials.getJSONObject(i).put("name","Starling_layer_"+i)
+   ModelHierarchy.renameNodes(doc)
    val json=doc.toString().toByteArray(Charsets.UTF_8);val padded=(json.size+3)/4*4
    require(padded<=4_000_000)
    val remaining=f.length()-20-n;val total=20L+padded+remaining;require(total<=155_000_000L)
@@ -1320,6 +1330,59 @@ class MainActivity : Activity() {
    val def=materials.getJSONObject(id);localLayers.add(ModelLayer(id,def.optString("name","").ifBlank{"材质 "+(id+1)},def,bindings))
   }
   modelAudit+="\n独立模型材质层："+localLayers.size+" / "+materials.length()
+ }
+ private fun buildNodeLayers(){
+  nodeEntities.clear()
+  val doc=localDoc?:return
+  val tree=ModelHierarchy.parse(doc);nodeTree=tree
+  val asset=viewer.asset?:return
+  val rm=viewer.engine.renderableManager
+  for(entity in asset.entities){
+   if(rm.getInstance(entity)==0)continue
+   val name=asset.getName(entity)?:continue
+   if(!name.startsWith("Starling_node_"))continue
+   val id=name.removePrefix("Starling_node_").toIntOrNull()?:continue
+   if(id in tree.nodes.indices)nodeEntities.getOrPut(id){mutableListOf()}.add(entity)
+  }
+  modelAudit+="\n几何部件层："+nodeEntities.size+" / "+tree.nodes.size+" 个节点"
+ }
+ private fun refreshNodeVisibility(){
+  val tree=nodeTree?:return
+  val rm=viewer.engine.renderableManager
+  val visible=tree.visible(hiddenNodes)
+  for((id,entities) in nodeEntities)for(entity in entities){
+   val ri=rm.getInstance(entity);if(ri!=0)rm.setLayerMask(ri,0xff,if(visible[id])0x01 else 0x00)
+  }
+ }
+ private fun showGeometryLayers(){
+  if(selected!="imported"||loading||candidateImporting||exportBusy||viewer.asset==null){Toast.makeText(this,"请先加载本地模型工程",Toast.LENGTH_SHORT).show();return}
+  val tree=nodeTree?:return
+  if(nodeEntities.isEmpty()){status.text="未识别独立几何节点 · 请使用材质层";return}
+  val rows=tree.rows(nodeEntities.keys)
+  val visible=tree.visible(hiddenNodes)
+  val labels=arrayOf("显示全部几何部件")+rows.map{row->
+   val node=tree.nodes[row.id]
+   (if(!visible[row.id])"[隐藏] " else "[显示] ")+ "  ".repeat(row.depth.coerceAtMost(12))+node.name+(if(row.id in nodeEntities)" · 网格" else " · 组")
+  }.toTypedArray()
+  android.app.AlertDialog.Builder(this).setTitle("几何部件树 · "+nodeEntities.size+" 网格节点").setItems(labels){_,i->
+   if(loading||candidateImporting||exportBusy||nodeTree!==tree)return@setItems
+   if(i==0){hiddenNodes.clear();refreshNodeVisibility();saveLocalProject();status.text="全部几何部件已显示"}
+   else showNodeActions(tree,rows[i-1].id)
+  }.setNegativeButton("关闭",null).show()
+ }
+ private fun showNodeActions(tree:ModelHierarchy.Tree,id:Int){
+  val current=tree.visible(hiddenNodes)[id]
+  val actions=arrayOf(if(current)"隐藏本部件及子部件" else "显示本部件（含祖先）","仅显示本部件及子部件","显示全部几何部件","查看本部件材质")
+  android.app.AlertDialog.Builder(this).setTitle(tree.nodes[id].name).setItems(actions){_,i->
+   if(loading||candidateImporting||exportBusy||nodeTree!==tree)return@setItems
+   when(i){
+    0->{if(current)hiddenNodes.add(id)else{hiddenNodes.remove(id);tree.ancestors(id).forEach{hiddenNodes.remove(it)}}}
+    1->{hiddenNodes.clear();hiddenNodes.addAll(tree.isolate(id))}
+    2->hiddenNodes.clear()
+    3->{val ids=tree.descendants(id);val entities=nodeEntities.filterKeys{it in ids}.values.flatten().toSet();val layers=localLayers.filter{l->l.bindings.any{it.entity in entities}};if(layers.isEmpty()){status.text="本部件无可编辑材质";return@setItems};android.app.AlertDialog.Builder(this).setTitle("部件材质（共享材质修改会影响其他部件）").setItems(layers.map{it.label}.toTypedArray()){_,k->showLayerActions(layers[k])}.setNegativeButton("关闭",null).show();return@setItems}
+   }
+   refreshNodeVisibility();saveLocalProject();status.text="几何层已更新并保存"
+  }.setNegativeButton("关闭",null).show()
  }
  private fun resetLocalLayer(layer:ModelLayer){
   val rm=viewer.engine.renderableManager
@@ -2788,6 +2851,68 @@ object ModelFiles {
  }
 }
 EOF
+cat > app/src/main/java/com/starling/filament/ModelHierarchy.kt <<'EOF'
+package com.starling.filament
+import org.json.JSONObject
+
+// Stable source glTF node indices. No geometry, transforms, skin or animation references changed.
+object ModelHierarchy {
+ data class Node(val name:String,val parent:Int,val children:List<Int>)
+ data class Row(val id:Int,val depth:Int)
+ class Tree(val nodes:List<Node>){
+  fun ancestors(id:Int):Set<Int>{
+   val result=linkedSetOf<Int>();var p=nodes[id].parent
+   while(p>=0&&result.add(p))p=nodes[p].parent
+   return result
+  }
+  fun descendants(id:Int):Set<Int>{
+   val result=linkedSetOf<Int>();val stack=java.util.ArrayDeque<Int>();stack.push(id)
+   while(!stack.isEmpty()){val n=stack.pop();if(result.add(n))for(child in nodes[n].children)stack.push(child)}
+   return result
+  }
+  fun visible(hidden:Set<Int>):BooleanArray{
+   val result=BooleanArray(nodes.size);val stack=java.util.ArrayDeque<Int>()
+   for(i in nodes.indices)if(nodes[i].parent<0){result[i]=i !in hidden;stack.push(i)}
+   while(!stack.isEmpty()){val n=stack.pop();for(child in nodes[n].children){result[child]=result[n]&&child !in hidden;stack.push(child)}}
+   return result
+  }
+  fun isolate(id:Int):Set<Int>{
+   val keep=descendants(id)+ancestors(id)
+   return nodes.indices.filter{it !in keep}.toSet()
+  }
+  fun rows(renderable:Set<Int>):List<Row>{
+   val keep=mutableSetOf<Int>()
+   for(id in renderable){keep.add(id);keep.addAll(ancestors(id))}
+   val result=mutableListOf<Row>();val stack=java.util.ArrayDeque<Row>()
+   for(i in nodes.indices.reversed())if(nodes[i].parent<0&&i in keep)stack.push(Row(i,0))
+   while(!stack.isEmpty()){val row=stack.pop();result.add(row);for(child in nodes[row.id].children.asReversed())if(child in keep)stack.push(Row(child,row.depth+1))}
+   return result
+  }
+ }
+ fun parse(doc:JSONObject):Tree{
+  val a=doc.optJSONArray("nodes")?:return Tree(emptyList())
+  require(a.length()<=16384){"几何节点数量超限"}
+  val parents=IntArray(a.length()){-1}
+  val children=List(a.length()){i->
+   val c=a.getJSONObject(i).optJSONArray("children")
+   List(c?.length()?:0){j->
+    val id=c!!.getInt(j);require(id in parents.indices&&id!=i&&parents[id]<0){"无效节点父子关系"};parents[id]=i;id
+   }
+  }
+  val nodes=List(a.length()){i->Node(a.getJSONObject(i).optString("name","").ifBlank{"部件 "+(i+1)},parents[i],children[i])}
+  val queue=java.util.ArrayDeque<Int>();for(i in parents.indices)if(parents[i]<0)queue.add(i)
+  var count=0
+  while(!queue.isEmpty()){val id=queue.remove();count++;for(child in children[id])queue.add(child)}
+  require(count==nodes.size){"节点层级存在循环"}
+  return Tree(nodes)
+ }
+ fun renameNodes(doc:JSONObject){
+  parse(doc)
+  val a=doc.optJSONArray("nodes")?:return
+  for(i in 0 until a.length())a.getJSONObject(i).put("name","Starling_node_"+i)
+ }
+}
+EOF
 cat > app/src/main/java/com/starling/filament/ProjectArchive.kt <<'EOF'
 package com.starling.filament
 import android.content.Context
@@ -2835,7 +2960,9 @@ object ProjectArchive {
   val hidden=org.json.JSONArray();val seen=mutableSetOf<Int>()
   state.optJSONArray("hiddenLayers")?.let{a->require(a.length()<=2048);for(i in 0 until a.length()){val id=a.getInt(i);require(id in 0..2047&&seen.add(id)){"隐藏材质编号非法"};hidden.put(id)}}
   val strengths=JSONObject();state.optJSONObject("layerStrengths")?.let{o->require(o.length()<=2048);for(key in o.keys()){require(key.toIntOrNull()?.let{it in 0..2047&&it.toString()==key}==true);val v=o.getDouble(key);require(v.isFinite()&&v in 0.0..1.0){"强度超限"};strengths.put(key,v)}}
-  return result.put("effects",effects).put("hiddenLayers",hidden).put("layerStrengths",strengths)
+  val nodes=org.json.JSONArray();val nodeSeen=mutableSetOf<Int>()
+  state.optJSONArray("hiddenNodes")?.let{a->require(a.length()<=16384);for(i in 0 until a.length()){val id=a.getInt(i);require(id in 0..16383&&nodeSeen.add(id)){"隐藏几何编号非法"};nodes.put(id)}}
+  return result.put("effects",effects).put("hiddenLayers",hidden).put("layerStrengths",strengths).put("hiddenNodes",nodes)
  }
  fun write(snapshot:Snapshot,output:OutputStream){
   val file=snapshot.file;ModelFiles.verify(file)
@@ -3125,6 +3252,7 @@ const lightingButton=document.createElement('button');lightingButton.textContent
 window.studioLightProfile=i=>{lightingButton.textContent='灯光校准 · '+['标准主光','柔和棚拍','轮廓造型','角色肖像','均衡影视','轮廓增强'][i]};
 const modelImportButton=document.createElement('button');modelImportButton.textContent='导入模型 GLB';modelImportButton.style.margin='4px';modelImportButton.onclick=()=>send('modelImport');$('check').insertAdjacentElement('afterend',modelImportButton);
 const modelLibraryButton=document.createElement('button');modelLibraryButton.textContent='本地模型库';modelLibraryButton.style.margin='4px';modelLibraryButton.onclick=()=>send('modelLibrary');$('check').insertAdjacentElement('afterend',modelLibraryButton);
+const geometryLayersButton=document.createElement('button');geometryLayersButton.textContent='几何部件层 / 模型树';geometryLayersButton.style.margin='4px';geometryLayersButton.onclick=()=>send('geometryLayers');$('check').insertAdjacentElement('afterend',geometryLayersButton);
 const modelLayersButton=document.createElement('button');modelLayersButton.textContent='模型材质层 / 效果';modelLayersButton.style.margin='4px';modelLayersButton.onclick=()=>send('modelLayers');$('check').insertAdjacentElement('afterend',modelLayersButton);
 const projectSettingsButton=document.createElement('button');projectSettingsButton.textContent='模型渲染设置';projectSettingsButton.style.margin='4px';projectSettingsButton.onclick=()=>send('projectSettings');$('check').insertAdjacentElement('afterend',projectSettingsButton);
 const projectExportButton=document.createElement('button');projectExportButton.textContent='导出完整工程 ZIP';projectExportButton.style.margin='4px';projectExportButton.onclick=()=>send('projectExport');$('check').insertAdjacentElement('afterend',projectExportButton);
