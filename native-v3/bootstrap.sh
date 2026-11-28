@@ -781,6 +781,7 @@ class MainActivity : Activity() {
  private val layerEffects=linkedMapOf<Int,String>()
  private val hiddenLayers=mutableSetOf<Int>()
  private val hiddenNodes=mutableSetOf<Int>()
+ private var soloNode=-1
  private var nodeTree:ModelHierarchy.Tree?=null
  private val nodeEntities=mutableMapOf<Int,MutableList<Int>>()
  private val layerStrengths=mutableMapOf<Int,Float>()
@@ -1238,7 +1239,7 @@ class MainActivity : Activity() {
   .put("yaw",(yaw%360f).toDouble()).put("pitch",pitch.toDouble()).put("zoom",zoom.toDouble()).put("x",panX.toDouble()).put("y",panY.toDouble())
   .put("effects",JSONObject().also{j->for((id,effect) in layerEffects)j.put(id.toString(),effect)})
   .put("hiddenLayers",org.json.JSONArray(hiddenLayers.sorted()))
-  .put("hiddenNodes",org.json.JSONArray(hiddenNodes.sorted()))
+  .put("hiddenNodes",org.json.JSONArray(hiddenNodes.sorted())).put("soloNode",soloNode)
   .put("layerStrengths",JSONObject().also{j->for((id,value) in layerStrengths)j.put(id.toString(),value.toDouble())})
  private fun saveLocalProject(){
   val f=importedFile?:return
@@ -1247,8 +1248,9 @@ class MainActivity : Activity() {
  }
  private fun restoreLocalProject(f:File){
   val saved=projectPrefs.getString("project-"+f.name,null)
-  val j=runCatching{JSONObject(saved?:localState().put("effects",JSONObject()).put("hiddenLayers",org.json.JSONArray()).put("hiddenNodes",org.json.JSONArray()).put("layerStrengths",JSONObject()).toString())}.getOrDefault(JSONObject())
+  val j=runCatching{JSONObject(saved?:localState().put("effects",JSONObject()).put("hiddenLayers",org.json.JSONArray()).put("hiddenNodes",org.json.JSONArray()).put("soloNode",-1).put("layerStrengths",JSONObject()).toString())}.getOrDefault(JSONObject())
   restoreLook(j)
+  soloNode=j.optInt("soloNode",-1).coerceIn(-1,16383)
   hiddenNodes.clear();j.optJSONArray("hiddenNodes")?.let{a->for(i in 0 until a.length()){val id=a.optInt(i,-1);if(id in 0..16383)hiddenNodes.add(id)}}
   hiddenLayers.clear();j.optJSONArray("hiddenLayers")?.let{a->for(i in 0 until a.length()){val id=a.optInt(i,-1);if(id in 0..2047)hiddenLayers.add(id)}}
   layerStrengths.clear();j.optJSONObject("layerStrengths")?.let{o->for(k in o.keys()){val id=k.toIntOrNull()?:continue;val v=o.optDouble(k,.5).toFloat();if(id in 0..2047&&v.isFinite())layerStrengths[id]=v.coerceIn(0f,1f)}}
@@ -1267,7 +1269,7 @@ class MainActivity : Activity() {
   saveLocalProject()
   projectPrefs.edit().remove("lastModel").apply()
   projectPrefs.getString("builtInLook",null)?.let{runCatching{restoreLook(JSONObject(it))}}
-  layerEffects.clear();hiddenLayers.clear();hiddenNodes.clear();layerStrengths.clear()
+  layerEffects.clear();hiddenLayers.clear();hiddenNodes.clear();soloNode=-1;layerStrengths.clear()
  }
  private fun syncLocalUi(){js("window.studioLocalState&&studioLocalState("+localState()+")")}
  private fun resumeLocalProject():Boolean{
@@ -1349,7 +1351,7 @@ class MainActivity : Activity() {
  private fun refreshNodeVisibility(){
   val tree=nodeTree?:return
   val rm=viewer.engine.renderableManager
-  val visible=tree.visible(hiddenNodes)
+  val visible=tree.visible(hiddenNodes,soloNode)
   for((id,entities) in nodeEntities)for(entity in entities){
    val ri=rm.getInstance(entity);if(ri!=0)rm.setLayerMask(ri,0xff,if(visible[id])0x01 else 0x00)
   }
@@ -1359,26 +1361,26 @@ class MainActivity : Activity() {
   val tree=nodeTree?:return
   if(nodeEntities.isEmpty()){status.text="未识别独立几何节点 · 请使用材质层";return}
   val rows=tree.rows(nodeEntities.keys)
-  val visible=tree.visible(hiddenNodes)
+  val visible=tree.visible(hiddenNodes,soloNode)
   val labels=arrayOf("显示全部几何部件")+rows.map{row->
    val node=tree.nodes[row.id]
    (if(!visible[row.id])"[隐藏] " else "[显示] ")+ "  ".repeat(row.depth.coerceAtMost(12))+node.name+(if(row.id in nodeEntities)" · 网格" else " · 组")
   }.toTypedArray()
   android.app.AlertDialog.Builder(this).setTitle("几何部件树 · "+nodeEntities.size+" 网格节点").setItems(labels){_,i->
    if(loading||candidateImporting||exportBusy||nodeTree!==tree)return@setItems
-   if(i==0){hiddenNodes.clear();refreshNodeVisibility();saveLocalProject();status.text="全部几何部件已显示"}
+   if(i==0){hiddenNodes.clear();soloNode=-1;refreshNodeVisibility();saveLocalProject();status.text="全部几何部件已显示"}
    else showNodeActions(tree,rows[i-1].id)
   }.setNegativeButton("关闭",null).show()
  }
  private fun showNodeActions(tree:ModelHierarchy.Tree,id:Int){
-  val current=tree.visible(hiddenNodes)[id]
+  val current=tree.visible(hiddenNodes,soloNode)[id]
   val actions=arrayOf(if(current)"隐藏本部件及子部件" else "显示本部件（含祖先）","仅显示本部件及子部件","显示全部几何部件","查看本部件材质")
   android.app.AlertDialog.Builder(this).setTitle(tree.nodes[id].name).setItems(actions){_,i->
    if(loading||candidateImporting||exportBusy||nodeTree!==tree)return@setItems
    when(i){
-    0->{if(current)hiddenNodes.add(id)else{hiddenNodes.remove(id);tree.ancestors(id).forEach{hiddenNodes.remove(it)}}}
-    1->{hiddenNodes.clear();hiddenNodes.addAll(tree.isolate(id))}
-    2->hiddenNodes.clear()
+    0->{if(current)hiddenNodes.add(id)else{soloNode=-1;hiddenNodes.remove(id);tree.ancestors(id).forEach{hiddenNodes.remove(it)}}}
+    1->{hiddenNodes.clear();soloNode=id}
+    2->{hiddenNodes.clear();soloNode=-1}
     3->{val ids=tree.descendants(id);val entities=nodeEntities.filterKeys{it in ids}.values.flatten().toSet();val layers=localLayers.filter{l->l.bindings.any{it.entity in entities}};if(layers.isEmpty()){status.text="本部件无可编辑材质";return@setItems};android.app.AlertDialog.Builder(this).setTitle("部件材质（共享材质修改会影响其他部件）").setItems(layers.map{it.label}.toTypedArray()){_,k->showLayerActions(layers[k])}.setNegativeButton("关闭",null).show();return@setItems}
    }
    refreshNodeVisibility();saveLocalProject();status.text="几何层已更新并保存"
@@ -2870,10 +2872,11 @@ object ModelHierarchy {
    while(!stack.isEmpty()){val n=stack.pop();if(result.add(n))for(child in nodes[n].children)stack.push(child)}
    return result
   }
-  fun visible(hidden:Set<Int>):BooleanArray{
+  fun visible(hidden:Set<Int>,solo:Int=-1):BooleanArray{
    val result=BooleanArray(nodes.size);val stack=java.util.ArrayDeque<Int>()
    for(i in nodes.indices)if(nodes[i].parent<0){result[i]=i !in hidden;stack.push(i)}
    while(!stack.isEmpty()){val n=stack.pop();for(child in nodes[n].children){result[child]=result[n]&&child !in hidden;stack.push(child)}}
+   if(solo in nodes.indices){val branch=descendants(solo);for(i in result.indices)if(i !in branch)result[i]=false}
    return result
   }
   fun isolate(id:Int):Set<Int>{
@@ -2882,7 +2885,7 @@ object ModelHierarchy {
   }
   fun rows(renderable:Set<Int>):List<Row>{
    val keep=mutableSetOf<Int>()
-   for(id in renderable){keep.add(id);keep.addAll(ancestors(id))}
+   for(id in renderable){var p=id;while(p>=0&&keep.add(p))p=nodes[p].parent}
    val result=mutableListOf<Row>();val stack=java.util.ArrayDeque<Row>()
    for(i in nodes.indices.reversed())if(nodes[i].parent<0&&i in keep)stack.push(Row(i,0))
    while(!stack.isEmpty()){val row=stack.pop();result.add(row);for(child in nodes[row.id].children.asReversed())if(child in keep)stack.push(Row(child,row.depth+1))}
@@ -2962,7 +2965,8 @@ object ProjectArchive {
   val strengths=JSONObject();state.optJSONObject("layerStrengths")?.let{o->require(o.length()<=2048);for(key in o.keys()){require(key.toIntOrNull()?.let{it in 0..2047&&it.toString()==key}==true);val v=o.getDouble(key);require(v.isFinite()&&v in 0.0..1.0){"强度超限"};strengths.put(key,v)}}
   val nodes=org.json.JSONArray();val nodeSeen=mutableSetOf<Int>()
   state.optJSONArray("hiddenNodes")?.let{a->require(a.length()<=16384);for(i in 0 until a.length()){val id=a.getInt(i);require(id in 0..16383&&nodeSeen.add(id)){"隐藏几何编号非法"};nodes.put(id)}}
-  return result.put("effects",effects).put("hiddenLayers",hidden).put("layerStrengths",strengths).put("hiddenNodes",nodes)
+  val solo=state.optInt("soloNode",-1);require(solo in -1..16383){"隔离几何编号非法"}
+  return result.put("effects",effects).put("hiddenLayers",hidden).put("layerStrengths",strengths).put("hiddenNodes",nodes).put("soloNode",solo)
  }
  fun write(snapshot:Snapshot,output:OutputStream){
   val file=snapshot.file;ModelFiles.verify(file)
