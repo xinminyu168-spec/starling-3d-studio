@@ -2648,7 +2648,8 @@ fragment {
         c += vec3(star) * (1.2 + 0.6 * sin(t * 2.0 + r * 40.0));
         c += vec3(0.02, 0.05, 0.12) * smoothstep(0.2, -0.05, d.y);
         float fd = clamp(materialParams.fade, 0.0, 1.0);
-        material.baseColor = vec4(c, fd);
+        // Unlit + transparent expects premultiplied alpha. Draw with low render priority (behind everything): depthWrite is false.
+        material.baseColor = vec4(c * fd, fd);
     }
 }
 MAT
