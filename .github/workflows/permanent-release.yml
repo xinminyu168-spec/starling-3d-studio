@@ -6,6 +6,10 @@ on:
         description: Successful native Android build run ID from main
         required: true
         type: string
+      expected_sha:
+        description: Exact 40-character commit SHA approved after device acceptance
+        required: true
+        type: string
       confirmation:
         description: Type PUBLISH to release to all users
         required: true
@@ -24,6 +28,7 @@ jobs:
     timeout-minutes: 15
     env:
       RUN_ID: ${{ inputs.run_id }}
+      APPROVED_SHA: ${{ inputs.expected_sha }}
       EXPECTED_CERT: '065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba'
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           id="$RUN_ID"
-          [[ "$id" =~ ^[0-9]+$ ]]
+          [[ "$id" =~ ^[0-9]+$ && "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]]
           echo "RUN_ID=$id" >> "$GITHUB_ENV"
       - name: Check persistent signing credentials
         env:
@@ -67,8 +72,8 @@ jobs:
           sha="$(jq -er '.head_sha' "$RUNNER_TEMP/build.json")"
           git fetch origin main
           git cat-file -e "$sha^{commit}" || git fetch origin "$sha"
-          git merge-base --is-ancestor "$sha" origin/main
-          test "$(git rev-parse "$sha:native-v3/bootstrap.sh")" = "$(git rev-parse origin/main:native-v3/bootstrap.sh)"
+          test "$sha" = "$APPROVED_SHA"
+          test "$sha" = "$(git rev-parse origin/main)"
           version="$(git show "$sha:native-v3/bootstrap.sh" | sed -nE 's/^[[:space:]]*versionCode ([0-9]+)$/\1/p')"
           name="$(git show "$sha:native-v3/bootstrap.sh" | sed -nE "s/^[[:space:]]*versionName '([0-9.]+)'$/\1/p")"
           [[ "$version" =~ ^[0-9]+$ && "$name" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
@@ -118,7 +123,8 @@ jobs:
           git fetch origin main
           git reset --hard origin/main
           sha="$(jq -er '.head_sha' "$RUNNER_TEMP/build.json")"
-          test "$(git rev-parse "$sha:native-v3/bootstrap.sh")" = "$(git rev-parse HEAD:native-v3/bootstrap.sh)"
+          test "$sha" = "$APPROVED_SHA"
+          test "$sha" = "$(git rev-parse HEAD)"
           test "$VERSION" -gt "$(jq -er '.versionCode' app-update-v2.json)"
           test "$(jq -er '.certificateSha256' app-update-v2.json)" = "$EXPECTED_CERT"
           apk="updates/starling-new-v$VERSION.apk"
