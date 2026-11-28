@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/model-io-test.yml']
+  pull_request:
+    branches: [main]
+    paths: ['native-v3/**', '.github/workflows/model-io-test.yml']
 permissions:
   contents: read
 jobs:
@@ -100,6 +103,17 @@ jobs:
                 first.inputStream().use{assertEquals(bytes.size.toLong(),it.copyTo(output,65536))}
                 assertEquals(hash(bytes),hash(output.toByteArray()))
               }
+            }
+            @Test fun repairsAnExistingContentAddressWithAValidatedCopy(){
+              val bytes=fixture(textured=true)
+              val stored=ModelFiles.install(context,bytes.inputStream())
+              assertEquals(stored,ModelFiles.find(context,stored.name))
+              ModelFiles.verifyStored(stored)
+              stored.writeBytes(ByteArray(64))
+              assertTrue(runCatching{ModelFiles.verifyStored(stored)}.isFailure)
+              assertEquals(stored,ModelFiles.install(context,bytes.inputStream()))
+              assertArrayEquals(bytes,stored.readBytes())
+              ModelFiles.verifyStored(stored)
             }
             @Test fun rejectsInvalidInputWithoutChangingLibrary(){
               val before=ModelFiles.list(context).map{it.name to hash(it.readBytes())}.toSet()

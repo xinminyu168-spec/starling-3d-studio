@@ -4,10 +4,13 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/model-direct-render-test.yml', 'tests/direct/**']
+  pull_request:
+    branches: [main]
+    paths: ['native-v3/**', '.github/workflows/model-direct-render-test.yml', 'tests/direct/**']
 permissions:
   contents: read
 concurrency:
-  group: starling-direct-test
+  group: starling-direct-test-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   direct-render:
@@ -44,7 +47,7 @@ jobs:
           Path('native-v3/app/src/main/assets/test-calibration.glb').write_bytes(a)
           PY
           mkdir -p native-v3/app/src/androidTest/java/com/starling/filament
-          cp tests/direct/ModelDirectRenderTest.kt native-v3/app/src/androidTest/java/com/starling/filament/
+          cp tests/direct/*.kt native-v3/app/src/androidTest/java/com/starling/filament/
           # No MainActivity startup bypass. Only ABI, test dependencies and synthetic fixture differ.
       - name: Compile both APKs before starting emulator
         run: gradle -p native-v3 :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
@@ -53,38 +56,22 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run direct content URI callback and Filament frame tests
+      - name: Run model library, import, and Filament frame tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
           target: google_apis
           disable-animations: true
-          ram-size: 4096M
-          heap-size: 512M
-          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none
-          script: |
-            mkdir -p diagnostic
-            adb shell wm size 720x1280
-            adb shell wm density 240
-            adb logcat -c
-            adb logcat -v threadtime > diagnostic/live-logcat.txt &
-            logger=$!
-            trap 'kill "$logger" 2>/dev/null || true' EXIT
-            set +e
-            gradle -p native-v3 :app:connectedDebugAndroidTest --no-daemon --stacktrace
-            rc=$?
-            adb devices -l > diagnostic/adb-final.txt || true
-            free -m > diagnostic/host-memory.txt || true
-            exit "$rc"
+          cores: 2
+          ram-size: 2048M
+          heap-size: 256M
+          emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash tests/direct/run-emulator.sh
       - name: Upload instrumentation and actual frame evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: starling-model-direct-render-test-results
-          path: |
-            native-v3/app/build/outputs/androidTest-results/
-            native-v3/app/build/reports/androidTests/
-            native-v3/app/build/outputs/connected_android_test_additional_output/
-            diagnostic/
+          path: diagnostic/
           if-no-files-found: warn
