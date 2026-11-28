@@ -83,7 +83,11 @@ class ModelStandaloneTest {
         }
         fail(message + " ; last status=" + last)
     }
-    private fun evidenceDir(): File = File(context.getExternalFilesDir(null)!!, "model-test-evidence").apply { mkdirs() }
+    private fun evidenceDir(): File {
+        // Android Gradle test runner collects this directory before uninstalling the APK.
+        val output=InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
+        return (if(output!=null) File(output,"model-test-evidence") else File(context.getExternalFilesDir(null)!!,"model-test-evidence")).apply{mkdirs()}
+    }
     private fun capture(s: ActivityScenario<MainActivity>): Bitmap {
         lateinit var surface: SurfaceView
         s.onActivity { surface = field(it, "surface") as SurfaceView }
@@ -169,6 +173,10 @@ class ModelStandaloneTest {
                 assertTrue("Checker blue texels missing",blue>30)
                 assertTrue("Checker gold texels missing",gold>30)
             }
+        } catch(e:Throwable){
+            runCatching{device.takeScreenshot(File(evidenceDir(),"failure-screen.png"))}
+            runCatching{device.dumpWindowHierarchy(File(evidenceDir(),"failure-hierarchy.xml"))}
+            throw e
         } finally {
             context.contentResolver.delete(inUri,null,null)
             // Only the unique synthetic file created by this test is removed.
