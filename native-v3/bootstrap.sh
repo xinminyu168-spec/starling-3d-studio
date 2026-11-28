@@ -27,8 +27,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 84
-  versionName '8.2'
+  versionCode 85
+  versionName '8.3'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -143,7 +143,7 @@ class MainActivity : Activity() {
  private val skinBindings=mutableListOf<SkinBinding>()
  private data class Atlas(val parameter:String,val image:ByteArray,val srgb:Boolean)
  private var pendingAtlas=listOf<Atlas>()
- private fun clearExplicit(){irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
+ private fun clearExplicit(){for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();localLayers.clear();layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
  // The shared atlas has no semantic material ID. Only refine conservative
  // colour/roughness candidates; do not relabel arbitrary regions as skin/cloth.
  private fun decodedAtlas(a:Atlas,mutable:Boolean=false):android.graphics.Bitmap{
@@ -746,11 +746,18 @@ class MainActivity : Activity() {
     if(fallbackRegion(e.message?:"纹理绑定异常"))return
     status.text="显式纹理绑定失败："+e.message;js("window.studioFailure&&studioFailure("+JSONObject.quote(status.text.toString())+")");return
    }
+   if(selected=="imported"){
+    buildLocalLayers()
+    val failed=mutableListOf<String>()
+    for((id,effect) in layerEffects.toMap())localLayers.find{it.id==id}?.let{layer->runCatching{applyLocalLayer(layer,effect)}.onFailure{failed.add(layer.label+"："+it.message)}}
+    if(failed.isNotEmpty())modelAudit+="\n工程效果未恢复："+failed.joinToString("；")
+   }
    applyStudioLook()
    js("window.studioIris&&studioIris("+eyeActive+")")
    if(eyeActive)modelAudit+="\n虹膜试验：69 个候选面 · 原模型未覆盖"
    val presetReport=if(maxPresetPending){maxPresetPending=false;"最高画质 · 均衡影视 + 基础分区材质；自定义着色器关闭"}else null
-   status.text=presetReport?:if(eyeActive)"虹膜反射试验 · "+irisLastResult else if(diagnostic)"仅色彩图诊断 · 已加载" else if(selected=="imported")"本地 GLB · 原生材质" else if(candidateMode!=0)"候选 "+candidateMode+" · glTF 原生独立贴图" else if(sourceBaseline)"原始 GLB PBR · 未修改材质" else if(cinematic)"影视渲染 · 纹理绑定完成" else "保真渲染 · 纹理绑定完成"
+   status.text=presetReport?:if(eyeActive)"虹膜反射试验 · "+irisLastResult else if(diagnostic)"仅色彩图诊断 · 已加载" else if(selected=="imported")"本地工程 · "+localLayers.size+" 个材质层" else if(candidateMode!=0)"候选 "+candidateMode+" · glTF 原生独立贴图" else if(sourceBaseline)"原始 GLB PBR · 未修改材质" else if(cinematic)"影视渲染 · 纹理绑定完成" else "保真渲染 · 纹理绑定完成"
+   if(selected=="imported"){saveLocalProject();syncLocalUi()}
    js("studioLoaded("+JSONObject.quote(selected)+");window.studioDiagnostic&&studioDiagnostic("+diagnostic+");window.studioRegions&&studioRegions("+regionModel+");window.studioSSS&&studioSSS("+(sssInstance!=null)+");window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")
   }else if(android.os.SystemClock.elapsedRealtime()-loadStart>60000L){
    loading=false
@@ -763,6 +770,15 @@ class MainActivity : Activity() {
  }
  private var builtInReady=false
  private var standaloneBar:LinearLayout?=null
+ private var localDoc:JSONObject?=null
+ private var localJsonSize=0
+ private data class ModelLayer(val id:Int,val label:String,val definition:JSONObject,val bindings:List<SkinBinding>)
+ private val localLayers=mutableListOf<ModelLayer>()
+ private val layerEffects=linkedMapOf<Int,String>()
+ private val activeLayerShaders=mutableMapOf<Int,MaterialInstance>()
+ private val layerTextures=mutableMapOf<String,Texture>()
+ private var layerTexturePixels=0L
+ private val projectPrefs by lazy{getSharedPreferences("studio_model_projects",0)}
  private var loadedModelFile:File?=null
  private var importedFile:File?=null
  private var pendingModelExport:File?=null
@@ -877,7 +893,7 @@ class MainActivity : Activity() {
      if(name=="reference.png")android.webkit.WebResourceResponse("image/png",null,StudioAssets.file(this@MainActivity,name).inputStream())
      else {
       val original=StudioAssets.file(this@MainActivity,"viewer.html").readText()
-      val ui=original.substringBefore("<script").replace("V2.3","V8.2").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
+      val ui=original.substringBefore("<script").replace("V2.3","V8.3").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
       val script=assets.open("studio-controls.js").bufferedReader().use{it.readText()}
       val html=ui+"<style>html,body,canvas{background:transparent!important}body.compare canvas{margin-left:43%;width:57%}</style><script>"+script+"</script></body></html>"
       android.webkit.WebResourceResponse("text/html","UTF-8",java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
@@ -909,7 +925,7 @@ class MainActivity : Activity() {
      if(selected!="mobile")selected="full"
      web.loadUrl("https://appassets.androidplatform.net/studio/viewer.html")
      lighting(1.04f,1f,1f)
-     loadMode(selected)
+     if(!resumeLocalProject())loadMode(selected)
      if(active){appUpdates.start();if(!pausedResources)sync()}
     }
    }}catch(e:Exception){runOnUiThread{if(!isDestroyed&&!isFinishing){candidateImporting=false;enterStandaloneMode(e.message?:"原始资源不可用")}}}
@@ -930,6 +946,10 @@ class MainActivity : Activity() {
    }
    action("导入 GLB"){Controls().send("modelImport","{}")}
    action("模型库"){showModelLibrary()}
+   action("材质层"){showLocalLayers()}
+   action("渲染设置"){showLocalRenderSettings()}
+   action("保存工程"){saveLocalProject();status.text="当前模型工程已保存"}
+   action("渲染图片"){chooseExport()}
    action("导出 GLB"){beginModelExport()}
    action("最高画质"){if(viewer.asset!=null)maximumPreset() else status.text="请先导入模型"}
    action("正面"){yaw=0f;pitch=0f;spinning=false;applyTransform()}
@@ -958,6 +978,7 @@ class MainActivity : Activity() {
   if(viewer.asset==null){selected="full";importedFile=null;candidateMode=0}
   lighting(1.04f,1f,1f)
   status.text="本地模型模式 · 可直接导入 GLB，无需恢复原角色"
+  if(viewer.asset==null)resumeLocalProject()
   if(active)appUpdates.start()
  }
  private fun hideStandaloneControls(){
@@ -1026,9 +1047,9 @@ class MainActivity : Activity() {
     try{
      val j=JSONObject(data)
      when(command){
-      "ready"->{syncDetailAA();js("window.studioCandidate&&studioCandidate("+candidateMode+")");js("window.studioSourceBaseline&&studioSourceBaseline("+sourceBaseline+");window.studioLensZoom&&studioLensZoom("+lensZoom+")");js("window.studioLightProfile&&studioLightProfile("+lightProfile+")");js("window.studioIris&&studioIris("+(eyeActive&&!loading)+");window.studioIrisStrength&&studioIrisStrength("+irisStrength+")");js("window.studioPores&&studioPores("+poreStrength+")");js("window.studioSkin&&studioSkin("+skinSoftness+")");js("window.studioRefine&&studioRefine("+refineAtlas+")");js("window.studioLook&&studioLook("+cinematic+")");js("studioStatus("+JSONObject.quote(status.text.toString())+");studioModel("+JSONObject.quote(selected)+")");if(loading)js("window.studioProgress&&studioProgress("+lastLoadPercent.coerceAtLeast(0)+")") else if(viewer.asset!=null)js("studioLoaded("+JSONObject.quote(selected)+");window.studioDiagnostic&&studioDiagnostic("+diagnostic+");window.studioRegions&&studioRegions("+regionModel+");window.studioSSS&&studioSSS("+(sssInstance!=null)+");window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")}
+      "ready"->{if(selected=="imported")syncLocalUi();syncDetailAA();js("window.studioCandidate&&studioCandidate("+candidateMode+")");js("window.studioSourceBaseline&&studioSourceBaseline("+sourceBaseline+");window.studioLensZoom&&studioLensZoom("+lensZoom+")");js("window.studioLightProfile&&studioLightProfile("+lightProfile+")");js("window.studioIris&&studioIris("+(eyeActive&&!loading)+");window.studioIrisStrength&&studioIrisStrength("+irisStrength+")");js("window.studioPores&&studioPores("+poreStrength+")");js("window.studioSkin&&studioSkin("+skinSoftness+")");js("window.studioRefine&&studioRefine("+refineAtlas+")");js("window.studioLook&&studioLook("+cinematic+")");js("studioStatus("+JSONObject.quote(status.text.toString())+");studioModel("+JSONObject.quote(selected)+")");if(loading)js("window.studioProgress&&studioProgress("+lastLoadPercent.coerceAtLeast(0)+")") else if(viewer.asset!=null)js("studioLoaded("+JSONObject.quote(selected)+");window.studioDiagnostic&&studioDiagnostic("+diagnostic+");window.studioRegions&&studioRegions("+regionModel+");window.studioSSS&&studioSSS("+(sssInstance!=null)+");window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")}
       "pose"->{yaw=j.optDouble("yaw",0.0).toFloat();pitch=j.optDouble("pitch",0.0).toFloat().coerceIn(-85f,85f);zoom=j.optDouble("zoom",1.0).toFloat().coerceIn(.3f,2.5f);panX=j.optDouble("x",0.0).toFloat().coerceIn(-1.5f,1.5f);panY=j.optDouble("y",0.0).toFloat().coerceIn(-1.5f,1.5f);spinning=j.optBoolean("spin",false);applyTransform()}
-      "model"->{val m=j.optString("mode");if(m in listOf("full","mobile")&&(m!=selected||viewer.asset==null||candidateMode!=0)){diagnostic=false;selected=m;prefs.edit().putString("model",m).apply();loadMode(m)}}
+      "model"->{val m=j.optString("mode");if(m=="imported"){showModelLibrary()}else if(m in listOf("full","mobile")&&(m!=selected||viewer.asset==null||candidateMode!=0)){saveLocalProject();projectPrefs.edit().remove("lastModel").apply();diagnostic=false;selected=m;prefs.edit().putString("model",m).apply();loadMode(m)}}
       "diagnose"->{
        android.app.AlertDialog.Builder(this@MainActivity).setTitle("纹理加载诊断")
         .setMessage("引擎：Filament 1.56.0\n"+modelAudit+"\n加载进度："+lastLoadPercent.coerceAtLeast(0)+"%\n仅色彩图诊断使用当前规格的临时原始模型，绕过光照、金属度与法线，不修改原文件。进入后点击 UV 采样对照可切换 glTF 原材质与自定义采样器。")
@@ -1093,6 +1114,9 @@ class MainActivity : Activity() {
       "sourceBaseline"->toggleSourceBaseline()
       "modelImport"->{if(!loading&&!exportBusy){modelPickerOpen=true;try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),7)}catch(e:Exception){modelPickerOpen=false;throw e}}}
       "modelLibrary"->{if(!loading&&!exportBusy)showModelLibrary()}
+      "modelLayers"->showLocalLayers()
+      "projectSettings"->showLocalRenderSettings()
+      "projectSave"->{saveLocalProject();status.text="模型工程已保存"}
       "modelExport"->{if(!loading&&!exportBusy)beginModelExport()}
       "candidateImport"->{if(!loading&&!exportBusy)startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),83)}
       "candidateSelect"->{if(!loading&&!exportBusy)chooseCandidate()}
@@ -1102,13 +1126,14 @@ class MainActivity : Activity() {
       "uvAuto"->runUvComparison()
       "renderAudit"->showRenderAudit()
       "params"->applyUiParams(j)
-      "save"->{prefs.edit().putString("params",data).putFloat("skinSoftness",skinSoftness).apply();status.text="渲染参数已保存"}
-      "restore"->{js("studioRestore("+JSONObject.quote(prefs.getString("params","")?:"")+")")}
+      "save"->{if(selected=="imported"){saveLocalProject();status.text="当前模型工程已保存"}else{prefs.edit().putString("params",data).putFloat("skinSoftness",skinSoftness).apply();status.text="渲染参数已保存"}}
+      "restore"->{if(selected=="imported")syncLocalUi() else js("studioRestore("+JSONObject.quote(prefs.getString("params","")?:"")+")")}
       "compare"->{val p=surface.layoutParams as FrameLayout.LayoutParams;p.leftMargin=if(j.optBoolean("show"))(web.width*.43f).toInt() else 0;surface.layoutParams=p}
       "check"->{pausedResources=false;prefs.edit().putBoolean("paused",false).apply();appUpdates.check(true);sync(manual=true)}
       "rollback"->{android.app.AlertDialog.Builder(this@MainActivity).setTitle("恢复内置资源？").setMessage("仅恢复内置模型和光照，保留原始素材。").setNegativeButton("取消",null).setPositiveButton("恢复"){_,_->for(m in listOf("full","mobile")){File(filesDir,"model-"+m+".glb").delete()};getSharedPreferences("native_resource_updates",0).edit().clear().apply();pausedResources=true;prefs.edit().putBoolean("paused",true).apply();returnToBuiltIn();js("studioDefaults()");status.text="已恢复内置资源，自动资源检测已暂停"}.show()}
      }
     }catch(e:Exception){status.text="操作失败："+e.message}
+    if(command!="ready"&&command!="restore"&&!candidateImporting&&!loading&&!exportBusy&&!eyePreparing)saveLocalProject()
    }
   }
  }
@@ -1187,7 +1212,227 @@ class MainActivity : Activity() {
  private fun syncAdvancedUI(){
   js("window.studioSSS&&studioSSS("+(sssInstance!=null)+");window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")
  }
+ private fun localState():JSONObject=JSONObject()
+  .put("schema",1).put("exposure",exp.toDouble()).put("key",keyPower.toDouble()).put("ambient",ambientPower.toDouble())
+  .put("rough",rough.toDouble()).put("normal",normal.toDouble()).put("reflect",reflectPower.toDouble()).put("skin",skinSoftness.toDouble()).put("pores",poreStrength.toDouble())
+  .put("flat",flat).put("cinematic",cinematic).put("quality",qualityLevel).put("lightProfile",lightProfile).put("detailAA",detailAA).put("lensZoom",lensZoom)
+  .put("yaw",yaw.toDouble()).put("pitch",pitch.toDouble()).put("zoom",zoom.toDouble()).put("x",panX.toDouble()).put("y",panY.toDouble())
+  .put("effects",JSONObject().also{j->for((id,effect) in layerEffects)j.put(id.toString(),effect)})
+ private fun saveLocalProject(){
+  val f=importedFile?:return
+  if(selected!="imported"||loadedModelFile!=f||loading||viewer.asset==null||exportBusy)return
+  projectPrefs.edit().putString("project-"+f.name,localState().toString()).putString("lastModel",f.name).apply()
+ }
+ private fun restoreLocalProject(f:File){
+  val j=runCatching{JSONObject(projectPrefs.getString("project-"+f.name,"{}")?:"{}")}.getOrDefault(JSONObject())
+  fun number(name:String,default:Float,min:Float,max:Float)=j.optDouble(name,default.toDouble()).toFloat().let{if(it.isFinite())it.coerceIn(min,max)else default}
+  exp=number("exposure",1.04f,.55f,1.7f);keyPower=number("key",1f,0f,2f);ambientPower=number("ambient",1f,0f,2f)
+  rough=number("rough",1.13f,.65f,1.6f);normal=number("normal",.38f,0f,1f);reflectPower=number("reflect",.85f,0f,2f);skinSoftness=number("skin",.55f,0f,1f);poreStrength=number("pores",.35f,0f,1f)
+  flat=j.optBoolean("flat",false);cinematic=j.optBoolean("cinematic",true);qualityLevel=j.optDouble("quality",2.0).let{if(it.isFinite())it.coerceIn(0.0,2.0)else 2.0}
+  lightProfile=j.optInt("lightProfile",4).coerceIn(0,5);detailAA=j.optBoolean("detailAA",false);lensZoom=j.optBoolean("lensZoom",true)
+  yaw=number("yaw",0f,-360f,360f);pitch=number("pitch",0f,-85f,85f);zoom=number("zoom",1f,.3f,2.5f);panX=number("x",0f,-1.5f,1.5f);panY=number("y",0f,-1.5f,1.5f)
+  layerEffects.clear();j.optJSONObject("effects")?.let{effects->for(key in effects.keys()){val id=key.toIntOrNull()?:continue;val effect=effects.optString(key);if(id>=0&&effect in listOf("skin","hair","cloth","shell","eye","metal"))layerEffects[id]=effect}}
+ }
+ private fun syncLocalUi(){js("window.studioLocalState&&studioLocalState("+localState()+")")}
+ private fun resumeLocalProject():Boolean{
+  val name=projectPrefs.getString("lastModel",null)?:return false
+  val f=ModelFiles.list(this).firstOrNull{it.name==name}?:return false
+  openLibraryModel(f);return true
+ }
+ // Material identifiers are rewritten only in the transient engine buffer, never the original GLB.
+ // A stable material ID is preserved even for duplicate or unnamed source material slots.
+ private fun namedLocalBuffer(f:File):ByteBuffer{
+  java.io.RandomAccessFile(f,"r").use{r->
+   fun read()=Integer.reverseBytes(r.readInt())
+   require(read()==0x46546c67&&read()==2&&read().toLong()==f.length())
+   val n=read();require(n in 2..4_000_000&&n%4==0&&20L+n+8<=f.length()&&read()==0x4e4f534a)
+   val raw=ByteArray(n);r.readFully(raw)
+   val original=JSONObject(String(raw,Charsets.UTF_8).trim())
+   val doc=JSONObject(original.toString())
+   val materials=doc.optJSONArray("materials")?:org.json.JSONArray().also{doc.put("materials",it)}
+   val sourceMaterials=original.optJSONArray("materials")?:org.json.JSONArray().also{original.put("materials",it)}
+   var defaultId=-1
+   val meshes=doc.getJSONArray("meshes")
+   for(i in 0 until meshes.length()){
+    val ps=meshes.getJSONObject(i).getJSONArray("primitives")
+    for(k in 0 until ps.length()){
+     val p=ps.getJSONObject(k)
+     if(!p.has("material")){
+      if(defaultId<0){defaultId=materials.length();materials.put(JSONObject());sourceMaterials.put(JSONObject().put("name","默认材质"))}
+      p.put("material",defaultId)
+     }
+    }
+   }
+   require(materials.length()<=2048){"材质层数量超限"}
+   for(i in 0 until materials.length())materials.getJSONObject(i).put("name","Starling_layer_"+i)
+   val json=doc.toString().toByteArray(Charsets.UTF_8);val padded=(json.size+3)/4*4
+   require(padded<=4_000_000)
+   val remaining=f.length()-20-n;val total=20L+padded+remaining;require(total<=155_000_000L)
+   val b=ByteBuffer.allocateDirect(total.toInt()).order(ByteOrder.LITTLE_ENDIAN)
+   b.putInt(0x46546c67).putInt(2).putInt(total.toInt()).putInt(padded).putInt(0x4e4f534a)
+   b.put(json);repeat(padded-json.size){b.put(32.toByte())}
+   val ch=r.channel;while(b.hasRemaining())if(ch.read(b)<0)error("模型文件不完整")
+   b.flip();localDoc=original;localJsonSize=n
+   return b
+  }
+ }
+ private fun buildLocalLayers(){
+  localLayers.clear()
+  val doc=localDoc?:return;val materials=doc.optJSONArray("materials")?:return
+  val rm=viewer.engine.renderableManager;val groups=mutableMapOf<Int,MutableList<SkinBinding>>()
+  for(entity in viewer.asset?.entities?:IntArray(0)){
+   val ri=rm.getInstance(entity);if(ri==0)continue
+   for(i in 0 until rm.getPrimitiveCount(ri)){
+    val mi=rm.getMaterialInstanceAt(ri,i);val name=mi.name
+    if(!name.startsWith("Starling_layer_"))continue
+    val id=name.removePrefix("Starling_layer_").toIntOrNull()?:continue
+    if(id in 0 until materials.length())groups.getOrPut(id){mutableListOf()}.add(SkinBinding(entity,i,mi))
+   }
+  }
+  for((id,bindings) in groups.toSortedMap()){
+   val def=materials.getJSONObject(id);localLayers.add(ModelLayer(id,def.optString("name","").ifBlank{"材质 "+(id+1)},def,bindings))
+  }
+  modelAudit+="\n独立模型材质层："+localLayers.size+" / "+materials.length()
+ }
+ private fun resetLocalLayer(layer:ModelLayer){
+  val rm=viewer.engine.renderableManager
+  val p=layer.definition.optJSONObject("pbrMetallicRoughness")?:JSONObject()
+  for(binding in layer.bindings){
+   val ri=rm.getInstance(binding.entity);if(ri==0)continue
+   rm.setMaterialInstanceAt(ri,binding.primitive,binding.original)
+   val mi=binding.original
+   if(mi.material.hasParameter("metallicFactor"))mi.setParameter("metallicFactor",p.optDouble("metallicFactor",1.0).toFloat())
+   if(mi.material.hasParameter("roughnessFactor"))mi.setParameter("roughnessFactor",p.optDouble("roughnessFactor",1.0).toFloat())
+  }
+  activeLayerShaders.remove(layer.id)?.let{viewer.engine.destroyMaterialInstance(it)}
+ }
+ private fun layerTexture(layer:ModelLayer,ref:JSONObject?,parameter:String):Texture{
+  val srgb=parameter=="baseColorMap"
+  val doc=localDoc?:error("模型元数据不可用")
+  val p=layer.definition.optJSONObject("pbrMetallicRoughness")?:JSONObject()
+  var imageId=-1
+  if(ref!=null){
+   require(ref.optInt("texCoord",0)==0&&!ref.has("extensions")){"需要 UV0 且无纹理坐标扩展"}
+   val t=doc.getJSONArray("textures").getJSONObject(ref.getInt("index"));require(!t.has("extensions")){"纹理扩展暂不支持"}
+   val sampler=t.optInt("sampler",-1)
+   if(sampler>=0){val sp=doc.getJSONArray("samplers").getJSONObject(sampler);require(sp.optInt("wrapS",10497)==10497&&sp.optInt("wrapT",10497)==10497){"非重复纹理采样器暂不支持"}}
+   imageId=t.getInt("source")
+  }
+  val key=if(imageId>=0)"image-"+imageId+"-"+srgb else "constant-"+layer.id+"-"+parameter
+  layerTextures[key]?.let{return it}
+  val bmp=if(imageId>=0){
+   val im=doc.getJSONArray("images").getJSONObject(imageId)
+   val v=doc.getJSONArray("bufferViews").getJSONObject(im.getInt("bufferView"))
+   val len=v.getInt("byteLength");require(len in 1..32_000_000)
+   val bytes=ByteArray(len)
+   java.io.RandomAccessFile(importedFile?:error("无模型"),"r").use{it.seek(28L+localJsonSize+v.optLong("byteOffset",0));it.readFully(bytes)}
+   decodedAtlas(Atlas(parameter,bytes,srgb))
+  }else android.graphics.Bitmap.createBitmap(1,1,android.graphics.Bitmap.Config.ARGB_8888).apply{
+   fun channel(v:Double)=(v.coerceIn(0.0,1.0)*255+.5).toInt()
+   fun encode(v:Double):Int{val t=v.coerceIn(0.0,1.0);return channel(if(t<=.0031308)t*12.92 else 1.055*Math.pow(t,1.0/2.4)-.055)}
+   val color=when(parameter){
+    "baseColorMap"->{val factor=p.optJSONArray("baseColorFactor");Color.argb(channel(factor?.optDouble(3,1.0)?:1.0),encode(factor?.optDouble(0,1.0)?:1.0),encode(factor?.optDouble(1,1.0)?:1.0),encode(factor?.optDouble(2,1.0)?:1.0))}
+    "normalMap"->Color.rgb(128,128,255)
+    else->Color.rgb(255,channel(p.optDouble("roughnessFactor",1.0)),channel(p.optDouble("metallicFactor",1.0)))
+   };eraseColor(color)
+  }
+  val w=bmp.width;val h=bmp.height;val pixels=w.toLong()*h
+  if(w !in 1..4096||h !in 1..4096||layerTexturePixels+pixels>50_331_648L){bmp.recycle();error("高级材质纹理内存预算超限")}
+  val levels=32-Integer.numberOfLeadingZeros(maxOf(w,h))
+  val tex=Texture.Builder().width(w).height(h).levels(levels).sampler(Texture.Sampler.SAMPLER_2D).format(if(srgb)Texture.InternalFormat.SRGB8_A8 else Texture.InternalFormat.RGBA8).build(viewer.engine)
+  explicitTextures.add(tex);layerTextures[key]=tex;layerTexturePixels+=pixels
+  com.google.android.filament.android.TextureHelper.setBitmap(viewer.engine,tex,0,bmp,android.os.Handler(mainLooper),Runnable{bmp.recycle()})
+  tex.generateMipmaps(viewer.engine);return tex
+ }
+ private fun applyLocalLayer(layer:ModelLayer,effect:String){
+  resetLocalLayer(layer)
+  if(effect=="original")return
+  val rm=viewer.engine.renderableManager
+  if(effect=="eye"||effect=="metal"){
+   require(layer.bindings.all{it.original.material.hasParameter("metallicFactor")&&it.original.material.hasParameter("roughnessFactor")}){"该材质不支持原生金属度/粗糙度参数"}
+   for(binding in layer.bindings){
+    binding.original.setParameter("metallicFactor",if(effect=="eye")0f else 1f)
+    binding.original.setParameter("roughnessFactor",if(effect=="eye").24f else .28f)
+   };return
+  }
+  val def=layer.definition;val p=def.optJSONObject("pbrMetallicRoughness")?:JSONObject()
+  require(def.optString("alphaMode","OPAQUE")=="OPAQUE"&&!def.has("extensions")&&!def.has("emissiveTexture")&&!def.has("occlusionTexture")&&
+    (def.optJSONArray("emissiveFactor")?.let{a->(0 until a.length()).all{a.optDouble(it)==0.0}}?:true)){"保留透明、发光、遮蔽及扩展材质的原始 PBR"}
+  val base=p.optJSONObject("baseColorTexture");val mr=p.optJSONObject("metallicRoughnessTexture")
+  if(base!=null)require(p.optJSONArray("baseColorFactor")?.let{a->(0 until a.length()).all{a.optDouble(it)==1.0}}?:true){"非单位色彩图因子暂不支持高级替换"}
+  if(mr!=null)require(p.optDouble("metallicFactor",1.0)==1.0&&p.optDouble("roughnessFactor",1.0)==1.0){"非单位金属粗糙度因子暂不支持高级替换"}
+  val shader=when(effect){
+   "skin"->skinShader?:localShader(R.raw.studio_skin).also{skinShader=it}
+   "hair"->hairShader?:localShader(R.raw.studio_hair).also{hairShader=it}
+   "cloth"->clothShader?:localShader(R.raw.studio_cloth).also{clothShader=it}
+   "shell"->shellShader?:localShader(R.raw.studio_shell).also{shellShader=it}
+   else->error("未知材质效果")
+  }
+  require(layer.bindings.all{binding->rm.getEnabledAttributesAt(rm.getInstance(binding.entity),binding.primitive).containsAll(shader.requiredAttributes)}){"当前网格缺少高级着色器所需顶点属性"}
+  val mi=shader.createInstance("Studio_project_"+layer.id)
+  try{
+   val sampler=TextureSampler(TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,TextureSampler.MagFilter.LINEAR,TextureSampler.WrapMode.REPEAT);sampler.setAnisotropy(8f)
+   mi.setParameter("baseColorMap",layerTexture(layer,base,"baseColorMap"),sampler)
+   mi.setParameter("normalMap",layerTexture(layer,def.optJSONObject("normalTexture"),"normalMap"),sampler)
+   mi.setParameter("metallicRoughnessMap",layerTexture(layer,mr,"metallicRoughnessMap"),sampler)
+   when(effect){
+    "skin"->{mi.setParameter("softness",skinSoftness);mi.setParameter("poreStrength",poreStrength);mi.setParameter("microDetail",.5f);mi.setParameter("opticalDetail",.5f)}
+    "hair"->{mi.setParameter("strength",.55f);mi.setParameter("opticalDetail",.5f)}
+    "cloth","shell"->{mi.setParameter("strength",.55f);mi.setParameter("detailStrength",.5f)}
+   }
+   for(binding in layer.bindings)rm.setMaterialInstanceAt(rm.getInstance(binding.entity),binding.primitive,mi)
+   activeLayerShaders[layer.id]=mi
+  }catch(e:Exception){
+   for(binding in layer.bindings)rm.setMaterialInstanceAt(rm.getInstance(binding.entity),binding.primitive,binding.original)
+   viewer.engine.destroyMaterialInstance(mi);throw e
+  }
+ }
+ private fun localShader(id:Int):Material{
+  val bytes=resources.openRawResource(id).use{it.readBytes()};val b=ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder());b.put(bytes);b.flip()
+  return Material.Builder().payload(b,bytes.size).build(viewer.engine)
+ }
+ private fun effectLabel(effect:String)=when(effect){"skin"->"皮肤光学精修";"hair"->"头发各向异性";"cloth"->"织物微表面";"shell"->"双层烤漆";"eye"->"眼部 PBR";"metal"->"金属 PBR";else->"原始 PBR"}
+ private fun showLocalLayers(){
+  if(loading||candidateImporting||exportBusy||selected!="imported"||viewer.asset==null){Toast.makeText(this,"请先加载本地模型工程",Toast.LENGTH_SHORT).show();return}
+  if(localLayers.isEmpty()){status.text="未识别可编辑材质层";return}
+  val layers=localLayers.toList()
+  val labels=layers.map{layer->(layer.id+1).toString()+" · "+layer.label+" · "+effectLabel(layerEffects[layer.id]?:"original")+" · "+layer.bindings.size+" 图元"}.toTypedArray()
+  android.app.AlertDialog.Builder(this).setTitle("模型材质层 · "+layers.size).setItems(labels){_,i->chooseLocalEffect(layers[i])}.setNegativeButton("关闭",null).show()
+ }
+ private fun chooseLocalEffect(layer:ModelLayer){
+  val options=listOf("original","skin","hair","cloth","shell","eye","metal")
+  android.app.AlertDialog.Builder(this).setTitle("材质 "+(layer.id+1)+" · "+layer.label).setItems(options.map{effectLabel(it)}.toTypedArray()){_,i->
+   if(loading||candidateImporting||exportBusy||selected!="imported"||!localLayers.contains(layer))return@setItems
+   val effect=options[i];val previous=layerEffects[layer.id]?:"original"
+   try{applyLocalLayer(layer,effect);if(effect=="original")layerEffects.remove(layer.id)else layerEffects[layer.id]=effect;saveLocalProject();status.text=layer.label+" · "+effectLabel(effect)+" · 工程已保存"}
+   catch(e:Exception){runCatching{applyLocalLayer(layer,previous)}.onFailure{layerEffects.remove(layer.id);resetLocalLayer(layer)};saveLocalProject();status.text="材质效果未应用："+(e.message?:"不兼容");Toast.makeText(this,status.text,Toast.LENGTH_LONG).show()}
+  }.setNegativeButton("取消",null).show()
+ }
+ private fun showLocalRenderSettings(){
+  if(selected!="imported"||loading||candidateImporting||exportBusy||viewer.asset==null){Toast.makeText(this,"请先加载本地模型",Toast.LENGTH_SHORT).show();return}
+  val labels=arrayOf("最高画质","布光方案","影视/保真切换","近景抗锯齿","渲染参数","保存当前工程")
+  android.app.AlertDialog.Builder(this).setTitle("模型渲染设置").setItems(labels){_,i->
+   if(loading||candidateImporting||exportBusy)return@setItems
+   when(i){0->maximumPreset();1->chooseLightProfile();2->{cinematic=!cinematic;applyStudioLook()};3->toggleDetailAA();4->showLocalSliders();5->status.text="当前工程已保存"}
+   syncLocalUi();saveLocalProject()
+  }.setNegativeButton("关闭",null).show()
+ }
+ private fun showLocalSliders(){
+  val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8)}
+  fun bar(label:String,current:Float,min:Float,max:Float,update:(Float)->Unit){
+   val title=TextView(this);panel.addView(title);fun text(v:Float){title.text=label+" "+String.format(java.util.Locale.ROOT,"%.2f",v)}
+   text(current);panel.addView(SeekBar(this).apply{this.max=100;progress=((current-min)/(max-min)*100).toInt().coerceIn(0,100);setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+    override fun onProgressChanged(seekBar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser){val v=min+(max-min)*progress/100f;update(v);text(v);applyStudioLook()}}
+    override fun onStartTrackingTouch(seekBar:SeekBar?){}
+    override fun onStopTrackingTouch(seekBar:SeekBar?){saveLocalProject();syncLocalUi()}
+   })})
+  }
+  bar("曝光",exp,.55f,1.7f){exp=it};bar("主光",keyPower,0f,2f){keyPower=it};bar("环境光",ambientPower,0f,2f){ambientPower=it}
+  android.app.AlertDialog.Builder(this).setTitle("当前模型 · 渲染参数").setView(panel).setPositiveButton("保存"){_,_->saveLocalProject();syncLocalUi()}.setNegativeButton("关闭"){_,_->saveLocalProject();syncLocalUi()}.show()
+ }
  private fun returnToBuiltIn(){
+  saveLocalProject()
+  projectPrefs.edit().remove("lastModel").apply()
   if(!builtInReady){
    if(viewer.asset==null){selected="full";importedFile=null;candidateMode=0}
    status.text="原角色素材未恢复 · 请从模型库选择模型或重新导入"
@@ -1198,6 +1443,8 @@ class MainActivity : Activity() {
   loadMode(selected)
  }
  private fun openImportedNow(f:File):Boolean{
+  saveLocalProject()
+  restoreLocalProject(f)
   selected="imported";importedFile=f;candidateMode=0;sourceBaseline=false;diagnostic=false;eyeActive=false;regionModel=false;maxPresetPending=false;advancedMask=0;spinning=false
   js("window.studioCandidate&&studioCandidate(0);window.studioSourceBaseline&&studioSourceBaseline(false);window.studioIris&&studioIris(false)")
   return load(f)
@@ -1240,7 +1487,7 @@ class MainActivity : Activity() {
   android.app.AlertDialog.Builder(this).setTitle("候选资产 A/B 对照").setItems(labels){_,i->
    if(loading||exportBusy||candidateImporting)return@setItems
    val id=ids[i]
-   if(id==0){selected="full";sourceBaseline=true;diagnostic=false;loadMode(selected);js("window.studioSourceBaseline&&studioSourceBaseline(true)")}
+   if(id==0){saveLocalProject();projectPrefs.edit().remove("lastModel").apply();selected="full";sourceBaseline=true;diagnostic=false;loadMode(selected);js("window.studioSourceBaseline&&studioSourceBaseline(true)")}
    else if(candidateFile(id).exists())openCandidate(id)
    else Toast.makeText(this,"请先导入对应的已验证 GLB 候选模型",Toast.LENGTH_LONG).show()
   }.setNegativeButton("取消",null).show()
@@ -1259,6 +1506,7 @@ class MainActivity : Activity() {
     candidateImporting=false
     if(isDestroyed||isFinishing)return@runOnUiThread
     if(!valid){status.text="候选哈希不匹配，保留当前模型";return@runOnUiThread}
+    saveLocalProject();projectPrefs.edit().remove("lastModel").apply()
     selected="full";sourceBaseline=false;diagnostic=false;eyeActive=false;regionModel=false;maxPresetPending=false;advancedMask=0
     candidateMode=id;spinning=false
     js("window.studioCandidate&&studioCandidate("+id+");window.studioSourceBaseline&&studioSourceBaseline(false);window.studioIris&&studioIris(false)")
@@ -1490,10 +1738,10 @@ class MainActivity : Activity() {
    "旧皮肤 Subsurface 已移除，替换为保真 lit PBR；四套候选材质仍须逐项真机验证。虹膜候选面仅 69 个，眼球尚未独立重建。\n"+
    "标准 PNG 共用实时光影配置；离屏抗锯齿与超大尺寸 AO 仍有区别。\n"+
    "16-bit PNG 使用独立线性浮点回读及色调映射，实际精度依赖 GPU。\n\n"+modelAudit
-  android.app.AlertDialog.Builder(this).setTitle("渲染诊断 · V8.2").setMessage(report)
+  android.app.AlertDialog.Builder(this).setTitle("渲染诊断 · V8.3").setMessage(report)
    .setNegativeButton("关闭",null).setPositiveButton("复制报告"){_,_->
     val cm=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-    cm.setPrimaryClip(android.content.ClipData.newPlainText("Starling V8.2",report))
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("Starling V8.3",report))
     Toast.makeText(this,"诊断报告已复制",Toast.LENGTH_SHORT).show()
    }.show()
  }
@@ -1501,8 +1749,8 @@ class MainActivity : Activity() {
   if(exportBusy||loading){Toast.makeText(this,"请先完成当前操作",Toast.LENGTH_SHORT).show();return}
   if(selected=="imported"||candidateMode!=0){
    cinematic=true;qualityLevel=2.0;flat=false;detailAA=false;exp=1.04f;keyPower=1f;ambientPower=1f;lightProfile=4;syncDetailAA();applyStudioLook()
-   js("window.studioMaximum&&studioMaximum();studioModel("+JSONObject.quote(selected)+")")
-   status.text="当前模型最高画质 · 保留原生 GLB 材质";return
+   if(selected=="imported"){syncLocalUi();saveLocalProject()}else js("window.studioMaximum&&studioMaximum();studioModel("+JSONObject.quote(selected)+")")
+   status.text="当前模型最高画质 · 保留已设置材质效果";return
   }
   val reload=candidateMode!=0||sourceBaseline||!regionModel||selected!="full"||!cinematic||!refineAtlas||diagnostic
   sourceBaseline=false;js("window.studioSourceBaseline&&studioSourceBaseline(false)")
@@ -1917,13 +2165,15 @@ class MainActivity : Activity() {
  private fun load(f:File):Boolean {
   try {
    val n=f.length(); require(n in 20L..150_000_000L)
-   val b=ByteBuffer.allocateDirect(n.toInt()).order(ByteOrder.LITTLE_ENDIAN)
-   f.inputStream().channel.use { ch -> while(b.hasRemaining()) { if(ch.read(b)<0) error("文件不完整") } }
-   b.flip(); require(b.getInt(0)==0x46546c67); require(b.getInt(4)==2); require(b.getInt(8)==n.toInt())
+   val nativeLocal=selected=="imported"
+   val b=if(nativeLocal)namedLocalBuffer(f) else ByteBuffer.allocateDirect(n.toInt()).order(ByteOrder.LITTLE_ENDIAN).apply{
+    f.inputStream().channel.use{ch->while(hasRemaining()){if(ch.read(this)<0)error("文件不完整")}}
+    flip()
+   }
+   require(b.getInt(0)==0x46546c67); require(b.getInt(4)==2); require(b.getInt(8)==b.limit())
    val jsonSize=b.getInt(12);require(jsonSize in 2..4_000_000&&jsonSize%4==0&&20+jsonSize+8<=b.limit());require(b.getInt(16)==0x4e4f534a)
    val jsonBytes=ByteArray(jsonSize);b.position(20);b.get(jsonBytes)
    val doc=JSONObject(String(jsonBytes,Charsets.UTF_8).trim())
-   val nativeLocal=selected=="imported"
    val atlas=mutableListOf<Atlas>()
    if(nativeLocal){
     modelAudit="本地文件："+f.name+"\n材质："+(doc.optJSONArray("materials")?.length()?:0)+" · 图像："+(doc.optJSONArray("images")?.length()?:0)+" · 原生 glTF"
@@ -2113,7 +2363,7 @@ class MainActivity : Activity() {
   if(manual)status.text="保真恢复版：资源更新暂缓，程序更新正常"
  }
  override fun onResume() { super.onResume(); active=true; frames.postFrameCallback(ticker); if(initialized){if(!pausedResources)sync();appUpdates.start()} }
- override fun onPause() { active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
+ override fun onPause() { saveLocalProject();active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
 }
 EOF
 mkdir -p app/src/main/res/xml
@@ -2606,8 +2856,9 @@ $('save').onclick=()=>send('save',params());window.studioDefaults=()=>apply({...
 window.studioCloud=s=>{try{apply(JSON.parse(s));send('save',params())}catch(e){}};
 window.studioRestore=s=>{try{let p=JSON.parse(s||"{}");apply(p)}catch(e){studioDefaults()}};
 window.studioStatus=s=>{$('status').textContent=s};
-window.studioModel=m=>{$('model').value=m;$('switchModel').textContent=m==='full'?'切换轻量版':'切换高精度'};
-window.studioLoaded=m=>{$('skin').disabled=true;sssButton.disabled=true;hairButton.disabled=true;shellButton.disabled=true;studioShell(false);clothButton.disabled=true;studioCloth(false);studioSSS(false);studioHair(false);studioModel(m);$('msg').style.display='none';$('modelinfo').textContent=m==='imported'?'本地导入 GLB · 原生材质':m==='full'?'离线高精度模型 · 4K':'离线轻量模型 · 2K'};
+window.studioModel=m=>{let sel=$('model');if(!Array.from(sel.options).some(o=>o.value==='imported')){let o=document.createElement('option');o.value='imported';o.textContent='本地模型工程';sel.appendChild(o)}sel.value=m;$('switchModel').textContent=m==='imported'?'返回内置角色':m==='full'?'切换轻量版':'切换高精度'};
+window.studioLocalState=p=>{for(const n of names)if(Number.isFinite(p[n])){$(n).value=p[n];$(n+'V').value=Number(p[n]).toFixed(2)}$('light').value=p.flat?'0':'1';$('quality').value=String(p.quality);yaw=p.yaw;pitch=p.pitch;zoom=p.zoom;x=p.x;y=p.y;spin=false;$('spin').textContent='自动旋转';studioLook(p.cinematic);studioLightProfile(p.lightProfile);studioLensZoom(p.lensZoom);studioModel('imported')};
+window.studioLoaded=m=>{$('skin').disabled=true;sssButton.disabled=true;hairButton.disabled=true;shellButton.disabled=true;studioShell(false);clothButton.disabled=true;studioCloth(false);studioSSS(false);studioHair(false);studioModel(m);$('msg').style.display='none';$('modelinfo').textContent=m==='imported'?'本地模型工程 · 独立材质层':m==='full'?'离线高精度模型 · 4K':'离线轻量模型 · 2K'};
 function change(m){studioModel(m);$('msg').style.display='block';$('msg').textContent='正在加载模型…';send('model',{mode:m})}
 $('model').onchange=()=>change($('model').value);$('switchModel').onclick=()=>change($('model').value==='full'?'mobile':'full');
 $('endpoint').value='https://xinminyu168-spec.github.io/starling-3d-studio/';$('endpoint').readOnly=true;$('check').onclick=()=>send('check');$('rollback').onclick=()=>send('rollback');
@@ -2651,6 +2902,9 @@ const lightingButton=document.createElement('button');lightingButton.textContent
 window.studioLightProfile=i=>{lightingButton.textContent='灯光校准 · '+['标准主光','柔和棚拍','轮廓造型','角色肖像','均衡影视','轮廓增强'][i]};
 const modelImportButton=document.createElement('button');modelImportButton.textContent='导入模型 GLB';modelImportButton.style.margin='4px';modelImportButton.onclick=()=>send('modelImport');$('check').insertAdjacentElement('afterend',modelImportButton);
 const modelLibraryButton=document.createElement('button');modelLibraryButton.textContent='本地模型库';modelLibraryButton.style.margin='4px';modelLibraryButton.onclick=()=>send('modelLibrary');$('check').insertAdjacentElement('afterend',modelLibraryButton);
+const modelLayersButton=document.createElement('button');modelLayersButton.textContent='模型材质层 / 效果';modelLayersButton.style.margin='4px';modelLayersButton.onclick=()=>send('modelLayers');$('check').insertAdjacentElement('afterend',modelLayersButton);
+const projectSettingsButton=document.createElement('button');projectSettingsButton.textContent='模型渲染设置';projectSettingsButton.style.margin='4px';projectSettingsButton.onclick=()=>send('projectSettings');$('check').insertAdjacentElement('afterend',projectSettingsButton);
+const projectSaveButton=document.createElement('button');projectSaveButton.textContent='保存模型工程';projectSaveButton.style.margin='4px';projectSaveButton.onclick=()=>send('projectSave');$('check').insertAdjacentElement('afterend',projectSaveButton);
 const modelExportButton=document.createElement('button');modelExportButton.textContent='导出当前模型 GLB';modelExportButton.style.margin='4px';modelExportButton.onclick=()=>send('modelExport');$('check').insertAdjacentElement('afterend',modelExportButton);
 const signedAssetButton=document.createElement('button');signedAssetButton.textContent='导入独立签名资产更新包';signedAssetButton.style.margin='4px';signedAssetButton.onclick=()=>send('signedAssetImport');$('check').insertAdjacentElement('afterend',signedAssetButton);
 const candidateImport=document.createElement('button');candidateImport.textContent='导入已验证候选 GLB';candidateImport.style.margin='4px';candidateImport.onclick=()=>send('candidateImport');$('check').insertAdjacentElement('afterend',candidateImport);
@@ -2670,7 +2924,7 @@ const exportButton=document.createElement('button');exportButton.textContent='�
 const uvButton=document.createElement('button');uvButton.style.margin='4px';uvButton.disabled=true;window.studioUvProbe=on=>{uvButton.textContent=on?'UV 对照 B · 点击回到 A':'UV 对照 A · 点击切换 B'};studioUvProbe(false);uvButton.onclick=()=>send('uvProbe');$('check').insertAdjacentElement('afterend',uvButton);
 const uvAutoButton=document.createElement('button');uvAutoButton.textContent='自动 UV 一致性检测';uvAutoButton.style.margin='4px';uvAutoButton.disabled=true;uvAutoButton.onclick=()=>send('uvAuto');$('check').insertAdjacentElement('afterend',uvAutoButton);
 const diag=document.createElement('button');diag.textContent='纹理诊断';diag.style.margin='4px';diag.onclick=()=>send('diagnose');$('check').insertAdjacentElement('afterend',diag);
-window.studioReady=()=>{studioDefaults();send('ready');send('restore');send('quality',{value:2})};studioReady();
+window.studioReady=()=>{send('ready');send('restore')};studioReady();
 EOF
 
 # Build the same prefiltered environment format used by Filament's Android samples.
