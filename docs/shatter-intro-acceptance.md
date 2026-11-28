@@ -11,11 +11,28 @@
 
 CI 产物 `app-debug.apk` 是调试证书签名的。`SignedAssets` 会校验应用自身签名证书（`CERT` 常量），非正式证书时一律拒绝资产包并报 **“非正式版签名”**，因此在 CI 调试包上**开场动画永远不会播放**，导入也会失败。
 
-验收必须使用经永久密钥重签的 APK，走现有发布流程：
+> ⚠️ **验收通过前，不要把本分支合并到 `main`，也不要手动运行 “Starling permanent signed update”（`permanent-release.yml`）或 `sign-and-publish.yml`。**
+> 合并到 `main` 会触发 `main` 上的编译；编译成功后 `permanent-release.yml` 会自动用永久密钥重签、写入 `app-update-v2.json`（`enabled: true`）并推送到 `main`——**所有用户的手机都会收到这个未验收的 8.1 热更新**。
 
-1. 本分支合并到 `main`，等待 `main` 上的 **“Starling native Android”**（`.github/workflows/starling-native.yml`）构建成功。
-2. 由 **“Starling permanent signed update”**（`.github/workflows/permanent-release.yml`）完成重签与发布：该工作流在 `main` 的构建成功后自动触发，也可手动 `workflow_dispatch` 并填入构建 `run_id`。它只接受 `main` 分支、`bootstrap.sh` 与 `main` 一致、且 `versionCode` 大于 `app-update-v2.json` 的构建；用仓库 Secrets 中的永久密钥重签并校验证书 SHA-256 为 `065d80dd…c02c7ba`，发布到 `updates/starling-new-v<versionCode>.apk` 并更新 `app-update-v2.json`。
-3. 在手机上通过应用内更新安装（或下载上述 `updates/starling-new-v<versionCode>.apk` 覆盖安装），再按第 2 节导入碎片资产。
+验收用 APK 请在**你自己的电脑上本地重签**，整个过程不发布给任何人：
+
+1. 在 GitHub Actions 里打开本分支（或 PR）最新一次成功的 **“Starling native Android”** 运行，下载产物 `Starling-Filament-3.0-alpha`，解压得到 `app-debug.apk`。
+2. 把永久私钥转成 `apksigner` 能读的**仍然加密**的 PKCS#8（不要用 `-nocrypt`，私钥不能以明文落盘）：
+   ```
+   openssl pkcs8 -topk8 -v2 aes-256-cbc -inform PEM -outform DER \
+     -in migration-key.encrypted.pem -out migration-key.pk8
+   ```
+3. 用 Android SDK 的 `apksigner` 重签并核对证书：
+   ```
+   apksigner sign --key migration-key.pk8 --cert migration-cert.der \
+     --key-pass stdin --out starling-8.1-test.apk app-debug.apk
+   apksigner verify --print-certs starling-8.1-test.apk
+   ```
+   输出中的证书 SHA-256 必须是 `065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba`。
+4. `adb install -r starling-8.1-test.apk` 装到测试手机（覆盖安装，签名一致所以保留数据），再按第 2 节导入碎片资产。
+5. 用完删除 `migration-key.pk8` 和测试 APK；这些文件都不要提交、不要上传。
+
+全部验收通过后，再合并 PR——**合并的那一刻就是正式发布 8.1**。
 
 注意：正式发布的 APK 就是调试构建（`app-debug.apk`）重签而来，仍带 `FLAG_DEBUGGABLE`，所以 WebView 调试与 `introReverse` 命令在生产包中同样存在（只是没有界面按钮，见第 5 节）。
 
@@ -103,5 +120,6 @@ Studio.send('introReverse','{}')
 
 ## 6. CI 编译证据
 
-- 待填（见下方修复后记录）。
+- run 46148541785（`workflow_dispatch`，分支 `ccr-24c4dca4-56v9qu`，commit `5155140`）：成功。包含 intro-logic 单元测试、`:app:assembleDebug` 和 APK 签名校验。
+- 只证明能编译；验收结果以第 3 节真机记录为准。
 
