@@ -3,12 +3,12 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/project-archive-test.yml', 'tests/projects/**']
+    paths: ['.github/workflows/project-archive-test.yml', 'tests/projects/**', 'tests/layers/**']
 permissions:
   contents: read
 concurrency:
   group: starling-project-test
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   project-archive:
     runs-on: ubuntu-latest
@@ -44,7 +44,7 @@ jobs:
           Path('native-v3/app/src/main/assets/test-calibration.glb').write_bytes(a)
           PY
           mkdir -p native-v3/app/src/androidTest/java/com/starling/filament
-          cp tests/projects/ProjectArchiveTest.kt native-v3/app/src/androidTest/java/com/starling/filament/
+          cp tests/projects/ProjectArchiveTest.kt tests/layers/LayerArchiveTest.kt native-v3/app/src/androidTest/java/com/starling/filament/
           # No MainActivity startup bypass. Only ABI, test dependencies and synthetic fixture differ.
       - name: Compile both APKs before starting emulator
         run: gradle -p native-v3 :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
