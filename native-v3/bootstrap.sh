@@ -152,7 +152,7 @@ class MainActivity : Activity() {
  private val skinBindings=mutableListOf<SkinBinding>()
  private data class Atlas(val parameter:String,val image:ByteArray,val srgb:Boolean)
  private var pendingAtlas=listOf<Atlas>()
- private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();nodeEntities.clear();nodeTree=null;sceneMotionNodes.clear();sceneMotionLast=0L;layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
+ private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();nodeEntities.clear();nodeTree=null;sceneMotionNodes.clear();sceneMotionLast=0L;studioBlackSky?.let{viewer.scene.skybox=it};layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
  // The shared atlas has no semantic material ID. Only refine conservative
  // colour/roughness candidates; do not relabel arbitrary regions as skin/cloth.
  private fun decodedAtlas(a:Atlas,mutable:Boolean=false):android.graphics.Bitmap{
@@ -795,6 +795,27 @@ class MainActivity : Activity() {
  private var soloNode=-1
  private var nodeTree:ModelHierarchy.Tree?=null
  private val nodeEntities=mutableMapOf<Int,MutableList<Int>>()
+ private var studioBlackSky:Skybox?=null
+ private var singularitySky:Skybox?=null
+ private var singularitySkyFailed=false
+ private fun updateSceneSky(){
+  val black=studioBlackSky?:return
+  if(!isSingularityScene()){
+   viewer.scene.skybox=black
+   return
+  }
+  if(singularitySky==null&&!singularitySkyFailed){
+   runCatching{
+    val id=resources.getIdentifier("singularity_sky","raw",packageName)
+    require(id!=0){"星空资源不存在"}
+    val bytes=resources.openRawResource(id).use{it.readBytes()}
+    val data=ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+    data.put(bytes);data.flip()
+    singularitySky=com.google.android.filament.utils.KTX1Loader.createSkybox(viewer.engine,data)
+   }.onFailure{singularitySkyFailed=true;modelAudit+="\n星空载入失败，保留黑色背景："+it.message}
+  }
+  viewer.scene.skybox=singularitySky?:black
+ }
  private val singularityHash="9e3be78ef219566f75d5f3d3696ba9c28bb8476ec8cf4dce49ab5b0b36818633"
  private data class SceneMotionNode(val entity:Int,val base:FloatArray,val disk:Boolean,val phase:Float,val speed:Float)
  private val sceneMotionNodes=mutableListOf<SceneMotionNode>()
@@ -956,7 +977,8 @@ class MainActivity : Activity() {
    ibl=env
    engine.destroyIndirectLight(previous)
   }catch(e:Exception){status.text="HDR 环境载入失败，使用基础环境光"}
-  viewer.scene.skybox=Skybox.Builder().color(0f,0f,0f,1f).build(engine)
+  studioBlackSky=Skybox.Builder().color(0f,0f,0f,1f).build(engine)
+  viewer.scene.skybox=studioBlackSky
   viewer.view.ambientOcclusion=com.google.android.filament.View.AmbientOcclusion.NONE
   viewer.view.antiAliasing=com.google.android.filament.View.AntiAliasing.FXAA
   viewer.view.renderQuality=viewer.view.renderQuality.apply { hdrColorBuffer=com.google.android.filament.View.QualityLevel.HIGH }
@@ -2435,6 +2457,9 @@ class MainActivity : Activity() {
   val msaa=!highDepth&&qualityLevel>1&&(!export||longEdge<=3840)
   val clarity=detailOverride&&quality&&qualityLevel>=2&&msaa
   v.setPostProcessingEnabled(!highDepth)
+  val space=isSingularityScene()
+  v.bloomOptions=View.BloomOptions().apply{enabled=space&&!highDepth&&quality;strength=.32f}
+  v.fogOptions=View.FogOptions().apply{enabled=space&&!highDepth&&quality;density=.035f;color=floatArrayOf(.014f,.025f,.065f)}
   v.setColorGrading(if(quality)cinematicGrading else neutralGrading)
   v.setDynamicResolutionOptions(com.google.android.filament.View.DynamicResolutionOptions().apply{enabled=false})
   v.setShadowingEnabled(quality)
@@ -2462,6 +2487,7 @@ class MainActivity : Activity() {
  }
  private fun applyStudioLook(){
   val quality=cinematic&&!diagnostic
+  updateSceneSky()
   configureLook(viewer.view,quality)
   val lm=viewer.engine.lightManager
   if(mainLamp!=0)lm.setShadowCaster(lm.getInstance(mainLamp),quality)
@@ -2490,7 +2516,7 @@ class MainActivity : Activity() {
   positionStudioSpots()
   if(fillLamp!=0)lm.setIntensityCandela(lm.getInstance(fillLamp),if(flat||diagnostic)0f else fillCd*k)
   if(rimLamp!=0)lm.setIntensityCandela(lm.getInstance(rimLamp),if(flat||diagnostic)0f else rimCd*k)
-  setEnvironment(a)
+  setEnvironment(if(isSingularityScene())a*.38f else a)
  }
  private fun load(f:File):Boolean {
   try {
@@ -3987,6 +4013,13 @@ if [ "${STARLING_SKIP_IBL:-0}" != 1 ]; then
  test -s "$ibl"
  cp "$ibl" app/src/main/assets/studio_ibl.ktx
  mkdir -p app/src/main/res/raw
+ # Separate display sky; existing studio IBL remains unchanged.
+ python3 generate_singularity_sky.py "$tmp/singularity.hdr"
+ mkdir -p "$tmp/singularity_env"
+ "$cmgen" -q --format=ktx --size=512 --deploy="$tmp/singularity_env" "$tmp/singularity.hdr"
+ sky="$(find "$tmp/singularity_env" -name '*_skybox.ktx' -print -quit)"
+ test -s "$sky"
+ cp "$sky" app/src/main/res/raw/singularity_sky.ktx
  cat > "$tmp/studio_skin.mat" <<'MAT'
 material {
     name : Studio_skin_PBR,
