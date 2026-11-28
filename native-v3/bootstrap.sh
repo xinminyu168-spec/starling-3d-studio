@@ -27,8 +27,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 83
-  versionName '8.1'
+  versionCode 84
+  versionName '8.2'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -760,6 +760,8 @@ class MainActivity : Activity() {
    js("window.studioFailure&&studioFailure("+JSONObject.quote(status.text.toString())+")")
   }
  }
+ private var builtInReady=false
+ private var standaloneBar:LinearLayout?=null
  private var loadedModelFile:File?=null
  private var importedFile:File?=null
  private var pendingModelExport:File?=null
@@ -874,7 +876,7 @@ class MainActivity : Activity() {
      if(name=="reference.png")android.webkit.WebResourceResponse("image/png",null,StudioAssets.file(this@MainActivity,name).inputStream())
      else {
       val original=StudioAssets.file(this@MainActivity,"viewer.html").readText()
-      val ui=original.substringBefore("<script").replace("V2.3","V8.1").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
+      val ui=original.substringBefore("<script").replace("V2.3","V8.2").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
       val script=assets.open("studio-controls.js").bufferedReader().use{it.readText()}
       val html=ui+"<style>html,body,canvas{background:transparent!important}body.compare canvas{margin-left:43%;width:57%}</style><script>"+script+"</script></body></html>"
       android.webkit.WebResourceResponse("text/html","UTF-8",java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
@@ -889,6 +891,9 @@ class MainActivity : Activity() {
   Thread{
    try{StudioAssets.prepare(this);runOnUiThread{
     if(!isDestroyed){
+     candidateImporting=false
+     builtInReady=true
+     hideStandaloneControls()
      initialized=true
      pausedResources=prefs.getBoolean("paused",false)
      cinematic=prefs.getBoolean("cinematic",true)
@@ -906,14 +911,65 @@ class MainActivity : Activity() {
      loadMode(selected)
      if(active){appUpdates.start();if(!pausedResources)sync()}
     }
-   }}catch(e:Exception){runOnUiThread{if(!isDestroyed)showAssetRecovery(e.message?:"未知错误")}}
+   }}catch(e:Exception){runOnUiThread{if(!isDestroyed&&!isFinishing){candidateImporting=false;enterStandaloneMode(e.message?:"原始资源不可用")}}}
   }.start()
+ }
+ private fun enterStandaloneMode(reason:String){
+  builtInReady=false;initialized=true;pausedResources=true;regionModel=false;diagnostic=false
+  web.visibility=android.view.View.GONE
+  if(standaloneBar==null){
+   val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(25,32,43));setPadding(8,8,8,8)}
+   val scroll=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false}
+   val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+   fun action(label:String,fn:()->Unit){
+    actions.addView(Button(this).apply{text=label;isAllCaps=false;setOnClickListener{
+     if(!loading&&!candidateImporting&&!exportBusy&&!modelPickerOpen&&!eyePreparing)fn()
+     else Toast.makeText(this@MainActivity,"请先完成当前操作",Toast.LENGTH_SHORT).show()
+    }})
+   }
+   action("导入 GLB"){Controls().send("modelImport","{}")}
+   action("模型库"){showModelLibrary()}
+   action("导出 GLB"){beginModelExport()}
+   action("最高画质"){if(viewer.asset!=null)maximumPreset() else status.text="请先导入模型"}
+   action("正面"){yaw=0f;pitch=0f;spinning=false;applyTransform()}
+   action("侧面"){yaw=90f;pitch=0f;spinning=false;applyTransform()}
+   action("背面"){yaw=180f;pitch=0f;spinning=false;applyTransform()}
+   action("放大"){zoom=(zoom*1.15f).coerceAtMost(2.5f);applyTransform()}
+   action("缩小"){zoom=(zoom/1.15f).coerceAtLeast(.3f);applyTransform()}
+   action("旋转"){spinning=!spinning;status.text=if(spinning)"自动旋转" else "已停止旋转"}
+   action("恢复原角色"){showAssetRecovery("原角色素材尚未恢复")}
+   action("检查更新"){appUpdates.check(true)}
+   scroll.addView(actions);panel.addView(scroll,LinearLayout.LayoutParams(-1,-2))
+   status.setTextColor(Color.WHITE);status.setPadding(8,6,8,8);status.maxLines=3
+   panel.addView(status,LinearLayout.LayoutParams(-1,-2))
+   (surface.parent as FrameLayout).addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+   standaloneBar=panel
+   var lastX=0f;var lastY=0f
+   surface.setOnTouchListener{_,event->
+    when(event.actionMasked){
+     MotionEvent.ACTION_DOWN->{lastX=event.x;lastY=event.y;true}
+     MotionEvent.ACTION_MOVE->{if(!loading&&!candidateImporting&&viewer.asset!=null){yaw=(yaw+(event.x-lastX)*.35f)%360f;pitch=(pitch+(event.y-lastY)*.25f).coerceIn(-85f,85f);spinning=false;applyTransform()};lastX=event.x;lastY=event.y;true}
+     MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->true
+     else->true
+    }
+   }
+  }
+  if(viewer.asset==null){selected="full";importedFile=null;candidateMode=0}
+  lighting(1.04f,1f,1f)
+  status.text="本地模型模式 · 可直接导入 GLB，无需恢复原角色"
+  if(active)appUpdates.start()
+ }
+ private fun hideStandaloneControls(){
+  standaloneBar?.let{panel->panel.removeView(status);(panel.parent as? android.view.ViewGroup)?.removeView(panel)}
+  standaloneBar=null
+  surface.setOnTouchListener(null)
+  web.visibility=android.view.View.VISIBLE
  }
  private fun showAssetRecovery(reason:String){
   android.app.AlertDialog.Builder(this).setTitle("恢复原模型素材")
    .setMessage("本地资源尚未准备完成："+reason+"\n请选择从旧版备份转换的 Starling-assets.zip。七项资源全部通过 SHA-256 校验后才会恢复。")
    .setPositiveButton("选择素材备份"){_,_->startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),81)}
-   .setNegativeButton("退出"){_,_->finish()}.setCancelable(false).show()
+   .setNegativeButton("取消",null).show()
  }
  private fun applyTransform(){
   val asset=viewer.asset?:return
@@ -1131,6 +1187,11 @@ class MainActivity : Activity() {
   js("window.studioSSS&&studioSSS("+(sssInstance!=null)+");window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")
  }
  private fun returnToBuiltIn(){
+  if(!builtInReady){
+   if(viewer.asset==null){selected="full";importedFile=null;candidateMode=0}
+   status.text="原角色素材未恢复 · 请从模型库选择模型或重新导入"
+   return
+  }
   selected="full";importedFile=null;candidateMode=0;sourceBaseline=true;diagnostic=false;eyeActive=false;regionModel=false;maxPresetPending=false
   js("window.studioSourceBaseline&&studioSourceBaseline(true)")
   loadMode(selected)
@@ -1153,10 +1214,10 @@ class MainActivity : Activity() {
  }
  private fun showModelLibrary(){
   val models=ModelFiles.list(this)
-  val labels=arrayOf("返回内置高精度模型")+models.map{f->(prefs.getString("model-name-"+f.name,f.name.take(12)+".glb")?:f.name)+" · "+String.format(java.util.Locale.ROOT,"%.1f MB",f.length()/1000000.0)}.toTypedArray()
+  val labels=arrayOf(if(builtInReady)"返回内置高精度模型" else "恢复原角色素材")+models.map{f->(prefs.getString("model-name-"+f.name,f.name.take(12)+".glb")?:f.name)+" · "+String.format(java.util.Locale.ROOT,"%.1f MB",f.length()/1000000.0)}.toTypedArray()
   android.app.AlertDialog.Builder(this).setTitle("本地模型库").setItems(labels){_,i->
    if(loading||exportBusy||candidateImporting)return@setItems
-   if(i==0)returnToBuiltIn() else openLibraryModel(models[i-1])
+   if(i==0){if(builtInReady)returnToBuiltIn() else showAssetRecovery("原角色素材尚未恢复")} else openLibraryModel(models[i-1])
   }.setNegativeButton("关闭",null).show()
  }
  private fun beginModelExport(){
@@ -1428,10 +1489,10 @@ class MainActivity : Activity() {
    "旧皮肤 Subsurface 已移除，替换为保真 lit PBR；四套候选材质仍须逐项真机验证。虹膜候选面仅 69 个，眼球尚未独立重建。\n"+
    "标准 PNG 共用实时光影配置；离屏抗锯齿与超大尺寸 AO 仍有区别。\n"+
    "16-bit PNG 使用独立线性浮点回读及色调映射，实际精度依赖 GPU。\n\n"+modelAudit
-  android.app.AlertDialog.Builder(this).setTitle("渲染诊断 · V8.1").setMessage(report)
+  android.app.AlertDialog.Builder(this).setTitle("渲染诊断 · V8.2").setMessage(report)
    .setNegativeButton("关闭",null).setPositiveButton("复制报告"){_,_->
     val cm=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-    cm.setPrimaryClip(android.content.ClipData.newPlainText("Starling V8.1",report))
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("Starling V8.2",report))
     Toast.makeText(this,"诊断报告已复制",Toast.LENGTH_SHORT).show()
    }.show()
  }
@@ -2018,13 +2079,14 @@ class MainActivity : Activity() {
   }
   if(requestCode==81){
    val uri=data?.data
-   if(resultCode!=RESULT_OK||uri==null){showAssetRecovery("未选择备份");return}
+   if(resultCode!=RESULT_OK||uri==null){if(!builtInReady)status.text="已取消原角色恢复，可继续导入 GLB";return}
+   candidateImporting=true
    val progress=android.app.ProgressDialog(this).apply{setTitle("恢复模型");setMessage("正在读取并校验七项原始素材");setCancelable(false);show()}
    Thread{
     try{
      contentResolver.openInputStream(uri)!!.use{StudioAssets.importBackup(this,it)}
      runOnUiThread{if(!isDestroyed){progress.dismiss();prepareStartupAssets()}}
-    }catch(e:Exception){runOnUiThread{if(!isDestroyed){progress.dismiss();showAssetRecovery(e.message?:"备份校验失败")}}}
+    }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed){progress.dismiss();status.text="恢复失败："+(e.message?:"备份校验失败")}}}
    }.start()
    return
   }
