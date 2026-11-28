@@ -115,6 +115,29 @@ jobs:
               assertArrayEquals(bytes,stored.readBytes())
               ModelFiles.verifyStored(stored)
             }
+            @Test fun detectsModelAndArchiveByContentsRegardlessOfExtension(){
+              val bytes=fixture(textured=true)
+              val model=ModelImport.read(context,bytes.inputStream(),"renamed.zip")
+              assertNull(model.project)
+              assertEquals(hash(bytes)+".glb",model.file.name)
+              assertArrayEquals(bytes,model.file.readBytes())
+              val state=JSONObject().put("schema",1).put("zoom",1.4).put("cinematic",false)
+              val zip=ByteArrayOutputStream()
+              ProjectArchive.write(ProjectArchive.Snapshot(model.file,"scene.glb",state),zip)
+              val imported=ModelImport.read(context,zip.toByteArray().inputStream(),"renamed.glb")
+              assertEquals(model.file,imported.file)
+              assertNotNull(imported.project)
+              assertEquals(1.4,imported.project!!.state.getDouble("zoom"),0.00001)
+              assertFalse(imported.project!!.state.getBoolean("cinematic"))
+              assertArrayEquals(bytes,imported.file.readBytes())
+            }
+            @Test fun rejectsUnsupportedOrCorruptArchivesWithoutMutatingLibrary(){
+              val before=ModelFiles.list(context).map{it.name to hash(it.readBytes())}.toSet()
+              for(bytes in listOf(byteArrayOf(),byteArrayOf(0x67,0x6c),byteArrayOf(0x50,0x4b,0x03,0x04),"not a model".toByteArray())){
+                assertTrue(runCatching{ModelImport.read(context,bytes.inputStream(),"fake.glb")}.isFailure)
+                assertEquals(before,ModelFiles.list(context).map{it.name to hash(it.readBytes())}.toSet())
+              }
+            }
             @Test fun rejectsInvalidInputWithoutChangingLibrary(){
               val before=ModelFiles.list(context).map{it.name to hash(it.readBytes())}.toSet()
               val bad=listOf(fixture().copyOf(18),fixture(external=true),fixture(badView=true),fixture().apply{this[0]=0})
