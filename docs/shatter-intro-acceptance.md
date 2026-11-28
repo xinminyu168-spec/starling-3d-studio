@@ -5,7 +5,19 @@
 为 Starling 开场动画（碎片虚空 → 舞台 → 重聚 → 闪光 → 落定）制作碎片资产，并在真机上逐项验收。
 
 - 状态：**待设备验收**
-- CI 构建证据：run 46147258209 成功，提交 31e3e7e；APK 产物名 "Starling-Filament-3.0-alpha"（取自该 run）。
+- CI 编译证据（仅证明能编译，**不能用于验收**）：见第 6 节记录的 `starling-native.yml` run；APK 产物名 "Starling-Filament-3.0-alpha"。
+
+### 1.1 验收必须使用正式签名 APK
+
+CI 产物 `app-debug.apk` 是调试证书签名的。`SignedAssets` 会校验应用自身签名证书（`CERT` 常量），非正式证书时一律拒绝资产包并报 **“非正式版签名”**，因此在 CI 调试包上**开场动画永远不会播放**，导入也会失败。
+
+验收必须使用经永久密钥重签的 APK，走现有发布流程：
+
+1. 本分支合并到 `main`，等待 `main` 上的 **“Starling native Android”**（`.github/workflows/starling-native.yml`）构建成功。
+2. 由 **“Starling permanent signed update”**（`.github/workflows/permanent-release.yml`）完成重签与发布：该工作流在 `main` 的构建成功后自动触发，也可手动 `workflow_dispatch` 并填入构建 `run_id`。它只接受 `main` 分支、`bootstrap.sh` 与 `main` 一致、且 `versionCode` 大于 `app-update-v2.json` 的构建；用仓库 Secrets 中的永久密钥重签并校验证书 SHA-256 为 `065d80dd…c02c7ba`，发布到 `updates/starling-new-v<versionCode>.apk` 并更新 `app-update-v2.json`。
+3. 在手机上通过应用内更新安装（或下载上述 `updates/starling-new-v<versionCode>.apk` 覆盖安装），再按第 2 节导入碎片资产。
+
+注意：正式发布的 APK 就是调试构建（`app-debug.apk`）重签而来，仍带 `FLAG_DEBUGGABLE`，所以 WebView 调试与 `introReverse` 命令在生产包中同样存在（只是没有界面按钮，见第 5 节）。
 
 ## 2. 资产制作（仅在所有者本机）
 
@@ -34,6 +46,14 @@ python3 scripts/build-signed-asset.py shards.glb starling-intro.zip \
 
 ## 3. 验收结果表
 
+先记录设备内存（每台设备、每次冷启动前各记一次；用 `adb shell cat /proc/meminfo`，`MemTotal`≈`totalMem`，`MemAvailable`≈`availMem`，单位换算为 MB）：
+
+| 设备型号 | Android 版本 | totalMem (MB) | availMem (MB，冷启动前) | isLowRamDevice | 是否播放 | 备注 |
+|---|---|---|---|---|---|---|
+| | | | | | | |
+
+预期：`availMem` < 1024 MB（`MIN_AVAIL_MEM`）时一律不播放（含热启动）；`isLowRamDevice` 或 `totalMem` < 4096 MB 时仅热启动才播放。
+
 | 检查项 | 步骤 | 预期 | 结果 | 备注 |
 |---|---|---|---|---|
 | 冷启动播放 | 杀掉应用后重新启动 | 播放开场动画并落入正常视图 | | |
@@ -48,7 +68,7 @@ python3 scripts/build-signed-asset.py shards.glb starling-intro.zip \
 | 删除碎片资产 | 删除已导入的碎片资产后冷启动 | 无开场动画，启动时间正常 | | |
 | 开关关闭 | 点击“开场动画：开/关”切到关，重启 | 无开场动画 | | |
 | 系统动画关闭 | 系统设置中关闭动画（动画缩放=关），冷启动 | 无开场动画 | | |
-| 调试 introReverse | 调试包下触发 `introReverse` | 模型先碎裂再重新聚拢 | | |
+| 调试 introReverse | 按第 5 节在 chrome://inspect 控制台执行 `Studio.send('introReverse','{}')` | 模型先碎裂再重新聚拢 | | |
 | FPS | 30 次运行取平均 | 平均 ≥ 50 | | |
 | 温度 | 连续运行后记录机身温度 | 无异常发热（记录数值） | | |
 
@@ -56,15 +76,32 @@ python3 scripts/build-signed-asset.py shards.glb starling-intro.zip \
 
 | 目的 | 位置 |
 |---|---|
-| 内存门槛（低内存机不播放） | `native-v3/intro-logic/src/main/kotlin/com/starling/intro/IntroGate.kt` 中 `MIN_TOTAL_MEM`（当前 `4L shl 30`，即 4 GiB；`lowRamDevice` 或低于门槛且非热启动则不播放） |
+| 内存门槛（低内存机不播放） | `native-v3/intro-logic/src/main/kotlin/com/starling/intro/IntroGate.kt`：`MIN_AVAIL_MEM`（当前 `1L shl 30`，即 1 GiB；当前可用内存 `availMem` 低于它则一律不播放，热启动也不例外）；`MIN_TOTAL_MEM`（当前 `4L shl 30`，即 4 GiB；`lowRamDevice` 或总内存低于门槛时仅热启动播放）。注意 4 GB 手机系统报告的 `totalMem` 通常略低于 4 GiB |
 | 碎片数量 | 碎裂命令的 `--shards`（当前 300），需重新碎裂、签名、导入 |
 | 各阶段时长 | `native-v3/intro-logic/src/main/kotlin/com/starling/intro/IntroTimeline.kt` 的 `IntroTimeline` 构造默认值：`voidSec=1`、`stageSec=2`、`characterSec=1.5`、`flashSec=0.15`、`settleSec=0.35`、`maxExtraWaitSec=3`、`hardCapSec=12` |
 | 泛光/雾数值 | `native-v3/bootstrap.sh` 中 `ShatterIntro.kt` heredoc 的 `setLook(...)` 调用（约 2565 行：泛光 `.15+.6*bloom`，雾密度 `.08`）与 `setLook` 函数（约 2590 行，雾色 `.04,.11,.23`） |
-| 碎片/板片飘散幅度 | 同一 heredoc 的 `ShatterIntro` companion：`SHARD_DRIFT=1.6f`、`SLAB_DRIFT=2.5f`（约 2421–2422 行）；光点数 `GLOWS=160` |
+| 碎片/板片飘散幅度 | 同一 heredoc 的 `ShatterIntro` companion：`SHARD_DRIFT=1.6f`（单位为归一化单位立方体，已按每块碎片的父级缩放换算，与资产是厘米还是米无关）、`SLAB_DRIFT=2.5f`（舞台组空间，舞台缩放固定为 `STAGE_SCALE`）；光点数 `GLOWS=160` |
 
 注：行号会随提交变动，以符号名搜索为准。
 
 ### 调试与开关
 
 - 开关：控制面板按钮 **“开场动画：开/关”**（`studio-controls.js` 在 bootstrap.sh 中的 heredoc；点击发送 `introToggle`，状态栏提示“开场动画：开启（下次启动生效）/ 关闭”）。
-- 调试：`introReverse` 仅在可调试（debuggable）构建中、无开场进行且无加载、已有模型时生效，使用 starling 碎片资产演示“碎裂再重聚”。
+- 调试：`introReverse` 仅在可调试（`FLAG_DEBUGGABLE`）构建中、无开场进行且无加载、已有模型时生效，使用 starling 碎片资产演示“碎裂再重聚”。界面上没有按钮，触发方法见第 5 节。
+
+## 5. 触发 introReverse
+
+1. 应用为可调试构建（正式 APK 亦然，见 1.1），系统会自动开启其 WebView 调试，无需额外设置。
+2. 手机开启“开发者选项 → USB 调试”，USB 连接电脑，在电脑 Chrome 打开 `chrome://inspect`，在设备列表中找到 `com.xs.character.viewer` 的 WebView，点击 **inspect**。
+3. 等模型加载完成、开场结束后，在 Console 中执行：
+
+```
+Studio.send('introReverse','{}')
+```
+
+（`Studio` 是 `addJavascriptInterface(Controls(),"Studio")` 注入的对象，`Controls.send(command:String,data:String)` 的 `data` 必须是 JSON 字符串；`studio-controls.js` 自身的 `send(c,d)` 也是调用 `Studio.send(c,JSON.stringify(d))`。）条件不满足（无碎片资产、正在加载、已有开场）时静默无反应。
+
+## 6. CI 编译证据
+
+- 待填（见下方修复后记录）。
+
