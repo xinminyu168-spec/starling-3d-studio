@@ -46,6 +46,8 @@ jobs:
           mkdir -p native-v3/app/src/androidTest/java/com/starling/filament
           cp tests/standalone/ModelStandaloneTest.kt native-v3/app/src/androidTest/java/com/starling/filament/
           # No MainActivity startup bypass. Only ABI, test dependencies and synthetic fixture differ.
+      - name: Compile both APKs before starting emulator
+        run: gradle -p native-v3 :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -58,8 +60,23 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: gradle -p native-v3 :app:connectedDebugAndroidTest --no-daemon --stacktrace
+          ram-size: 4096M
+          heap-size: 512M
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: |
+            mkdir -p diagnostic
+            adb shell wm size 720x1280
+            adb shell wm density 240
+            adb logcat -c
+            adb logcat -v threadtime > diagnostic/live-logcat.txt &
+            logger=$!
+            trap 'kill "$logger" 2>/dev/null || true' EXIT
+            set +e
+            gradle -p native-v3 :app:connectedDebugAndroidTest --no-daemon --stacktrace
+            rc=$?
+            adb devices -l > diagnostic/adb-final.txt || true
+            free -m > diagnostic/host-memory.txt || true
+            exit "$rc"
       - name: Upload instrumentation and actual frame evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -69,4 +86,5 @@ jobs:
             native-v3/app/build/outputs/androidTest-results/
             native-v3/app/build/reports/androidTests/
             native-v3/app/build/outputs/connected_android_test_additional_output/
+            diagnostic/
           if-no-files-found: warn
