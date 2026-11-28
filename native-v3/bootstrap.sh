@@ -4139,7 +4139,7 @@ fragment {
         highp float core = max(materialParams.coreAngle,.0001);
         highp vec3 tangent = (ray-axis*c)/max(length(ray-axis*c),.00001);
         highp float w = (1.0-smoothstep(1.3*core,3.0*core,a))*smoothstep(.15*core,.75*core,a);
-        highp float shift = materialParams.strength*w*core/max(a,.75*core);
+        highp float shift = min(materialParams.strength*core/max(a,core),.45*core)*w;
         highp vec3 bent = normalize(ray-tangent*shift);
         vec3 sky = textureLod(materialParams_skybox,bent,0.0).rgb;
         material.baseColor = vec4(sky*materialParams.brightness,1.0);
