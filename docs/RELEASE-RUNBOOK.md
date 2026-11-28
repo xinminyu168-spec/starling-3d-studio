@@ -19,3 +19,6 @@
 
 ## 长期解决
 一次性由仓库所有者在可信本机运行 scripts/configure-permanent-signing.sh，将既有密钥授权给仓库加密 Secrets（STARLING_MIGRATION_KEY_PK8_B64、STARLING_MIGRATION_CERT_DER_B64）。脚本自动选择与当前源码匹配的成功构建。此步骤尚未完成，不得宣称已经具备永久自动发布能力。
+
+## 可复用离线签名工具（已测试）
+`scripts/prepare-offline-release.py` 是本地签名及元数据生成工具，Python 3 + cryptography 即可使用，无需临时重新编写 APK v2 签名代码。使用 `--build <CI ZIP> --backup <原加密备份 ZIP> --run <构建ID> --version <versionCode> --name <versionName> --output <新APK路径> --metadata <新JSON路径>`；仅在可信本机不回显输入备份密码。若已有正式签名 APK，可用 `--signed <APK>` 代替 `--backup` 验证并生成元数据，无需密码。输出路径必须不存在。V8.3 和 V8.4 的原构建及正式 APK 已实际验证，能复现签名块和摘要；临时测试密钥验证了签名生成、错误证书、篡改和错误构建拒绝逻辑，不用于正式发布。正式发布仍须云端 apksigner/zipalign/aapt 验证，仍依赖可用的原密钥授权。
