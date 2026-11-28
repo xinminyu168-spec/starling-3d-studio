@@ -1367,7 +1367,7 @@ class MainActivity : Activity() {
    require(materials.length()<=2048){"材质层数量超限"}
    for(i in 0 until materials.length())materials.getJSONObject(i).put("name","Starling_layer_"+i)
    ModelHierarchy.renameNodes(doc)
-   val json=doc.toString().toByteArray(Charsets.UTF_8);val padded=(json.size+3)/4*4
+   val json=encodeGlbJson(doc);val padded=(json.size+3)/4*4
    require(padded<=4_000_000)
    val remaining=f.length()-20-n;val total=20L+padded+remaining;require(total<=155_000_000L)
    val b=ByteBuffer.allocateDirect(total.toInt()).order(ByteOrder.LITTLE_ENDIAN)
@@ -2598,7 +2598,7 @@ class MainActivity : Activity() {
   }
   val used=doc.optJSONArray("extensionsUsed")?:org.json.JSONArray().also{doc.put("extensionsUsed",it)}
   if((0 until used.length()).none{used.optString(it)=="KHR_materials_unlit"})used.put("KHR_materials_unlit")
-  val json=doc.toString().toByteArray(Charsets.UTF_8)
+  val json=encodeGlbJson(doc)
   val padded=(json.size+3)/4*4
   source.position(20+jsonSize)
   val out=ByteBuffer.allocateDirect(20+padded+source.remaining()).order(ByteOrder.LITTLE_ENDIAN)
@@ -2978,6 +2978,22 @@ import java.io.InputStream
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import org.json.JSONObject
+
+// Android's JSON writer escapes slashes. Filament uses the MIME token verbatim.
+fun encodeGlbJson(doc:JSONObject):ByteArray{
+ val json=doc.toString()
+ val output=StringBuilder(json.length)
+ var index=0
+ while(index<json.length){
+  val char=json[index++]
+  if(char=='\\'&&index<json.length){
+   val escaped=json[index++]
+   if(escaped!='/')output.append(char)
+   output.append(escaped)
+  }else output.append(char)
+ }
+ return output.toString().toByteArray(Charsets.UTF_8)
+}
 
 object ModelFiles {
  private const val MAX=150_000_000L

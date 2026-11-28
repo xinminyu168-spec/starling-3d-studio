@@ -49,7 +49,7 @@ class ModelLibraryTest {
                 for (j in 0 until primitives.length()) primitives.getJSONObject(j).put("material", 0)
             }
         }
-        val json = doc.toString().toByteArray(Charsets.UTF_8)
+        val json = if (original) encodeGlbJson(doc) else doc.toString().toByteArray(Charsets.UTF_8)
         val padded = (json.size + 3) and -4
         val tail = 20 + jsonSize
         val length = 20 + padded + source.size - tail
