@@ -143,7 +143,7 @@ class MainActivity : Activity() {
  private val skinBindings=mutableListOf<SkinBinding>()
  private data class Atlas(val parameter:String,val image:ByteArray,val srgb:Boolean)
  private var pendingAtlas=listOf<Atlas>()
- private fun clearExplicit(){for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();localLayers.clear();layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
+ private fun clearExplicit(){for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
  // The shared atlas has no semantic material ID. Only refine conservative
  // colour/roughness candidates; do not relabel arbitrary regions as skin/cloth.
  private fun decodedAtlas(a:Atlas,mutable:Boolean=false):android.graphics.Bitmap{
@@ -464,6 +464,7 @@ class MainActivity : Activity() {
  // This is a bounded PBR surface adjustment, not subsurface scattering.
  // The candidate slot alone is adjusted; no base color or metallic override.
  private fun applySkinDetail(){
+  if(selected=="imported"){for((id,mi) in activeLayerShaders)if(activeLayerEffects[id]=="skin"){mi.setParameter("softness",skinSoftness);mi.setParameter("poreStrength",poreStrength)};return}
   if(!regionModel||diagnostic)return
   val t=skinSoftness.coerceIn(0f,1f)
   sssInstance?.setParameter("softness",t)
@@ -776,6 +777,7 @@ class MainActivity : Activity() {
  private val localLayers=mutableListOf<ModelLayer>()
  private val layerEffects=linkedMapOf<Int,String>()
  private val activeLayerShaders=mutableMapOf<Int,MaterialInstance>()
+ private val activeLayerEffects=mutableMapOf<Int,String>()
  private val layerTextures=mutableMapOf<String,Texture>()
  private var layerTexturePixels=0L
  private val projectPrefs by lazy{getSharedPreferences("studio_model_projects",0)}
@@ -1049,7 +1051,7 @@ class MainActivity : Activity() {
      when(command){
       "ready"->{if(selected=="imported")syncLocalUi();syncDetailAA();js("window.studioCandidate&&studioCandidate("+candidateMode+")");js("window.studioSourceBaseline&&studioSourceBaseline("+sourceBaseline+");window.studioLensZoom&&studioLensZoom("+lensZoom+")");js("window.studioLightProfile&&studioLightProfile("+lightProfile+")");js("window.studioIris&&studioIris("+(eyeActive&&!loading)+");window.studioIrisStrength&&studioIrisStrength("+irisStrength+")");js("window.studioPores&&studioPores("+poreStrength+")");js("window.studioSkin&&studioSkin("+skinSoftness+")");js("window.studioRefine&&studioRefine("+refineAtlas+")");js("window.studioLook&&studioLook("+cinematic+")");js("studioStatus("+JSONObject.quote(status.text.toString())+");studioModel("+JSONObject.quote(selected)+")");if(loading)js("window.studioProgress&&studioProgress("+lastLoadPercent.coerceAtLeast(0)+")") else if(viewer.asset!=null)js("studioLoaded("+JSONObject.quote(selected)+");window.studioDiagnostic&&studioDiagnostic("+diagnostic+");window.studioRegions&&studioRegions("+regionModel+");window.studioSSS&&studioSSS("+(sssInstance!=null)+");window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")}
       "pose"->{yaw=j.optDouble("yaw",0.0).toFloat();pitch=j.optDouble("pitch",0.0).toFloat().coerceIn(-85f,85f);zoom=j.optDouble("zoom",1.0).toFloat().coerceIn(.3f,2.5f);panX=j.optDouble("x",0.0).toFloat().coerceIn(-1.5f,1.5f);panY=j.optDouble("y",0.0).toFloat().coerceIn(-1.5f,1.5f);spinning=j.optBoolean("spin",false);applyTransform()}
-      "model"->{val m=j.optString("mode");if(m=="imported"){showModelLibrary()}else if(m in listOf("full","mobile")&&(m!=selected||viewer.asset==null||candidateMode!=0)){saveLocalProject();projectPrefs.edit().remove("lastModel").apply();diagnostic=false;selected=m;prefs.edit().putString("model",m).apply();loadMode(m)}}
+      "model"->{val m=j.optString("mode");if(m=="imported"){showModelLibrary()}else if(m in listOf("full","mobile")&&(m!=selected||viewer.asset==null||candidateMode!=0)){leaveLocalProject();diagnostic=false;selected=m;prefs.edit().putString("model",m).apply();loadMode(m)}}
       "diagnose"->{
        android.app.AlertDialog.Builder(this@MainActivity).setTitle("纹理加载诊断")
         .setMessage("引擎：Filament 1.56.0\n"+modelAudit+"\n加载进度："+lastLoadPercent.coerceAtLeast(0)+"%\n仅色彩图诊断使用当前规格的临时原始模型，绕过光照、金属度与法线，不修改原文件。进入后点击 UV 采样对照可切换 glTF 原材质与自定义采样器。")
@@ -1098,7 +1100,7 @@ class MainActivity : Activity() {
        }
        js("window.studioShell&&studioShell("+(shellInstance!=null)+")")
       }
-      "pores"->{poreStrength=j.optDouble("value",.35).toFloat().coerceIn(0f,1f);sssInstance?.setParameter("poreStrength",poreStrength);prefs.edit().putFloat("poreStrength",poreStrength).apply()}
+      "pores"->{poreStrength=j.optDouble("value",.35).toFloat().coerceIn(0f,1f);sssInstance?.setParameter("poreStrength",poreStrength);if(selected=="imported")applySkinDetail() else prefs.edit().putFloat("poreStrength",poreStrength).apply()}
       "export"->chooseExport()
       "exportProof"->packageExportProof()
       "maximum"->maximumPreset()
@@ -1224,14 +1226,25 @@ class MainActivity : Activity() {
   projectPrefs.edit().putString("project-"+f.name,localState().toString()).putString("lastModel",f.name).apply()
  }
  private fun restoreLocalProject(f:File){
-  val j=runCatching{JSONObject(projectPrefs.getString("project-"+f.name,"{}")?:"{}")}.getOrDefault(JSONObject())
+  val saved=projectPrefs.getString("project-"+f.name,null)
+  val j=runCatching{JSONObject(saved?:localState().put("effects",JSONObject()).toString())}.getOrDefault(JSONObject())
+  restoreLook(j)
+  layerEffects.clear();j.optJSONObject("effects")?.let{effects->for(key in effects.keys()){val id=key.toIntOrNull()?:continue;val effect=effects.optString(key);if(id>=0&&effect in listOf("skin","hair","cloth","shell","eye","metal"))layerEffects[id]=effect}}
+ }
+ private fun restoreLook(j:JSONObject){
   fun number(name:String,default:Float,min:Float,max:Float)=j.optDouble(name,default.toDouble()).toFloat().let{if(it.isFinite())it.coerceIn(min,max)else default}
   exp=number("exposure",1.04f,.55f,1.7f);keyPower=number("key",1f,0f,2f);ambientPower=number("ambient",1f,0f,2f)
   rough=number("rough",1.13f,.65f,1.6f);normal=number("normal",.38f,0f,1f);reflectPower=number("reflect",.85f,0f,2f);skinSoftness=number("skin",.55f,0f,1f);poreStrength=number("pores",.35f,0f,1f)
   flat=j.optBoolean("flat",false);cinematic=j.optBoolean("cinematic",true);qualityLevel=j.optDouble("quality",2.0).let{if(it.isFinite())it.coerceIn(0.0,2.0)else 2.0}
   lightProfile=j.optInt("lightProfile",4).coerceIn(0,5);detailAA=j.optBoolean("detailAA",false);lensZoom=j.optBoolean("lensZoom",true)
   yaw=number("yaw",0f,-360f,360f);pitch=number("pitch",0f,-85f,85f);zoom=number("zoom",1f,.3f,2.5f);panX=number("x",0f,-1.5f,1.5f);panY=number("y",0f,-1.5f,1.5f)
-  layerEffects.clear();j.optJSONObject("effects")?.let{effects->for(key in effects.keys()){val id=key.toIntOrNull()?:continue;val effect=effects.optString(key);if(id>=0&&effect in listOf("skin","hair","cloth","shell","eye","metal"))layerEffects[id]=effect}}
+ }
+ private fun leaveLocalProject(){
+  if(selected!="imported")return
+  saveLocalProject()
+  projectPrefs.edit().remove("lastModel").apply()
+  projectPrefs.getString("builtInLook",null)?.let{runCatching{restoreLook(JSONObject(it))}}
+  layerEffects.clear()
  }
  private fun syncLocalUi(){js("window.studioLocalState&&studioLocalState("+localState()+")")}
  private fun resumeLocalProject():Boolean{
@@ -1297,12 +1310,15 @@ class MainActivity : Activity() {
  private fun resetLocalLayer(layer:ModelLayer){
   val rm=viewer.engine.renderableManager
   val p=layer.definition.optJSONObject("pbrMetallicRoughness")?:JSONObject()
+  val previous=activeLayerEffects.remove(layer.id)
   for(binding in layer.bindings){
    val ri=rm.getInstance(binding.entity);if(ri==0)continue
    rm.setMaterialInstanceAt(ri,binding.primitive,binding.original)
    val mi=binding.original
-   if(mi.material.hasParameter("metallicFactor"))mi.setParameter("metallicFactor",p.optDouble("metallicFactor",1.0).toFloat())
-   if(mi.material.hasParameter("roughnessFactor"))mi.setParameter("roughnessFactor",p.optDouble("roughnessFactor",1.0).toFloat())
+   if(previous=="eye"||previous=="metal"){
+    if(mi.material.hasParameter("metallicFactor"))mi.setParameter("metallicFactor",p.optDouble("metallicFactor",1.0).toFloat())
+    if(mi.material.hasParameter("roughnessFactor"))mi.setParameter("roughnessFactor",p.optDouble("roughnessFactor",1.0).toFloat())
+   }
   }
   activeLayerShaders.remove(layer.id)?.let{viewer.engine.destroyMaterialInstance(it)}
  }
@@ -1353,7 +1369,7 @@ class MainActivity : Activity() {
    for(binding in layer.bindings){
     binding.original.setParameter("metallicFactor",if(effect=="eye")0f else 1f)
     binding.original.setParameter("roughnessFactor",if(effect=="eye").24f else .28f)
-   };return
+   };activeLayerEffects[layer.id]=effect;return
   }
   val def=layer.definition;val p=def.optJSONObject("pbrMetallicRoughness")?:JSONObject()
   require(def.optString("alphaMode","OPAQUE")=="OPAQUE"&&!def.has("extensions")&&!def.has("emissiveTexture")&&!def.has("occlusionTexture")&&
@@ -1381,7 +1397,7 @@ class MainActivity : Activity() {
     "cloth","shell"->{mi.setParameter("strength",.55f);mi.setParameter("detailStrength",.5f)}
    }
    for(binding in layer.bindings)rm.setMaterialInstanceAt(rm.getInstance(binding.entity),binding.primitive,mi)
-   activeLayerShaders[layer.id]=mi
+   activeLayerShaders[layer.id]=mi;activeLayerEffects[layer.id]=effect
   }catch(e:Exception){
    for(binding in layer.bindings)rm.setMaterialInstanceAt(rm.getInstance(binding.entity),binding.primitive,binding.original)
    viewer.engine.destroyMaterialInstance(mi);throw e
@@ -1396,7 +1412,7 @@ class MainActivity : Activity() {
   if(loading||candidateImporting||exportBusy||selected!="imported"||viewer.asset==null){Toast.makeText(this,"请先加载本地模型工程",Toast.LENGTH_SHORT).show();return}
   if(localLayers.isEmpty()){status.text="未识别可编辑材质层";return}
   val layers=localLayers.toList()
-  val labels=layers.map{layer->(layer.id+1).toString()+" · "+layer.label+" · "+effectLabel(layerEffects[layer.id]?:"original")+" · "+layer.bindings.size+" 图元"}.toTypedArray()
+  val labels=layers.map{layer->(layer.id+1).toString()+" · "+layer.label+" · "+effectLabel(activeLayerEffects[layer.id]?:"original")+(if(layerEffects.containsKey(layer.id)&&activeLayerEffects[layer.id]!=layerEffects[layer.id])"（预设未恢复）" else "")+" · "+layer.bindings.size+" 图元"}.toTypedArray()
   android.app.AlertDialog.Builder(this).setTitle("模型材质层 · "+layers.size).setItems(labels){_,i->chooseLocalEffect(layers[i])}.setNegativeButton("关闭",null).show()
  }
  private fun chooseLocalEffect(layer:ModelLayer){
@@ -1428,22 +1444,23 @@ class MainActivity : Activity() {
    })})
   }
   bar("曝光",exp,.55f,1.7f){exp=it};bar("主光",keyPower,0f,2f){keyPower=it};bar("环境光",ambientPower,0f,2f){ambientPower=it}
-  android.app.AlertDialog.Builder(this).setTitle("当前模型 · 渲染参数").setView(panel).setPositiveButton("保存"){_,_->saveLocalProject();syncLocalUi()}.setNegativeButton("关闭"){_,_->saveLocalProject();syncLocalUi()}.show()
+  bar("皮肤柔化",skinSoftness,0f,1f){skinSoftness=it;applySkinDetail()};bar("毛孔细节",poreStrength,0f,1f){poreStrength=it;applySkinDetail()}
+  android.app.AlertDialog.Builder(this).setTitle("当前模型 · 渲染参数").setView(ScrollView(this).apply{addView(panel)}).setPositiveButton("保存"){_,_->saveLocalProject();syncLocalUi()}.setNegativeButton("关闭"){_,_->saveLocalProject();syncLocalUi()}.show()
  }
  private fun returnToBuiltIn(){
-  saveLocalProject()
-  projectPrefs.edit().remove("lastModel").apply()
   if(!builtInReady){
    if(viewer.asset==null){selected="full";importedFile=null;candidateMode=0}
    status.text="原角色素材未恢复 · 请从模型库选择模型或重新导入"
    return
   }
+  leaveLocalProject()
   selected="full";importedFile=null;candidateMode=0;sourceBaseline=true;diagnostic=false;eyeActive=false;regionModel=false;maxPresetPending=false
   js("window.studioSourceBaseline&&studioSourceBaseline(true)")
   loadMode(selected)
  }
  private fun openImportedNow(f:File):Boolean{
   saveLocalProject()
+  if(selected!="imported")projectPrefs.edit().putString("builtInLook",localState().toString()).apply()
   restoreLocalProject(f)
   selected="imported";importedFile=f;candidateMode=0;sourceBaseline=false;diagnostic=false;eyeActive=false;regionModel=false;maxPresetPending=false;advancedMask=0;spinning=false
   js("window.studioCandidate&&studioCandidate(0);window.studioSourceBaseline&&studioSourceBaseline(false);window.studioIris&&studioIris(false)")
@@ -1487,7 +1504,7 @@ class MainActivity : Activity() {
   android.app.AlertDialog.Builder(this).setTitle("候选资产 A/B 对照").setItems(labels){_,i->
    if(loading||exportBusy||candidateImporting)return@setItems
    val id=ids[i]
-   if(id==0){saveLocalProject();projectPrefs.edit().remove("lastModel").apply();selected="full";sourceBaseline=true;diagnostic=false;loadMode(selected);js("window.studioSourceBaseline&&studioSourceBaseline(true)")}
+   if(id==0){leaveLocalProject();selected="full";sourceBaseline=true;diagnostic=false;loadMode(selected);js("window.studioSourceBaseline&&studioSourceBaseline(true)")}
    else if(candidateFile(id).exists())openCandidate(id)
    else Toast.makeText(this,"请先导入对应的已验证 GLB 候选模型",Toast.LENGTH_LONG).show()
   }.setNegativeButton("取消",null).show()
@@ -1506,7 +1523,7 @@ class MainActivity : Activity() {
     candidateImporting=false
     if(isDestroyed||isFinishing)return@runOnUiThread
     if(!valid){status.text="候选哈希不匹配，保留当前模型";return@runOnUiThread}
-    saveLocalProject();projectPrefs.edit().remove("lastModel").apply()
+    leaveLocalProject()
     selected="full";sourceBaseline=false;diagnostic=false;eyeActive=false;regionModel=false;maxPresetPending=false;advancedMask=0
     candidateMode=id;spinning=false
     js("window.studioCandidate&&studioCandidate("+id+");window.studioSourceBaseline&&studioSourceBaseline(false);window.studioIris&&studioIris(false)")
