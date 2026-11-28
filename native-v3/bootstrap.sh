@@ -735,6 +735,7 @@ class MainActivity : Activity() {
   if(percent!=lastLoadPercent){lastLoadPercent=percent;js("window.studioProgress&&studioProgress("+percent+")")}
   if(p>=.9999f){
    loading=false;loadBuffer=null
+   android.util.Log.i("StarlingModel","native resources loaded; local="+(selected=="imported"))
    try{
     if((sourceBaseline||candidateMode!=0||selected=="imported")&&!diagnostic){
      pendingAtlas=emptyList()
@@ -811,7 +812,7 @@ class MainActivity : Activity() {
  private var rimLamp=0
  private var pausedResources=false
  private val prefs by lazy { getSharedPreferences("studio_ui",0) }
- private fun js(code:String){if(::web.isInitialized&&!isDestroyed)web.evaluateJavascript(code,null)}
+ private fun js(code:String){if(builtInReady&&::web.isInitialized&&!isDestroyed&&web.visibility==android.view.View.VISIBLE)web.evaluateJavascript(code,null)}
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
@@ -1991,7 +1992,9 @@ class MainActivity : Activity() {
    pendingAtlas=atlas
    loadBuffer=input
    loading=true;loadStart=android.os.SystemClock.elapsedRealtime();lastLoadPercent=-1
+   android.util.Log.i("StarlingModel","native model load begin; bytes="+n+"; local="+nativeLocal)
    viewer.loadModelGlb(input);require(viewer.asset!=null){"Filament 无法解析模型"}
+   android.util.Log.i("StarlingModel","native model parsed")
    viewer.transformToUnitCube()
    val tm=viewer.engine.transformManager
    baseTransform=tm.getTransform(tm.getInstance(viewer.asset!!.root),FloatArray(16))
@@ -2035,6 +2038,7 @@ class MainActivity : Activity() {
      var count=0L
      contentResolver.openOutputStream(uri,"wt")!!.use{out->f.inputStream().use{count=it.copyTo(out,65536)};out.flush()}
      require(count==f.length()){"导出长度不一致"}
+     android.util.Log.i("StarlingModel","export stream complete; bytes="+count)
      runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="GLB 已导出 · "+count+" 字节"}
     }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="导出失败（目标可能存在不完整文件）："+e.message}}
    }.start()
@@ -2099,6 +2103,7 @@ class MainActivity : Activity() {
    try{
     val name=runCatching{contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}}.getOrNull()?.replace(Regex("[^\\p{L}\\p{N}._ -]"),"_")?.take(96)?.let{if(it.endsWith(".glb",true))it else it+".glb"}?:"model.glb"
     val f=contentResolver.openInputStream(uri)!!.use{ModelFiles.install(this,it)}
+    android.util.Log.i("StarlingModel","local model verified; bytes="+f.length())
     prefs.edit().putString("model-name-"+f.name,name).apply()
     runOnUiThread{candidateImporting=false;if(!isDestroyed&&!isFinishing){if(!openImportedNow(f))returnToBuiltIn()}}
    }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="导入失败："+e.message}}
