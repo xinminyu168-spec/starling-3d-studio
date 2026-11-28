@@ -28,8 +28,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 82
-  versionName '8.0'
+  versionCode 83
+  versionName '8.1'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -88,12 +88,14 @@ class MainActivity : Activity() {
  private var checking = false
  private var version = ""
  private var lastCheck = 0L
+ private var intro: ShatterIntro? = null
  private val frames = Choreographer.getInstance()
  private val ticker = object : Choreographer.FrameCallback {
   override fun doFrame(t: Long) {
    if (!active) return
    if(spinning&&!exportBusy){yaw=(yaw+0.45f)%360f;applyTransform()}
    if(viewer.view.viewport.width!=lastLensW||viewer.view.viewport.height!=lastLensH)applyLensProjection()
+   intro?.tick(t)
    viewer.render(t)
    loadProgress()
    if (t-lastCheck>30_000_000_000L) { lastCheck=t; if(initialized&&!pausedResources)sync() }
@@ -752,6 +754,7 @@ class MainActivity : Activity() {
    val presetReport=if(maxPresetPending){maxPresetPending=false;"最高画质 · 均衡影视 + 基础分区材质；自定义着色器关闭"}else null
    status.text=presetReport?:if(eyeActive)"虹膜反射试验 · "+irisLastResult else if(diagnostic)"仅色彩图诊断 · 已加载" else if(candidateMode!=0)"候选 "+candidateMode+" · glTF 原生独立贴图" else if(sourceBaseline)"原始 GLB PBR · 未修改材质" else if(cinematic)"影视渲染 · 纹理绑定完成" else "保真渲染 · 纹理绑定完成"
    js("studioLoaded("+JSONObject.quote(selected)+");window.studioDiagnostic&&studioDiagnostic("+diagnostic+");window.studioRegions&&studioRegions("+regionModel+");window.studioSSS&&studioSSS("+(sssInstance!=null)+");window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")
+   intro?.modelReady()
   }else if(android.os.SystemClock.elapsedRealtime()-loadStart>60000L){
    loading=false
    viewer.destroyModel();clearExplicit();loadBuffer=null
@@ -871,7 +874,7 @@ class MainActivity : Activity() {
      if(name=="reference.png")android.webkit.WebResourceResponse("image/png",null,StudioAssets.file(this@MainActivity,name).inputStream())
      else {
       val original=StudioAssets.file(this@MainActivity,"viewer.html").readText()
-      val ui=original.substringBefore("<script").replace("V2.3","V8.0").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
+      val ui=original.substringBefore("<script").replace("V2.3","V8.1").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
       val script=assets.open("studio-controls.js").bufferedReader().use{it.readText()}
       val html=ui+"<style>html,body,canvas{background:transparent!important}body.compare canvas{margin-left:43%;width:57%}</style><script>"+script+"</script></body></html>"
       android.webkit.WebResourceResponse("text/html","UTF-8",java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
@@ -884,7 +887,11 @@ class MainActivity : Activity() {
  }
  private fun prepareStartupAssets(){
   Thread{
-   try{StudioAssets.prepare(this);runOnUiThread{
+   try{
+    val warm=listOf("mobile.glb","full.glb","native_full.glb").all{runCatching{StudioAssets.file(this,it)}.isSuccess}
+    StudioAssets.prepare(this)
+    val shards=if(introPrefs.getBoolean("enabled",true))SignedAssets.introShards(this,"starling") else null
+    runOnUiThread{
     if(!isDestroyed){
      initialized=true
      pausedResources=prefs.getBoolean("paused",false)
@@ -900,12 +907,31 @@ class MainActivity : Activity() {
      if(selected!="mobile")selected="full"
      web.loadUrl("https://appassets.androidplatform.net/studio/viewer.html")
      lighting(1.04f,1f,1f)
+     startIntro(shards,warm)
      loadMode(selected)
      if(active){appUpdates.start();if(!pausedResources)sync()}
     }
    }}catch(e:Exception){runOnUiThread{if(!isDestroyed)showAssetRecovery(e.message?:"未知错误")}}
   }.start()
  }
+ private val introPrefs by lazy { getSharedPreferences("intro",0) }
+ private val debuggable get()=(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0
+ private fun startIntro(shards:File?,warm:Boolean){
+  if(intro!=null||shards==null)return
+  val am=getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+  val mem=android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mem)
+  val scale=android.provider.Settings.Global.getFloat(contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)
+  if(!com.starling.intro.IntroGate.shouldPlay(com.starling.intro.DeviceFacts(introPrefs.getBoolean("enabled",true),true,true,mem.totalMem,am.isLowRamDevice,warm,scale)))return
+  beginIntro(shards).start()
+ }
+ private fun beginIntro(shards:File):ShatterIntro{
+  val i=ShatterIntro(this,viewer,shards,{},::endIntro,::poseMatrix)
+  intro=i;web.visibility=android.view.View.INVISIBLE
+  return i
+ }
+ private fun endIntro(){intro=null;web.visibility=android.view.View.VISIBLE;applyTransform();applyLensProjection()}
+ // Intro: any tap skips; no touch reaches the WebView or gestures while it plays.
+ override fun dispatchTouchEvent(e:MotionEvent):Boolean{val i=intro?:return super.dispatchTouchEvent(e);if(e.actionMasked==MotionEvent.ACTION_UP)i.abort();return true}
  private fun showAssetRecovery(reason:String){
   android.app.AlertDialog.Builder(this).setTitle("恢复原模型素材")
    .setMessage("本地资源尚未准备完成："+reason+"\n请选择从旧版备份转换的 Starling-assets.zip。七项资源全部通过 SHA-256 校验后才会恢复。")
@@ -915,7 +941,16 @@ class MainActivity : Activity() {
  private fun applyTransform(){
   val asset=viewer.asset?:return
   val base=baseTransform?:return
-  val m=FloatArray(16);val result=FloatArray(16)
+  val m=poseMatrix();val result=FloatArray(16)
+  android.opengl.Matrix.multiplyMM(result,0,m,0,base,0)
+  val tm=viewer.engine.transformManager
+  tm.setTransform(tm.getInstance(asset.root),result)
+  positionStudioSpots()
+  applyLensProjection()
+ }
+ // Display pose about the (0,0,-4) pivot; also lands the intro on the same framing.
+ private fun poseMatrix():FloatArray{
+  val m=FloatArray(16)
   android.opengl.Matrix.setIdentityM(m,0)
   android.opengl.Matrix.translateM(m,0,if(lensZoom)0f else panX,if(lensZoom)0f else panY,-4f)
   android.opengl.Matrix.rotateM(m,0,pitch,1f,0f,0f)
@@ -923,11 +958,7 @@ class MainActivity : Activity() {
   val scale=if(lensZoom)1f else zoom
   android.opengl.Matrix.scaleM(m,0,scale,scale,scale)
   android.opengl.Matrix.translateM(m,0,0f,0f,4f)
-  android.opengl.Matrix.multiplyMM(result,0,m,0,base,0)
-  val tm=viewer.engine.transformManager
-  tm.setTransform(tm.getInstance(asset.root),result)
-  positionStudioSpots()
-  applyLensProjection()
+  return m
  }
  private fun applyLensProjection(){
   val vp=viewer.view.viewport
@@ -966,7 +997,7 @@ class MainActivity : Activity() {
     try{
      val j=JSONObject(data)
      when(command){
-      "ready"->{syncDetailAA();js("window.studioCandidate&&studioCandidate("+candidateMode+")");js("window.studioSourceBaseline&&studioSourceBaseline("+sourceBaseline+");window.studioLensZoom&&studioLensZoom("+lensZoom+")");js("window.studioLightProfile&&studioLightProfile("+lightProfile+")");js("window.studioIris&&studioIris("+(eyeActive&&!loading)+");window.studioIrisStrength&&studioIrisStrength("+irisStrength+")");js("window.studioPores&&studioPores("+poreStrength+")");js("window.studioSkin&&studioSkin("+skinSoftness+")");js("window.studioRefine&&studioRefine("+refineAtlas+")");js("window.studioLook&&studioLook("+cinematic+")");js("studioStatus("+JSONObject.quote(status.text.toString())+");studioModel("+JSONObject.quote(selected)+")");if(loading)js("window.studioProgress&&studioProgress("+lastLoadPercent.coerceAtLeast(0)+")") else if(viewer.asset!=null)js("studioLoaded("+JSONObject.quote(selected)+");window.studioDiagnostic&&studioDiagnostic("+diagnostic+");window.studioRegions&&studioRegions("+regionModel+");window.studioSSS&&studioSSS("+(sssInstance!=null)+");window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")}
+      "ready"->{js("window.studioIntro&&studioIntro("+introPrefs.getBoolean("enabled",true)+")");syncDetailAA();js("window.studioCandidate&&studioCandidate("+candidateMode+")");js("window.studioSourceBaseline&&studioSourceBaseline("+sourceBaseline+");window.studioLensZoom&&studioLensZoom("+lensZoom+")");js("window.studioLightProfile&&studioLightProfile("+lightProfile+")");js("window.studioIris&&studioIris("+(eyeActive&&!loading)+");window.studioIrisStrength&&studioIrisStrength("+irisStrength+")");js("window.studioPores&&studioPores("+poreStrength+")");js("window.studioSkin&&studioSkin("+skinSoftness+")");js("window.studioRefine&&studioRefine("+refineAtlas+")");js("window.studioLook&&studioLook("+cinematic+")");js("studioStatus("+JSONObject.quote(status.text.toString())+");studioModel("+JSONObject.quote(selected)+")");if(loading)js("window.studioProgress&&studioProgress("+lastLoadPercent.coerceAtLeast(0)+")") else if(viewer.asset!=null)js("studioLoaded("+JSONObject.quote(selected)+");window.studioDiagnostic&&studioDiagnostic("+diagnostic+");window.studioRegions&&studioRegions("+regionModel+");window.studioSSS&&studioSSS("+(sssInstance!=null)+");window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")}
       "pose"->{yaw=j.optDouble("yaw",0.0).toFloat();pitch=j.optDouble("pitch",0.0).toFloat().coerceIn(-85f,85f);zoom=j.optDouble("zoom",1.0).toFloat().coerceIn(.3f,2.5f);panX=j.optDouble("x",0.0).toFloat().coerceIn(-1.5f,1.5f);panY=j.optDouble("y",0.0).toFloat().coerceIn(-1.5f,1.5f);spinning=j.optBoolean("spin",false);applyTransform()}
       "model"->{val m=j.optString("mode");if(m in listOf("full","mobile")&&(m!=selected||viewer.asset==null)){diagnostic=false;selected=m;prefs.edit().putString("model",m).apply();loadMode(m)}}
       "diagnose"->{
@@ -1038,6 +1069,8 @@ class MainActivity : Activity() {
       "uvAuto"->runUvComparison()
       "renderAudit"->showRenderAudit()
       "params"->applyUiParams(j)
+      "introToggle"->{val on=!introPrefs.getBoolean("enabled",true);introPrefs.edit().putBoolean("enabled",on).apply();js("window.studioIntro&&studioIntro("+on+")");status.text=if(on)"开场动画：开启（下次启动生效）" else "开场动画：关闭"}
+      "introReverse"->if(debuggable&&intro==null&&!loading&&viewer.asset!=null){SignedAssets.introShards(this@MainActivity,"starling")?.let{f->val i=beginIntro(f);i.startReverse{i.modelReady()}}}
       "save"->{prefs.edit().putString("params",data).putFloat("skinSoftness",skinSoftness).apply();status.text="渲染参数已保存"}
       "restore"->{js("studioRestore("+JSONObject.quote(prefs.getString("params","")?:"")+")")}
       "compare"->{val p=surface.layoutParams as FrameLayout.LayoutParams;p.leftMargin=if(j.optBoolean("show"))(web.width*.43f).toInt() else 0;surface.layoutParams=p}
@@ -1374,10 +1407,10 @@ class MainActivity : Activity() {
    "旧皮肤 Subsurface 已移除，替换为保真 lit PBR；四套候选材质仍须逐项真机验证。虹膜候选面仅 69 个，眼球尚未独立重建。\n"+
    "标准 PNG 共用实时光影配置；离屏抗锯齿与超大尺寸 AO 仍有区别。\n"+
    "16-bit PNG 使用独立线性浮点回读及色调映射，实际精度依赖 GPU。\n\n"+modelAudit
-  android.app.AlertDialog.Builder(this).setTitle("渲染诊断 · V8.0").setMessage(report)
+  android.app.AlertDialog.Builder(this).setTitle("渲染诊断 · V8.1").setMessage(report)
    .setNegativeButton("关闭",null).setPositiveButton("复制报告"){_,_->
     val cm=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-    cm.setPrimaryClip(android.content.ClipData.newPlainText("Starling V8.0",report))
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("Starling V8.1",report))
     Toast.makeText(this,"诊断报告已复制",Toast.LENGTH_SHORT).show()
    }.show()
  }
@@ -1965,7 +1998,7 @@ class MainActivity : Activity() {
   if(manual)status.text="保真恢复版：资源更新暂缓，程序更新正常"
  }
  override fun onResume() { super.onResume(); active=true; frames.postFrameCallback(ticker); if(initialized){if(!pausedResources)sync();appUpdates.start()} }
- override fun onPause() { active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
+ override fun onPause() { intro?.abort(); active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
 }
 EOF
 mkdir -p app/src/main/res/xml
@@ -2352,6 +2385,392 @@ object StudioAssets {
  }
 }
 EOF
+cat > app/src/main/java/com/starling/filament/ShatterIntro.kt <<'EOF'
+package com.starling.filament
+import android.app.Activity
+import android.opengl.Matrix
+import com.google.android.filament.*
+import com.google.android.filament.gltfio.AssetLoader
+import com.google.android.filament.gltfio.FilamentAsset
+import com.google.android.filament.gltfio.ResourceLoader
+import com.google.android.filament.gltfio.UbershaderProvider
+import com.google.android.filament.utils.ModelViewer
+import com.starling.intro.*
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.*
+
+// Shatter -> reassemble intro and its reverse transition. Intro content renders on layer 2; the display
+// model keeps layer 1 and is only hidden (never destroyed) until the first flash frame swaps it in.
+// ModelViewer keeps its AssetLoader private, so the shard asset gets its own loader and resource loader.
+class ShatterIntro(
+ private val activity:Activity,
+ private val viewer:ModelViewer,
+ private val shards:File,
+ private val onSwap:()->Unit,
+ private val onDone:()->Unit,
+ // Display pose about the (0,0,-4) pivot, the same matrix MainActivity applies before baseTransform.
+ private val pose:()->FloatArray={FloatArray(16).also{Matrix.setIdentityM(it,0)}}
+){
+ private companion object{
+  const val SEED=20261128
+  const val LAYER=0x2
+  const val STAGE_SCALE=.6f
+  const val SHARD_DRIFT=1.6f
+  const val SLAB_DRIFT=2.5f
+  const val GLOWS=160
+ }
+ private val engine=viewer.engine
+ private val tm=engine.transformManager
+ private val rm=engine.renderableManager
+ private val timeline=IntroTimeline()
+ // The dolly lands when FLASH begins so shards and the display model coincide at the swap.
+ private val camEnd=(timeline.stageSec+timeline.characterSec)/(timeline.stageSec+timeline.characterSec+timeline.flashSec+timeline.settleSec)
+ private var started=false
+ private var finished=false
+ private var shown=false
+ private var swapped=false
+ private var reverse=false
+ private var onShattered:(()->Unit)?=null
+ private var firstTick=0L
+ private var clock=0L
+ private var lastSec=0f
+ private var readyAt:Float?=null
+ private var lastBloom=-1f
+ private var savedBloom:View.BloomOptions?=null
+ private var savedFog:View.FogOptions?=null
+ private var buffer:ByteBuffer?=null
+ private var provider:UbershaderProvider?=null
+ private var loader:AssetLoader?=null
+ private var resources:ResourceLoader?=null
+ private var asset:FilamentAsset?=null
+ private var shardEntities=IntArray(0)
+ private var shardRest=arrayOf<FloatArray>()
+ private var shardOrder=FloatArray(0)
+ private var root=0
+ private var feetY=-1f
+ private var slabs=listOf<Slab>()
+ private var slabEntities=IntArray(0)
+ private var slabInstances=listOf<MaterialInstance>()
+ private var glowEntities=IntArray(0)
+ private var glowSeeds=FloatArray(0)
+ private var glowInstance:MaterialInstance?=null
+ private var nebulaInstance:MaterialInstance?=null
+ private val owned=mutableListOf<Int>()
+ private val materials=mutableListOf<Material>()
+ private val instances=mutableListOf<MaterialInstance>()
+ private val vertexBuffers=mutableListOf<VertexBuffer>()
+ private val indexBuffers=mutableListOf<IndexBuffer>()
+ private val m=FloatArray(16);private val a=FloatArray(16);private val r=FloatArray(16);private val out=FloatArray(16)
+
+ fun start(){
+  if(started)return
+  started=true
+  try{build()}catch(e:Throwable){finish()}
+ }
+ /** Transition hook: shatter the display model into the void, call [onShattered], then reassemble. */
+ fun startReverse(onShattered:()->Unit){
+  if(started)return
+  reverse=true;this.onShattered=onShattered
+  start()
+ }
+ fun modelReady(){if(!finished&&!reverse&&readyAt==null)readyAt=if(clock==0L)0f else lastSec}
+ fun abort(){timeline.abort();finish()}
+ fun tick(frameTimeNanos:Long){
+  if(!started||finished)return
+  try{step(frameTimeNanos)}catch(e:Throwable){finish()}
+ }
+
+ private fun step(t:Long){
+  resources?.asyncUpdateLoad()
+  if(firstTick==0L)firstTick=t
+  val since=(t-firstTick)/1e9f
+  if(!shown){
+   if((resources?.asyncGetLoadProgress()?:0f)<.9999f){
+    // Waiting for shard textures: pose everything at the opening state; shards stay out of the scene.
+    if(since>6f)finish() else applyState(if(reverse)timeline.reversed(0f) else timeline.stateAt(0f,null),since)
+    return
+   }
+   buffer=null
+   viewer.scene.addEntities(shardEntities)
+   if(reverse)viewer.view.setVisibleLayers(0x3,LAYER)
+   shown=true;clock=t
+  }
+  if(reverse){
+   val s=timeline.reversed((t-clock)/1e9f)
+   if(s.phase!=Phase.VOID){applyState(s,since);return}
+   reverse=false;clock=t;lastSec=0f;readyAt=null
+   onShattered?.invoke();onShattered=null
+   if(finished)return
+  }
+  val sec=(t-clock)/1e9f
+  lastSec=sec
+  val s=timeline.stateAt(sec,readyAt)
+  if(s.swapNow&&!swapped){
+   swapped=true
+   viewer.scene.removeEntities(shardEntities)
+   viewer.view.setVisibleLayers(0x3,0x3)
+   onSwap()
+  }
+  if(s.phase==Phase.DONE){finish();return}
+  applyState(s,since)
+ }
+
+ private fun applyState(s:IntroState,since:Float){
+  val fade=if(s.phase==Phase.SETTLE)(s.bloom/.4f).coerceIn(0f,1f) else 1f
+  tm.openLocalTransformTransaction()
+  try{
+   tm.setTransform(tm.getInstance(root),rootMatrix(s.cameraT))
+   if(!swapped)for(i in shardEntities.indices){
+    val b=ShardMotion.localBlend(s.characterBlend,shardOrder[i])
+    tm.setTransform(tm.getInstance(shardEntities[i]),moved(shardRest[i],1f-b,ShardMotion.voidPose(SEED,i,since,SHARD_DRIFT),0f))
+   }
+   for(i in slabs.indices){
+    val sl=slabs[i]
+    val b=ShardMotion.localBlend(s.stageBlend,sl.order)
+    Matrix.setIdentityM(m,0)
+    Matrix.translateM(m,0,sl.cx,sl.cy+.8f*(1f-fade),sl.cz)
+    Matrix.rotateM(m,0,sl.tiltX,1f,0f,0f);Matrix.rotateM(m,0,sl.tiltZ,0f,0f,1f)
+    if(fade<1f){val sc=.15f+.85f*fade;Matrix.scaleM(m,0,sc,sc,sc)}
+    tm.setTransform(tm.getInstance(slabEntities[i]),moved(m,1f-b,ShardMotion.voidPose(SEED+1,i,since,SLAB_DRIFT),-2f))
+    val mi=slabInstances[i]
+    mi.setParameter("seamGlow",(1f-abs(b-.9f)/.1f).coerceIn(0f,1f)+.15f*s.bloom)
+    mi.setParameter("fade",fade)
+   }
+   val spread=1f-s.stageBlend
+   val radius=1.25f+2.2f*spread
+   for(i in glowEntities.indices){
+    val g0=glowSeeds[i*4];val g1=glowSeeds[i*4+1];val g2=glowSeeds[i*4+2];val g3=glowSeeds[i*4+3]
+    val u=6.2831855f*(i+g0)/GLOWS+since*(.25f+.2f*g1)
+    val v=6.2831855f*g2+since*(.8f+g3)
+    val minor=.12f+.1f*g3+1.2f*spread*g1
+    val rr=radius+minor*cos(v)
+    val sc=.022f*(.6f+.9f*g1)*(.4f+.6f*fade)
+    Matrix.setIdentityM(m,0)
+    Matrix.translateM(m,0,rr*cos(u),minor*sin(v)+.1f*sin(since*1.7f+u*3f),rr*sin(u)-4f)
+    Matrix.scaleM(m,0,sc,sc,sc)
+    tm.setTransform(tm.getInstance(glowEntities[i]),m)
+   }
+  }finally{tm.commitLocalTransformTransaction()}
+  glowInstance?.setParameter("intensity",(.25f+1.5f*s.characterBlend+3f*s.bloom)*fade)
+  nebulaInstance?.setParameter("time",since);nebulaInstance?.setParameter("fade",min(1f,since/.6f)*fade)
+  setBloom(s.bloom)
+ }
+
+ // rest moved toward its void pose by k (0 = rest): translate by k*offset, rotate by k*spin.
+ private fun moved(rest:FloatArray,k:Float,p:FloatArray,lift:Float):FloatArray{
+  if(k<=0f)return rest
+  System.arraycopy(rest,0,r,0,16);r[12]=0f;r[13]=0f;r[14]=0f
+  Matrix.setIdentityM(a,0)
+  Matrix.translateM(a,0,rest[12]+k*p[0],rest[13]+k*(p[1]+lift),rest[14]+k*p[2])
+  val deg=57.29578f*k
+  Matrix.rotateM(a,0,p[3]*deg,1f,0f,0f);Matrix.rotateM(a,0,p[4]*deg,0f,1f,0f);Matrix.rotateM(a,0,p[5]*deg,0f,0f,1f)
+  Matrix.multiplyMM(out,0,a,0,r,0)
+  return out
+ }
+ // The camera stays at the origin (ModelViewer re-applies its look-at every frame), so the dolly from
+ // (0,1.2,9) relative to the pivot is applied inversely to the intro root, then the display pose.
+ private fun rootMatrix(cameraT:Float):FloatArray{
+  val u=(cameraT/camEnd).coerceIn(0f,1f);val k=1f-u*u*(3f-2f*u)
+  val h=1.2f*k;val d=4f+5f*k
+  Matrix.setIdentityM(a,0)
+  Matrix.rotateM(a,0,atan2(h,d)*57.29578f,1f,0f,0f)
+  Matrix.translateM(a,0,0f,-h,4f-d)
+  Matrix.multiplyMM(out,0,a,0,pose(),0)
+  return out
+ }
+ private fun setBloom(v:Float){
+  if(abs(v-lastBloom)<.002f)return
+  lastBloom=v
+  viewer.view.bloomOptions=View.BloomOptions().apply{enabled=true;strength=.15f+.6f*v}
+ }
+
+ private fun build(){
+  val view=viewer.view
+  savedBloom=view.bloomOptions;savedFog=view.fogOptions
+  root=entity();tm.create(root)
+  val n=shards.length();require(n in 20L..150_000_000L){"碎片资产大小异常"}
+  val b=ByteBuffer.allocateDirect(n.toInt()).order(ByteOrder.LITTLE_ENDIAN)
+  shards.inputStream().channel.use{ch->while(b.hasRemaining()){if(ch.read(b)<0)error("碎片资产不完整")}}
+  b.flip();buffer=b
+  val p=UbershaderProvider(engine);provider=p
+  val l=AssetLoader(engine,p,EntityManager.get());loader=l
+  val res=ResourceLoader(engine);resources=res
+  val shardAsset=l.createAsset(b)?:error("碎片资产无法解析");asset=shardAsset
+  require(res.asyncBeginLoad(shardAsset)){"碎片纹理无法加载"}
+  shardAsset.releaseSourceData()
+  // Same normalization as ModelViewer.transformToUnitCube (centered at the (0,0,-4) pivot).
+  val c=shardAsset.boundingBox.center;val h=shardAsset.boundingBox.halfExtent
+  val s=1f/max(h[0],max(h[1],h[2])).coerceAtLeast(1e-4f)
+  Matrix.setIdentityM(m,0);Matrix.translateM(m,0,0f,0f,-4f);Matrix.scaleM(m,0,s,s,s);Matrix.translateM(m,0,-c[0],-c[1],-c[2])
+  val ai=tm.getInstance(shardAsset.root)
+  tm.setParent(ai,tm.getInstance(root));tm.setTransform(ai,m)
+  feetY=-s*h[1]
+  shardEntities=shardAsset.renderableEntities
+  shardRest=Array(shardEntities.size){tm.getTransform(tm.getInstance(shardEntities[it]),FloatArray(16))}
+  // order = normalized rest height (feet first); no reliance on glTF extras.
+  val ys=FloatArray(shardEntities.size){tm.getWorldTransform(tm.getInstance(shardEntities[it]),FloatArray(16))[13]}
+  val lo=ys.minOrNull()?:0f;val span=((ys.maxOrNull()?:1f)-lo).coerceAtLeast(1e-4f)
+  shardOrder=FloatArray(ys.size){((ys[it]-lo)/span).coerceIn(0f,1f)}
+  for(e in shardEntities){val ri=rm.getInstance(e);if(ri!=0)rm.setLayerMask(ri,0xff,LAYER)}
+  buildStage();buildGlow();buildNebula()
+  if(!reverse)view.setVisibleLayers(0x3,LAYER)
+  view.fogOptions=View.FogOptions().apply{enabled=true;density=.08f;color=floatArrayOf(.04f,.11f,.23f)}
+  setBloom(0f)
+ }
+ private fun entity():Int=EntityManager.get().create().also{owned.add(it)}
+ private fun child(parent:Int):Int{val e=entity();tm.create(e);tm.setParent(tm.getInstance(e),tm.getInstance(parent));return e}
+ private fun material(id:Int):Material{
+  val bytes=activity.resources.openRawResource(id).use{it.readBytes()}
+  val b=ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder());b.put(bytes);b.flip()
+  return Material.Builder().payload(b,bytes.size).build(engine).also{materials.add(it)}
+ }
+ private fun buildStage(){
+  slabs=StageLayout.build(SEED)
+  val mat=material(R.raw.intro_stage)
+  val mesh=Mesh(true)
+  val ranges=ArrayList<IntArray>();val boxes=ArrayList<Box>()
+  for(slab in slabs){
+   val start=mesh.idx.size
+   val poly=slab.polygon;val k=poly.size;val th=slab.thickness
+   val top=IntArray(k){mesh.vertex(poly[it].x,0f,poly[it].y,0f,1f,0f)}
+   val bottom=IntArray(k){mesh.vertex(poly[it].x,-th,poly[it].y,0f,-1f,0f)}
+   for(i in 1 until k-1){mesh.tri(top[0],top[i],top[i+1],0f,1f,0f);mesh.tri(bottom[0],bottom[i],bottom[i+1],0f,-1f,0f)}
+   for(i in 0 until k){
+    val p=poly[i];val q=poly[(i+1)%k]
+    var nx=q.y-p.y;var nz=p.x-q.x;val len=sqrt(nx*nx+nz*nz).coerceAtLeast(1e-6f);nx/=len;nz/=len
+    if(nx*(p.x+q.x)+nz*(p.y+q.y)<0f){nx=-nx;nz=-nz}
+    val v0=mesh.vertex(p.x,0f,p.y,nx,0f,nz);val v1=mesh.vertex(q.x,0f,q.y,nx,0f,nz)
+    val v2=mesh.vertex(q.x,-th,q.y,nx,0f,nz);val v3=mesh.vertex(p.x,-th,p.y,nx,0f,nz)
+    mesh.tri(v0,v1,v2,nx,0f,nz);mesh.tri(v0,v2,v3,nx,0f,nz)
+   }
+   var rx=1e-3f;var rz=1e-3f;for(v in poly){rx=max(rx,abs(v.x));rz=max(rz,abs(v.y))}
+   ranges.add(intArrayOf(start,mesh.idx.size-start));boxes.add(Box(0f,-th/2f,0f,rx,th/2f,rz))
+  }
+  val (vb,ib)=upload(mesh)
+  val group=child(root)
+  Matrix.setIdentityM(m,0);Matrix.translateM(m,0,0f,feetY,-4f);Matrix.scaleM(m,0,STAGE_SCALE,STAGE_SCALE,STAGE_SCALE)
+  tm.setTransform(tm.getInstance(group),m)
+  val mis=ArrayList<MaterialInstance>()
+  slabEntities=IntArray(slabs.size){i->
+   val mi=mat.createInstance().also{instances.add(it);mis.add(it)}
+   mi.setParameter("baseColor",.30f,.32f,.36f);mi.setParameter("roughness",.82f);mi.setParameter("metallic",0f)
+   mi.setParameter("seamGlow",0f);mi.setParameter("fade",1f)
+   val e=child(group)
+   RenderableManager.Builder(1).boundingBox(boxes[i]).geometry(0,RenderableManager.PrimitiveType.TRIANGLES,vb,ib,ranges[i][0],ranges[i][1])
+    .material(0,mi).layerMask(0xff,LAYER).castShadows(false).receiveShadows(true).build(engine,e)
+   viewer.scene.addEntity(e);e
+  }
+  slabInstances=mis
+ }
+ private fun buildGlow(){
+  val mat=material(R.raw.intro_glow)
+  val mesh=Mesh(false)
+  val g=(1f+sqrt(5f))/2f;val l=sqrt(1f+g*g)
+  val v=floatArrayOf(-1f,g,0f,1f,g,0f,-1f,-g,0f,1f,-g,0f,0f,-1f,g,0f,1f,g,0f,-1f,-g,0f,1f,-g,g,0f,-1f,g,0f,1f,-g,0f,-1f,-g,0f,1f)
+  val ids=IntArray(12){mesh.vertex(v[it*3]/l,v[it*3+1]/l,v[it*3+2]/l,0f,0f,1f)}
+  val f=intArrayOf(0,11,5,0,5,1,0,1,7,0,7,10,0,10,11,1,5,9,5,11,4,11,10,2,10,7,6,7,1,8,3,9,4,3,4,2,3,2,6,3,6,8,3,8,9,4,9,5,2,4,11,6,2,10,8,6,7,9,8,1)
+  for(i in 0 until 20)mesh.triOut(ids[f[i*3]],ids[f[i*3+1]],ids[f[i*3+2]])
+  val (vb,ib)=upload(mesh)
+  val mi=mat.createInstance().also{instances.add(it)};glowInstance=mi
+  mi.setParameter("color",.35f,.85f,1f);mi.setParameter("intensity",0f)
+  val rnd=java.util.Random(SEED.toLong())
+  glowSeeds=FloatArray(GLOWS*4){rnd.nextFloat()}
+  glowEntities=IntArray(GLOWS){
+   val e=child(root)
+   RenderableManager.Builder(1).boundingBox(Box(0f,0f,0f,1f,1f,1f)).geometry(0,RenderableManager.PrimitiveType.TRIANGLES,vb,ib)
+    .material(0,mi).layerMask(0xff,LAYER).castShadows(false).receiveShadows(false).build(engine,e)
+   viewer.scene.addEntity(e);e
+  }
+ }
+ private fun buildNebula(){
+  val mat=material(R.raw.intro_nebula)
+  val mesh=Mesh(false);val rings=24;val segs=48;val radius=80f
+  val grid=Array(rings+1){i->val th=PI.toFloat()*i/rings;IntArray(segs+1){j->val ph=2f*PI.toFloat()*j/segs
+   mesh.vertex(radius*sin(th)*cos(ph),radius*cos(th),radius*sin(th)*sin(ph),0f,0f,1f)}}
+  // Wound outward; the material culls front faces, so the inside is what the camera sees.
+  for(i in 0 until rings)for(j in 0 until segs){
+   mesh.triOut(grid[i][j],grid[i+1][j],grid[i+1][j+1]);mesh.triOut(grid[i][j],grid[i+1][j+1],grid[i][j+1])
+  }
+  val (vb,ib)=upload(mesh)
+  val mi=mat.createInstance().also{instances.add(it)};nebulaInstance=mi
+  mi.setParameter("time",0f);mi.setParameter("fade",0f)
+  val e=entity();tm.create(e)
+  // Lowest priority (drawn first among translucents) so it stays behind; centred on the camera, no fog.
+  RenderableManager.Builder(1).boundingBox(Box(0f,0f,0f,radius,radius,radius)).geometry(0,RenderableManager.PrimitiveType.TRIANGLES,vb,ib)
+   .material(0,mi).layerMask(0xff,LAYER).priority(0).culling(false).fog(false).castShadows(false).receiveShadows(false).build(engine,e)
+  viewer.scene.addEntity(e)
+ }
+ private class Mesh(val lit:Boolean){
+  val pos=ArrayList<Float>();val quat=ArrayList<Float>();val idx=ArrayList<Int>()
+  val count get()=pos.size/3
+  fun vertex(x:Float,y:Float,z:Float,nx:Float,ny:Float,nz:Float):Int{
+   pos.add(x);pos.add(y);pos.add(z)
+   if(lit){
+    // Tangent-frame quaternion rotating +Z onto the normal.
+    if(nz< -.9999f){quat.add(1f);quat.add(0f);quat.add(0f);quat.add(0f)}
+    else{val w=1f+nz;val q=sqrt(nx*nx+ny*ny+w*w);quat.add(-ny/q);quat.add(nx/q);quat.add(0f);quat.add(w/q)}
+   }
+   return count-1
+  }
+  // Triangle wound counter-clockwise about the outward normal n.
+  fun tri(a:Int,b:Int,c:Int,nx:Float,ny:Float,nz:Float){
+   val ux=pos[b*3]-pos[a*3];val uy=pos[b*3+1]-pos[a*3+1];val uz=pos[b*3+2]-pos[a*3+2]
+   val vx=pos[c*3]-pos[a*3];val vy=pos[c*3+1]-pos[a*3+1];val vz=pos[c*3+2]-pos[a*3+2]
+   val d=(uy*vz-uz*vy)*nx+(uz*vx-ux*vz)*ny+(ux*vy-uy*vx)*nz
+   idx.add(a);if(d>=0f){idx.add(b);idx.add(c)}else{idx.add(c);idx.add(b)}
+  }
+  fun triOut(a:Int,b:Int,c:Int)=tri(a,b,c,pos[a*3]+pos[b*3]+pos[c*3],pos[a*3+1]+pos[b*3+1]+pos[c*3+1],pos[a*3+2]+pos[b*3+2]+pos[c*3+2])
+ }
+ private fun direct(values:List<Float>):ByteBuffer{
+  val b=ByteBuffer.allocateDirect(values.size*4).order(ByteOrder.nativeOrder());for(x in values)b.putFloat(x);b.flip();return b
+ }
+ private fun upload(mesh:Mesh):Pair<VertexBuffer,IndexBuffer>{
+  val builder=VertexBuffer.Builder().vertexCount(mesh.count).bufferCount(if(mesh.lit)2 else 1)
+   .attribute(VertexBuffer.VertexAttribute.POSITION,0,VertexBuffer.AttributeType.FLOAT3,0,12)
+  if(mesh.lit)builder.attribute(VertexBuffer.VertexAttribute.TANGENTS,1,VertexBuffer.AttributeType.FLOAT4,0,16)
+  val vb=builder.build(engine).also{vertexBuffers.add(it)}
+  vb.setBufferAt(engine,0,direct(mesh.pos))
+  if(mesh.lit)vb.setBufferAt(engine,1,direct(mesh.quat))
+  val ib=IndexBuffer.Builder().indexCount(mesh.idx.size).bufferType(IndexBuffer.Builder.IndexType.UINT).build(engine).also{indexBuffers.add(it)}
+  val ix=ByteBuffer.allocateDirect(mesh.idx.size*4).order(ByteOrder.nativeOrder());for(i in mesh.idx)ix.putInt(i);ix.flip()
+  ib.setBuffer(engine,ix)
+  return vb to ib
+ }
+
+ private fun finish(){
+  if(finished)return
+  finished=true
+  try{cleanup()}catch(e:Throwable){}
+  onDone()
+ }
+ private fun cleanup(){
+  val view=viewer.view;val scene=viewer.scene
+  // Restore the look first so a failure below never leaves the app dark or the model hidden.
+  view.setVisibleLayers(0x3,0x1)
+  savedBloom?.let{view.bloomOptions=it};savedFog?.let{view.fogOptions=it}
+  asset?.let{scene.removeEntities(it.entities)}
+  scene.removeEntities(owned.toIntArray())
+  resources?.asyncCancelLoad()
+  asset?.let{loader?.destroyAsset(it)};asset=null
+  for(e in owned.asReversed()){engine.destroyEntity(e);EntityManager.get().destroy(e)}
+  owned.clear();shardEntities=IntArray(0);slabEntities=IntArray(0);glowEntities=IntArray(0)
+  for(mi in instances)engine.destroyMaterialInstance(mi)
+  instances.clear();slabInstances=emptyList();glowInstance=null;nebulaInstance=null
+  for(mt in materials)engine.destroyMaterial(mt)
+  materials.clear()
+  for(vb in vertexBuffers)engine.destroyVertexBuffer(vb)
+  vertexBuffers.clear()
+  for(ib in indexBuffers)engine.destroyIndexBuffer(ib)
+  indexBuffers.clear()
+  resources?.destroy();resources=null
+  loader?.destroy();loader=null
+  provider?.let{it.destroyMaterials();it.destroy()};provider=null
+  buffer=null
+ }
+}
+EOF
 cat > app/src/main/assets/studio-controls.js <<'EOF'
 'use strict';
 const $=id=>document.getElementById(id),cv=$('cv');
@@ -2442,6 +2861,7 @@ const exportButton=document.createElement('button');exportButton.textContent='�
 const uvButton=document.createElement('button');uvButton.style.margin='4px';uvButton.disabled=true;window.studioUvProbe=on=>{uvButton.textContent=on?'UV 对照 B · 点击回到 A':'UV 对照 A · 点击切换 B'};studioUvProbe(false);uvButton.onclick=()=>send('uvProbe');$('check').insertAdjacentElement('afterend',uvButton);
 const uvAutoButton=document.createElement('button');uvAutoButton.textContent='自动 UV 一致性检测';uvAutoButton.style.margin='4px';uvAutoButton.disabled=true;uvAutoButton.onclick=()=>send('uvAuto');$('check').insertAdjacentElement('afterend',uvAutoButton);
 const diag=document.createElement('button');diag.textContent='纹理诊断';diag.style.margin='4px';diag.onclick=()=>send('diagnose');$('check').insertAdjacentElement('afterend',diag);
+const introButton=document.createElement('button');introButton.style.margin='4px';window.studioIntro=on=>{introButton.textContent='开场动画：'+(on?'开':'关')};studioIntro(true);introButton.onclick=()=>send('introToggle');$('check').insertAdjacentElement('afterend',introButton);
 window.studioReady=()=>{studioDefaults();send('ready');send('restore');send('quality',{value:2})};studioReady();
 EOF
 
