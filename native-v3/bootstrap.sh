@@ -154,7 +154,7 @@ class MainActivity : Activity() {
  private val skinBindings=mutableListOf<SkinBinding>()
  private data class Atlas(val parameter:String,val image:ByteArray,val srgb:Boolean)
  private var pendingAtlas=listOf<Atlas>()
- private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();nodeEntities.clear();nodeTree=null;sceneMotionNodes.clear();sceneMotionLast=0L;disposeSceneParticles();disposeSpaceLens();studioBlackSky?.let{viewer.scene.skybox=it};layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
+ private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();nodeEntities.clear();nodeTree=null;sceneMotionNodes.clear();sceneMotionLast=0L;disposeFissurePulses();disposeSceneParticles();disposeSpaceLens();studioBlackSky?.let{viewer.scene.skybox=it};layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
  // The shared atlas has no semantic material ID. Only refine conservative
  // colour/roughness candidates; do not relabel arbitrary regions as skin/cloth.
  private fun decodedAtlas(a:Atlas,mutable:Boolean=false):android.graphics.Bitmap{
@@ -763,6 +763,7 @@ class MainActivity : Activity() {
     buildNodeLayers()
     runCatching{prepareSceneMotion()}.onFailure{sceneMotionNodes.clear();sceneMotionLast=0L;modelAudit+="\n场景动态初始化失败，保留静态模型："+it.message}
     prepareSceneParticles()
+    prepareFissurePulses()
     val failed=mutableListOf<String>()
     for((id,effect) in layerEffects.toMap())localLayers.find{it.id==id}?.let{layer->runCatching{applyLocalLayer(layer,effect)}.onFailure{failed.add(layer.label+"："+it.message)}}
     for(layer in localLayers)if(layer.id in hiddenLayers)runCatching{refreshLayerVisibility(layer)}.onFailure{failed.add(layer.label+" 显隐："+it.message)}
@@ -798,6 +799,60 @@ class MainActivity : Activity() {
  private var soloNode=-1
  private var nodeTree:ModelHierarchy.Tree?=null
  private val nodeEntities=mutableMapOf<Int,MutableList<Int>>()
+ private var fissureMaterial:Material?=null
+ private val fissurePulses=mutableListOf<MaterialInstance>()
+ private val fissureBindings=mutableMapOf<Int,Pair<MaterialInstance,MaterialInstance>>()
+ private fun disposeFissurePulses(){
+  val rm=viewer.engine.renderableManager
+  for((entity,pair) in fissureBindings){
+   val ri=rm.getInstance(entity)
+   if(ri!=0&&rm.getPrimitiveCount(ri)==1&&rm.getMaterialInstanceAt(ri,0)==pair.second)rm.setMaterialInstanceAt(ri,0,pair.first)
+  }
+  fissureBindings.clear()
+  for(mi in fissurePulses)viewer.engine.destroyMaterialInstance(mi)
+  fissurePulses.clear()
+  fissureMaterial?.let{viewer.engine.destroyMaterial(it)};fissureMaterial=null
+ }
+ private fun prepareFissurePulses(){
+  if(!isSingularityScene())return
+  val tree=nodeTree?:return
+  val rm=viewer.engine.renderableManager
+  val groups=Array(12){mutableListOf<Int>()}
+  for((id,entities) in nodeEntities){
+   val name=tree.nodes[id].name
+   if(!name.startsWith("fissure_"))continue
+   val parts=name.split('_');if(parts.size!=3)continue
+   val g=parts[1].toIntOrNull()?:continue
+   if(g !in groups.indices)continue
+   groups[g].addAll(entities)
+  }
+  if(groups.any{it.size!=4}||groups.flatten().any{val ri=rm.getInstance(it);ri==0||rm.getPrimitiveCount(ri)!=1}){
+   modelAudit+="\n裂隙映射不完整，保留原始发光材质";return
+  }
+  runCatching{
+   val mat=localShader(R.raw.intro_glow);fissureMaterial=mat
+   for(g in groups.indices){
+    val pulse=mat.createInstance("Singularity_fissure_"+g);fissurePulses.add(pulse)
+    pulse.setParameter("color",.13f,.62f,1f)
+    pulse.setParameter("intensity",2.5f)
+    for(e in groups[g]){
+     val ri=rm.getInstance(e)
+     fissureBindings[e]=rm.getMaterialInstanceAt(ri,0) to pulse
+    }
+   }
+   localLayers.forEach{refreshLayerVisibility(it)}
+   updateFissurePulses()
+   modelAudit+="\n裂隙动态：12 组 / 48 段，独立慢脉冲"
+  }.onFailure{disposeFissurePulses();modelAudit+="\n裂隙动态不可用，保留原始材质："+it.message}
+ }
+ private fun updateFissurePulses(){
+  for(i in fissurePulses.indices){
+   val period=3.0+(i%7)*4.0/6.0
+   val phase=sceneMotionTime*6.283185307/period+i*2.39996323
+   val intensity=(2.5+kotlin.math.sin(phase)).toFloat()
+   fissurePulses[i].setParameter("intensity",intensity)
+  }
+ }
  private var spaceParticles:SingularityParticles?=null
  private fun disposeSceneParticles(){spaceParticles?.destroy();spaceParticles=null}
  private fun prepareSceneParticles(){
@@ -899,6 +954,7 @@ class MainActivity : Activity() {
    tm.setTransform(ti,sceneMotionScratch)
   }
   syncSceneParticles()
+  updateFissurePulses()
  }
  private fun toggleSceneMotion(){
   if(loading||exportBusy||candidateImporting||!isSingularityScene()||sceneMotionNodes.isEmpty()){
@@ -1635,7 +1691,7 @@ class MainActivity : Activity() {
  private fun refreshLayerVisibility(layer:ModelLayer){
   val mi=if(layer.id in hiddenLayers)hiddenInstance?:run{val mat=hiddenShader?:localShader(R.raw.studio_hidden).also{hiddenShader=it};mat.createInstance("Studio_hidden").also{hiddenInstance=it}}else activeLayerShaders[layer.id]
   val rm=viewer.engine.renderableManager
-  for(binding in layer.bindings){val ri=rm.getInstance(binding.entity);if(ri!=0)rm.setMaterialInstanceAt(ri,binding.primitive,mi?:binding.original)}
+  for(binding in layer.bindings){val ri=rm.getInstance(binding.entity);if(ri!=0)rm.setMaterialInstanceAt(ri,binding.primitive,mi?:(if(activeLayerEffects[layer.id]==null&&binding.primitive==0)fissureBindings[binding.entity]?.second else null)?:binding.original)}
  }
  private fun layerStrength(id:Int)=layerStrengths[id]?:.5f
  private fun updateLayerStrength(layer:ModelLayer){
@@ -2784,7 +2840,7 @@ class MainActivity : Activity() {
   if(manual)status.text="保真恢复版：资源更新暂缓，程序更新正常"
  }
  override fun onResume() { super.onResume(); active=true; frames.postFrameCallback(ticker); if(initialized){if(!pausedResources)sync();appUpdates.start()} }
- override fun onDestroy() { intro?.abort();disposeSceneParticles();disposeSpaceLens();super.onDestroy() }
+ override fun onDestroy() { intro?.abort();disposeFissurePulses();disposeSceneParticles();disposeSpaceLens();super.onDestroy() }
  override fun onPause() { startupPaused=true;intro?.abort();saveLocalProject();sceneMotionLast=0L;active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
 }
 EOF
