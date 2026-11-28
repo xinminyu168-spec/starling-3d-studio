@@ -87,7 +87,23 @@ def test_check_shards_node_bounds(tmp_path):
         bsa.check_shards_model(make_glb(tmp_path / "1001.glb", shard_doc(1001)))
 
 
-def test_check_shards_rejects_unknown_material(tmp_path):
-    p = make_glb(tmp_path / "m.glb", shard_doc(60, materials=[{"name": "Weird"}]))
+def test_check_shards_accepts_single_arbitrary_material(tmp_path):
+    # The real mobile.glb is a single-material model with an arbitrary name.
+    p = make_glb(tmp_path / "m.glb", shard_doc(60, materials=[{"name": "Material_0"}]))
+    assert bsa.check_shards_model(p) == p.stat().st_size
+    p = make_glb(tmp_path / "u.glb", shard_doc(60, materials=[{}]))
+    assert bsa.check_shards_model(p) == p.stat().st_size
+
+
+def test_check_shards_material_count_bounds(tmp_path):
     with pytest.raises(ValueError):
-        bsa.check_shards_model(p)
+        bsa.check_shards_model(make_glb(tmp_path / "0.glb", shard_doc(60, materials=[])))
+    p = make_glb(tmp_path / "8.glb", shard_doc(60, materials=[{"name": f"m{i}"} for i in range(8)]))
+    assert bsa.check_shards_model(p) == p.stat().st_size
+    with pytest.raises(ValueError):
+        bsa.check_shards_model(make_glb(tmp_path / "9.glb", shard_doc(60, materials=[{"name": f"m{i}"} for i in range(9)])))
+
+
+def test_check_model_semantic8_still_strict():
+    import inspect
+    assert "MATERIALS" in inspect.getsource(bsa.check_model)

@@ -32,9 +32,9 @@ def check_shards_model(p):
         if magic != 0x46546c67 or ver != 2 or declared != size or jtype != 0x4e4f534a or not 2 <= jsize <= 4_000_000 or jsize % 4:
             raise ValueError("invalid GLB header")
         doc = json.loads(f.read(jsize))
-    names = {m.get("name") for m in doc.get("materials", [])}
-    if not names or not names <= MATERIALS:
-        raise ValueError("shards1 materials must be a subset of the semantic8 names")
+    # Shards come from the display model, which may be single-material with any name.
+    if not 1 <= len(doc.get("materials", [])) <= 8:
+        raise ValueError("shards1 material count out of range (1..8)")
     if not 50 <= len(doc.get("nodes", [])) <= 1000:
         raise ValueError("shards1 node count out of range (50..1000)")
     buffers = doc.get("buffers", [])
