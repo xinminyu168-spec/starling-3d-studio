@@ -783,6 +783,7 @@ class MainActivity : Activity() {
  private val projectPrefs by lazy{getSharedPreferences("studio_model_projects",0)}
  private var loadedModelFile:File?=null
  private var importedFile:File?=null
+ private var pendingProject:ProjectArchive.Snapshot?=null
  private var pendingModelExport:File?=null
  private var modelPickerOpen=false
  private var candidateMode=0
@@ -951,6 +952,8 @@ class MainActivity : Activity() {
    action("材质层"){showLocalLayers()}
    action("渲染设置"){showLocalRenderSettings()}
    action("保存工程"){saveLocalProject();status.text="当前模型工程已保存"}
+   action("导出工程"){beginProjectExport()}
+   action("导入工程"){beginProjectImport()}
    action("渲染图片"){chooseExport()}
    action("导出 GLB"){beginModelExport()}
    action("最高画质"){if(viewer.asset!=null)maximumPreset() else status.text="请先导入模型"}
@@ -1119,6 +1122,8 @@ class MainActivity : Activity() {
       "modelLayers"->showLocalLayers()
       "projectSettings"->showLocalRenderSettings()
       "projectSave"->{saveLocalProject();status.text="模型工程已保存"}
+      "projectExport"->beginProjectExport()
+      "projectImport"->beginProjectImport()
       "modelExport"->{if(!loading&&!exportBusy)beginModelExport()}
       "candidateImport"->{if(!loading&&!exportBusy)startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),83)}
       "candidateSelect"->{if(!loading&&!exportBusy)chooseCandidate()}
@@ -1485,6 +1490,33 @@ class MainActivity : Activity() {
    if(i==0){if(builtInReady)returnToBuiltIn() else showAssetRecovery("原角色素材尚未恢复")} else openLibraryModel(models[i-1])
   }.setNegativeButton("关闭",null).show()
  }
+ private fun beginProjectImport(){
+  if(modelPickerOpen||candidateImporting||loading||exportBusy)return
+  modelPickerOpen=true
+  try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),86)}
+  catch(e:Exception){modelPickerOpen=false;status.text="无法打开工程文件："+e.message}
+ }
+ private fun beginProjectExport(){
+  val f=importedFile
+  if(modelPickerOpen||candidateImporting||loading||exportBusy||selected!="imported"||f==null||loadedModelFile!=f||viewer.asset==null){Toast.makeText(this,"请先加载本地模型工程",Toast.LENGTH_SHORT).show();return}
+  saveLocalProject()
+  val name=prefs.getString("model-name-"+f.name,"model.glb")?:"model.glb"
+  pendingProject=ProjectArchive.Snapshot(f,name,localState())
+  modelPickerOpen=true
+  try{startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,name.removeSuffix(".glb")+".starling.zip"),87)}
+  catch(e:Exception){pendingProject=null;modelPickerOpen=false;status.text="无法打开工程保存位置："+e.message}
+ }
+ private fun activateProject(project:ProjectArchive.Snapshot){
+  // Save outgoing project first, then restore the imported state. The original GLB is never overwritten.
+  saveLocalProject()
+  if(selected=="imported"&&importedFile==project.file){
+   // Prevent openImportedNow from saving the old state over the explicitly chosen restored state.
+   selected="full";importedFile=null
+  }
+  projectPrefs.edit().putString("project-"+project.file.name,project.state.toString()).apply()
+  prefs.edit().putString("model-name-"+project.file.name,project.name).apply()
+  if(!openImportedNow(project.file))returnToBuiltIn()
+ }
  private fun beginModelExport(){
   if(modelPickerOpen||candidateImporting||loading||exportBusy)return
   val f=loadedModelFile
@@ -1604,8 +1636,9 @@ class MainActivity : Activity() {
   android.app.AlertDialog.Builder(this).setTitle("灯光校准").setSingleChoiceItems(labels,lightProfile){dialog,i->
    if(loading||exportBusy||eyePreparing){dialog.dismiss();return@setSingleChoiceItems}
    lightProfile=i;dialog.dismiss()
-   prefs.edit().putInt("lightProfile",i).apply()
+   if(selected!="imported")prefs.edit().putInt("lightProfile",i).apply()
    lighting(exp,if(flat)0f else keyPower,if(flat)2f else ambientPower)
+   saveLocalProject()
    status.text=labels[i]
    js("window.studioLightProfile&&studioLightProfile("+i+")")
   }.setNegativeButton("取消",null).show()
@@ -2293,6 +2326,38 @@ class MainActivity : Activity() {
  }
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
   super.onActivityResult(requestCode,resultCode,data)
+  if(requestCode==87){
+   modelPickerOpen=false
+   val snapshot=pendingProject;pendingProject=null;val uri=data?.data
+   if(resultCode!=RESULT_OK||uri==null||snapshot==null)return
+   candidateImporting=true;status.text="正在导出完整工程"
+   Thread{
+    try{
+     contentResolver.openOutputStream(uri,"wt")!!.use{ProjectArchive.write(snapshot,it)}
+     runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="工程 ZIP 已导出 · 模型和渲染设置"}
+    }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="工程导出失败（目标可能不完整）："+e.message}}
+   }.start();return
+  }
+  if(requestCode==86){
+   modelPickerOpen=false
+   val uri=data?.data
+   if(resultCode!=RESULT_OK||uri==null||candidateImporting||loading||exportBusy)return
+   candidateImporting=true;status.text="正在校验工程 ZIP"
+   Thread{
+    try{
+     val project=contentResolver.openInputStream(uri)!!.use{ProjectArchive.read(this,it)}
+     runOnUiThread{
+      candidateImporting=false
+      if(isDestroyed||isFinishing)return@runOnUiThread
+      if(projectPrefs.contains("project-"+project.file.name)){
+       android.app.AlertDialog.Builder(this).setTitle("恢复已存在的模型工程？")
+        .setMessage("源模型已在本地。确认后用备份中的渲染设置替换这个模型的当前设置；不会覆盖模型文件。")
+        .setNegativeButton("保留当前设置",null).setPositiveButton("恢复备份"){_,_->if(!loading&&!candidateImporting&&!exportBusy)activateProject(project)}.show()
+      }else activateProject(project)
+     }
+    }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="工程导入失败："+e.message}}
+   }.start();return
+  }
   if(requestCode==85){
    modelPickerOpen=false
    val f=pendingModelExport;pendingModelExport=null
@@ -2673,6 +2738,94 @@ object ModelFiles {
  }
 }
 EOF
+cat > app/src/main/java/com/starling/filament/ProjectArchive.kt <<'EOF'
+package com.starling.filament
+import android.content.Context
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import org.json.JSONObject
+
+// Explicit user-owned backup, not a signed resource update. No executable content.
+object ProjectArchive {
+ private const val MAX=150_000_000L
+ private const val META=262144
+ data class Snapshot(val file:File,val name:String,val state:JSONObject)
+ private fun hash(bytes:ByteArray)=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}
+ private fun digest(file:File):String{
+  val md=MessageDigest.getInstance("SHA-256")
+  file.inputStream().use{input->val b=ByteArray(65536);while(true){val n=input.read(b);if(n<0)break;md.update(b,0,n)}}
+  return md.digest().joinToString(""){"%02x".format(it)}
+ }
+ private fun safeName(name:String)=name.replace(Regex("[^\\p{L}\\p{N}._ -]"),"_").take(96).ifBlank{"model.glb"}.let{if(it.endsWith(".glb",true))it else it+".glb"}
+ fun normalize(state:JSONObject):JSONObject{
+  require(state.optInt("schema",0)==1){"不支持的工程版本"}
+  val result=JSONObject().put("schema",1)
+  fun number(key:String,default:Double,lo:Double,hi:Double){val n=state.optDouble(key,default);require(n.isFinite()&&n in lo..hi){"渲染参数超限："+key};result.put(key,n)}
+  number("exposure",1.04,.55,1.7);number("key",1.0,0.0,2.0);number("ambient",1.0,0.0,2.0)
+  number("rough",1.13,.65,1.6);number("normal",.38,0.0,1.0);number("reflect",.85,0.0,2.0)
+  number("skin",.55,0.0,1.0);number("pores",.35,0.0,1.0);number("quality",2.0,0.0,2.0)
+  number("lightProfile",4.0,0.0,5.0);number("yaw",0.0,-360.0,360.0);number("pitch",0.0,-85.0,85.0)
+  number("zoom",1.0,.3,2.5);number("x",0.0,-1.5,1.5);number("y",0.0,-1.5,1.5)
+  for(key in listOf("flat","cinematic","detailAA","lensZoom"))result.put(key,state.optBoolean(key,key=="cinematic"||key=="lensZoom"))
+  val effects=JSONObject()
+  state.optJSONObject("effects")?.let{e->
+   require(e.length()<=2048)
+   for(key in e.keys()){
+    require(key.toIntOrNull()?.let{it in 0..2047&&it.toString()==key}==true){"无效材质层编号"}
+    val value=e.getString(key);require(value in listOf("skin","hair","cloth","shell","eye","metal")){"未知材质效果"}
+    effects.put(key,value)
+   }
+  }
+  return result.put("effects",effects)
+ }
+ fun write(snapshot:Snapshot,output:OutputStream){
+  val file=snapshot.file;ModelFiles.verify(file)
+  val sha=digest(file);require(file.name==sha+".glb"){"源模型校验失败"}
+  val state=normalize(snapshot.state).toString().toByteArray(Charsets.UTF_8);require(state.size<=META)
+  val manifest=JSONObject().put("format","starling-project").put("schema",1).put("name",safeName(snapshot.name))
+   .put("modelBytes",file.length()).put("modelSha256",sha).put("stateSha256",hash(state))
+  ZipOutputStream(output).use{zip->
+   fun entry(name:String,bytes:ByteArray){zip.putNextEntry(ZipEntry(name));zip.write(bytes);zip.closeEntry()}
+   entry("manifest.json",manifest.toString().toByteArray(Charsets.UTF_8))
+   entry("project.json",state)
+   zip.putNextEntry(ZipEntry("model.glb"));file.inputStream().use{it.copyTo(zip,65536)};zip.closeEntry()
+  }
+ }
+ fun read(c:Context,input:InputStream):Snapshot{
+  require(c.cacheDir.usableSpace>MAX*2+10_000_000L){"可用空间不足"}
+  val temp=File.createTempFile("starling-project-",".part",c.cacheDir)
+  try{
+   val data=mutableMapOf<String,ByteArray>();val seen=mutableSetOf<String>()
+   ZipInputStream(input).use{zip->
+    while(true){
+     val e=zip.nextEntry?:break
+     require(!e.isDirectory&&e.name in setOf("manifest.json","project.json","model.glb")&&seen.add(e.name)){"工程条目非法或重复"}
+     val limit=if(e.name=="model.glb")MAX else META.toLong()
+     val buffer=ByteArray(65536);var count=0L
+     fun copy(out:OutputStream){while(true){val n=zip.read(buffer);if(n<0)break;count+=n;require(count<=limit){"工程条目超限"};out.write(buffer,0,n)}}
+     if(e.name=="model.glb"){temp.outputStream().use{copy(it)}}else{val out=ByteArrayOutputStream();copy(out);data[e.name]=out.toByteArray()}
+     zip.closeEntry()
+    }
+   }
+   require(seen==setOf("manifest.json","project.json","model.glb")){"工程缺少必要文件"}
+   val manifest=JSONObject(String(data.getValue("manifest.json"),Charsets.UTF_8))
+   require(manifest.getString("format")=="starling-project"&&manifest.getInt("schema")==1)
+   require(temp.length()==manifest.getLong("modelBytes")&&digest(temp)==manifest.getString("modelSha256")){"工程模型哈希不一致"}
+   val raw=data.getValue("project.json");require(hash(raw)==manifest.getString("stateSha256")){"工程参数哈希不一致"}
+   val state=normalize(JSONObject(String(raw,Charsets.UTF_8)))
+   ModelFiles.verify(temp)
+   val file=temp.inputStream().use{ModelFiles.install(c,it)}
+   return Snapshot(file,safeName(manifest.getString("name")),state)
+  }finally{temp.delete()}
+ }
+}
+EOF
 cat > app/src/main/java/com/starling/filament/SignedAssets.kt <<'EOF'
 package com.starling.filament
 import android.content.Context
@@ -2921,6 +3074,8 @@ const modelImportButton=document.createElement('button');modelImportButton.textC
 const modelLibraryButton=document.createElement('button');modelLibraryButton.textContent='本地模型库';modelLibraryButton.style.margin='4px';modelLibraryButton.onclick=()=>send('modelLibrary');$('check').insertAdjacentElement('afterend',modelLibraryButton);
 const modelLayersButton=document.createElement('button');modelLayersButton.textContent='模型材质层 / 效果';modelLayersButton.style.margin='4px';modelLayersButton.onclick=()=>send('modelLayers');$('check').insertAdjacentElement('afterend',modelLayersButton);
 const projectSettingsButton=document.createElement('button');projectSettingsButton.textContent='模型渲染设置';projectSettingsButton.style.margin='4px';projectSettingsButton.onclick=()=>send('projectSettings');$('check').insertAdjacentElement('afterend',projectSettingsButton);
+const projectExportButton=document.createElement('button');projectExportButton.textContent='导出完整工程 ZIP';projectExportButton.style.margin='4px';projectExportButton.onclick=()=>send('projectExport');$('check').insertAdjacentElement('afterend',projectExportButton);
+const projectImportButton=document.createElement('button');projectImportButton.textContent='导入完整工程 ZIP';projectImportButton.style.margin='4px';projectImportButton.onclick=()=>send('projectImport');$('check').insertAdjacentElement('afterend',projectImportButton);
 const projectSaveButton=document.createElement('button');projectSaveButton.textContent='保存模型工程';projectSaveButton.style.margin='4px';projectSaveButton.onclick=()=>send('projectSave');$('check').insertAdjacentElement('afterend',projectSaveButton);
 const modelExportButton=document.createElement('button');modelExportButton.textContent='导出当前模型 GLB';modelExportButton.style.margin='4px';modelExportButton.onclick=()=>send('modelExport');$('check').insertAdjacentElement('afterend',modelExportButton);
 const signedAssetButton=document.createElement('button');signedAssetButton.textContent='导入独立签名资产更新包';signedAssetButton.style.margin='4px';signedAssetButton.onclick=()=>send('signedAssetImport');$('check').insertAdjacentElement('afterend',signedAssetButton);
