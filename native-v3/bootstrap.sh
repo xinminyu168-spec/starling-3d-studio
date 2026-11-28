@@ -828,7 +828,7 @@ class MainActivity : Activity() {
    if(g !in groups.indices)continue
    groups[g].addAll(entities)
   }
-  if(groups.any{it.size!=4}||groups.flatten().any{val ri=rm.getInstance(it);ri==0||rm.getPrimitiveCount(ri)!=1}){
+  if(groups.any{it.size!=4}||groups.any{group->group.any{entity->val ri=rm.getInstance(entity);ri==0||rm.getPrimitiveCount(ri)!=1}}){
    modelAudit+="\n裂隙映射不完整，保留原始发光材质";return
   }
   runCatching{
