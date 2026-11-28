@@ -1902,8 +1902,8 @@ class MainActivity : Activity() {
    candidateImporting=true;status.text="正在验证独立签名资产包"
    Thread{
     try{
-     val id=contentResolver.openInputStream(uri)!!.use{SignedAssets.install(this,it)}
-     runOnUiThread{candidateImporting=false;if(!isDestroyed&&!isFinishing)openCandidate(id)}
+     val spec=contentResolver.openInputStream(uri)!!.use{SignedAssets.install(this,it)}
+     runOnUiThread{candidateImporting=false;if(!isDestroyed&&!isFinishing){if(spec.profile=="semantic8")openCandidate(spec.id) else status.text="开场动画资产已导入："+spec.characterId}}
     }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="资产包未启用："+e.message}}
    }.start()
    return
@@ -2238,7 +2238,7 @@ object SignedAssets {
  fun ids(c:Context):List<Int> =(dir(c).listFiles()?:emptyArray<File>()).mapNotNull{f->
   Regex("candidate-([0-9]+)\\.signed\\.json").matchEntire(f.name)?.groupValues?.get(1)?.toIntOrNull()
  }.filter{id->runCatching{val s=read(c,id);model(c,id).length()==s.size}.getOrDefault(false)}.sorted()
- @Synchronized fun install(c:Context,input:InputStream):Int{
+ @Synchronized fun install(c:Context,input:InputStream):AssetSpec{
   val d=dir(c).apply{mkdirs()}
   val staged=File.createTempFile("asset-",".part",d)
   val descriptor=File.createTempFile("meta-",".part",d)
@@ -2269,7 +2269,7 @@ object SignedAssets {
      descriptor.outputStream().use{it.write(raw);it.fd.sync()}
      android.system.Os.rename(descriptor.absolutePath,mdst.absolutePath)
     }
-    return spec.id
+    return spec
    }
   }finally{staged.delete();descriptor.delete()}
  }
