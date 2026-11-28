@@ -6,6 +6,10 @@ on:
     paths:
       - 'native-v3/**'
       - '.github/workflows/starling-native.yml'
+  pull_request:
+    paths:
+      - 'native-v3/**'
+      - '.github/workflows/starling-native.yml'
 permissions:
   contents: read
   statuses: write
@@ -43,6 +47,8 @@ jobs:
           test -x "$sdk/build-tools/35.0.0/apksigner"
       - name: Generate project
         run: bash native-v3/bootstrap.sh
+      - name: Intro logic unit tests
+        run: gradle -p native-v3/intro-logic test --no-daemon
       - name: Compile native APK
         run: gradle -p native-v3 :app:assembleDebug --no-daemon --stacktrace
       - name: Verify APK signature
