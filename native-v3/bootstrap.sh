@@ -1208,18 +1208,60 @@ class MainActivity : Activity() {
    action(tools,"最高画质"){if(viewer.asset!=null)maximumPreset() else status.text="请先导入模型"}
    action(tools,"渲染图片"){chooseExport()}
    action(tools,"场景动态"){toggleSceneMotion()}
+   val cameraTools=row()
+   action(cameraTools,"－ 缩小"){changeStandaloneZoom(1f/1.2f,true)}
+   action(cameraTools,"复位视角"){if(viewer.asset!=null){yaw=0f;pitch=0f;zoom=1f;panX=0f;panY=0f;spinning=false;applyTransform();saveLocalProject();status.text="视角已复位 · 100%"}}
+   action(cameraTools,"＋ 放大"){changeStandaloneZoom(1.2f,true)}
    status.setTextColor(Color.WHITE);status.setPadding(8,6,8,8);status.maxLines=3
    panel.addView(status,LinearLayout.LayoutParams(-1,-2))
    (surface.parent as FrameLayout).addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
    standaloneBar=panel
+   // A fresh baseline whenever fingers enter or leave prevents the rotation jump.
    var lastX=0f;var lastY=0f
-   surface.setOnTouchListener{_,event->
-    when(event.actionMasked){
-     MotionEvent.ACTION_DOWN->{lastX=event.x;lastY=event.y;true}
-     MotionEvent.ACTION_MOVE->{if(!loading&&!candidateImporting&&viewer.asset!=null){yaw=(yaw+(event.x-lastX)*.35f)%360f;pitch=(pitch+(event.y-lastY)*.25f).coerceIn(-85f,85f);spinning=false;applyTransform()};lastX=event.x;lastY=event.y;true}
-     MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->true
-     else->true
+   var span=0f
+   var fingerA=-1;var fingerB=-1
+   var pointer=-1
+   fun distance(event:MotionEvent,a:Int,b:Int):Float{
+    val dx=event.getX(a)-event.getX(b);val dy=event.getY(a)-event.getY(b)
+    return kotlin.math.sqrt(dx*dx+dy*dy)
+   }
+   fun resetGesture(event:MotionEvent,skip:Int=-1){
+    val remaining=(0 until event.pointerCount).filter{it!=skip}
+    span=0f;fingerA=-1;fingerB=-1;pointer=-1
+    if(remaining.size>=2){
+     val i=remaining[0];val j=remaining[1]
+     fingerA=event.getPointerId(i);fingerB=event.getPointerId(j);span=distance(event,i,j)
+    }else if(remaining.size==1){
+     val i=remaining[0];pointer=event.getPointerId(i);lastX=event.getX(i);lastY=event.getY(i)
     }
+   }
+   surface.setOnTouchListener{_,event->
+    val ready=!loading&&!candidateImporting&&!exportBusy&&!modelPickerOpen&&!eyePreparing&&viewer.asset!=null
+    when(event.actionMasked){
+     MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->resetGesture(event)
+     MotionEvent.ACTION_POINTER_UP->resetGesture(event,event.actionIndex)
+     MotionEvent.ACTION_MOVE->{
+      if(ready&&event.pointerCount>=2){
+       val i=event.findPointerIndex(fingerA);val j=event.findPointerIndex(fingerB)
+       if(i<0||j<0||i==j)resetGesture(event)
+       else{
+        val next=distance(event,i,j)
+        if(span>=8f&&next>=8f)changeStandaloneZoom((next/span).coerceIn(.7f,1.43f),false)
+        span=next
+       }
+      }else if(ready&&event.pointerCount==1){
+       val i=event.findPointerIndex(pointer)
+       if(i<0)resetGesture(event)
+       else{
+        val x=event.getX(i);val y=event.getY(i)
+        yaw=(yaw+(x-lastX)*.35f)%360f;pitch=(pitch+(y-lastY)*.25f).coerceIn(-85f,85f)
+        lastX=x;lastY=y;spinning=false;applyTransform()
+       }
+      }else resetGesture(event)
+     }
+     MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{span=0f;fingerA=-1;fingerB=-1;pointer=-1;if(ready)saveLocalProject()}
+    }
+    true
    }
   }
   if(viewer.asset==null){selected="full";importedFile=null;candidateMode=0}
@@ -1227,6 +1269,12 @@ class MainActivity : Activity() {
   status.text="本地模型模式 · 可直接导入 GLB，无需恢复原角色"
   if(viewer.asset==null)resumeLocalProject(startup=true)
   if(active)appUpdates.start()
+ }
+ private fun changeStandaloneZoom(factor:Float,commit:Boolean){
+  if(loading||candidateImporting||exportBusy||modelPickerOpen||eyePreparing||viewer.asset==null||!factor.isFinite()||factor<=0f)return
+  zoom=(zoom*factor).coerceIn(.3f,2.5f)
+  spinning=false;applyTransform()
+  if(commit){saveLocalProject();status.text="镜头缩放："+(zoom*100f).toInt()+"%"}
  }
  private fun showStandaloneSettings(){
   val categories=arrayOf("模型与工程","画质与灯光","几何与材质","视角与构图","输出与备份","系统与更新")
