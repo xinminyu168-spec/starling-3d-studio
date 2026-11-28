@@ -4055,8 +4055,8 @@ material {
 }
 vertex {
     void materialVertex(inout MaterialVertexInputs material) {
-        highp vec2 seed = getUV0();
-        highp vec2 cycle = getUV1();
+        highp vec2 seed = material.uv0;
+        highp vec2 cycle = material.uv1;
         highp float t = materialParams.time;
         highp float life = mix(4.0,12.0,cycle.y);
         highp float age = fract(t/life + cycle.x);
