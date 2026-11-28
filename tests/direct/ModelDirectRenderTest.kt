@@ -119,6 +119,15 @@ class ModelDirectRenderTest {
                 val report="source_sha256="+hash(source)+"\nexport_sha256="+hash(saved)+"\nbytes="+saved.size
                 File(evidence,"direct-roundtrip.txt").writeText(report)
                 android.util.Log.i("StarlingTest","roundtrip verified "+report.replace("\n","; "))
+                // Exercise native tuning on the imported model, not built-in character material names.
+                s.onActivity{a->
+                    val params=org.json.JSONObject("""{"exposure":1.04,"key":1.0,"ambient":1.0,"rough":0.8,"normal":0.7,"reflect":1.1,"skin":0.55,"flat":false}""")
+                    val method=MainActivity::class.java.getDeclaredMethod("applyUiParams",org.json.JSONObject::class.java).apply{isAccessible=true}
+                    method.invoke(a,params)
+                    assertEquals(.8f,field(a,"rough") as Float,.001f)
+                    assertEquals(.7f,field(a,"normal") as Float,.001f)
+                    assertArrayEquals(source,(field(a,"loadedModelFile") as File).readBytes())
+                }
                 android.os.SystemClock.sleep(1500)
                 val bitmap=capture(s)
                 File(evidence,"direct-frame.png").outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
