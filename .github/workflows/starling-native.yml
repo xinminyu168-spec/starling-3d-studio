@@ -2,7 +2,7 @@ name: Starling native Android
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [filament-asset-library-3.1]
     paths:
       - 'native-v3/**'
       - '.github/workflows/starling-native.yml'
@@ -49,7 +49,7 @@ jobs:
         run: '"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose native-v3/app/build/outputs/apk/debug/app-debug.apk'
       - uses: actions/upload-artifact@v4
         with:
-          name: Starling-Filament-3.0-alpha
+          name: Starling-Filament-3.1-asset-library
           path: native-v3/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
