@@ -43,8 +43,8 @@ jobs:
           echo "RUN_ID=$id" >> "$GITHUB_ENV"
       - name: Check persistent signing credentials
         env:
-          SIGN_KEY: ${{ secrets.STARLING_MIGRATION_KEY_PK8_B64 }}
-          SIGN_CERT: ${{ secrets.STARLING_MIGRATION_CERT_DER_B64 }}
+          SIGN_KEY: ${{ secrets.STARLING_MIGRATION_KEY_PK8_B64 || secrets.STARLING_SIGN_KEY_PK8_B64 }}
+          SIGN_CERT: ${{ secrets.STARLING_MIGRATION_CERT_DER_B64 || secrets.STARLING_SIGN_CERT_DER_B64 }}
         run: |
           set -euo pipefail
           if [[ -z "$SIGN_KEY" || -z "$SIGN_CERT" ]]; then
@@ -88,8 +88,8 @@ jobs:
           path: /tmp/starling-permanent
       - name: Sign only with existing matching certificate
         env:
-          SIGN_KEY: ${{ secrets.STARLING_MIGRATION_KEY_PK8_B64 }}
-          SIGN_CERT: ${{ secrets.STARLING_MIGRATION_CERT_DER_B64 }}
+          SIGN_KEY: ${{ secrets.STARLING_MIGRATION_KEY_PK8_B64 || secrets.STARLING_SIGN_KEY_PK8_B64 }}
+          SIGN_CERT: ${{ secrets.STARLING_MIGRATION_CERT_DER_B64 || secrets.STARLING_SIGN_CERT_DER_B64 }}
         run: |
           set -euo pipefail
           if [[ -z "$SIGN_KEY" || -z "$SIGN_CERT" ]]; then
