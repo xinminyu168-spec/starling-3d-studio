@@ -72,7 +72,7 @@ jobs:
               if(external)doc.getJSONArray("buffers").getJSONObject(0).put("uri","outside.bin")
               if(badView)doc.getJSONArray("bufferViews").getJSONObject(0).put("byteLength",99999)
               if(textured){
-                doc.getJSONArray("bufferViews").put(JSONObject("""{"buffer":0,"byteOffset":36,"byteLength":24,"target":34962}""")).put(JSONObject("""{"buffer":0,"byteOffset":60,"byteLength":undefined}"""))
+                doc.getJSONArray("bufferViews").put(JSONObject("""{"buffer":0,"byteOffset":36,"byteLength":24,"target":34962}""")).put(JSONObject("""{"buffer":0,"byteOffset":60,"byteLength":${image.size}}"""))
                 doc.getJSONArray("accessors").put(JSONObject("""{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}"""))
                 val ps=doc.getJSONArray("meshes").getJSONObject(0).getJSONArray("primitives")
                 for(i in 0 until ps.length())ps.getJSONObject(i).getJSONObject("attributes").put("TEXCOORD_0",1)
