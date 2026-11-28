@@ -59,14 +59,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            mkdir -p test-evidence
-            set +e
-            gradle -p native-v3 :app:connectedDebugAndroidTest --no-daemon --stacktrace
-            rc=$?
-            adb pull /sdcard/Android/data/com.xs.character.viewer/files/model-test-evidence test-evidence/ || true
-            adb logcat -d -v brief > test-evidence/logcat.txt || true
-            exit "$rc"
+          script: gradle -p native-v3 :app:connectedDebugAndroidTest --no-daemon --stacktrace
       - name: Upload instrumentation and actual frame evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -75,5 +68,5 @@ jobs:
           path: |
             native-v3/app/build/outputs/androidTest-results/
             native-v3/app/build/reports/androidTests/
-            test-evidence/
+            native-v3/app/build/outputs/connected_android_test_additional_output/
           if-no-files-found: warn
