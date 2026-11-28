@@ -1223,7 +1223,7 @@ class MainActivity : Activity() {
   .put("schema",1).put("exposure",exp.toDouble()).put("key",keyPower.toDouble()).put("ambient",ambientPower.toDouble())
   .put("rough",rough.toDouble()).put("normal",normal.toDouble()).put("reflect",reflectPower.toDouble()).put("skin",skinSoftness.toDouble()).put("pores",poreStrength.toDouble())
   .put("flat",flat).put("cinematic",cinematic).put("quality",qualityLevel).put("lightProfile",lightProfile).put("detailAA",detailAA).put("lensZoom",lensZoom)
-  .put("yaw",yaw.toDouble()).put("pitch",pitch.toDouble()).put("zoom",zoom.toDouble()).put("x",panX.toDouble()).put("y",panY.toDouble())
+  .put("yaw",(yaw%360f).toDouble()).put("pitch",pitch.toDouble()).put("zoom",zoom.toDouble()).put("x",panX.toDouble()).put("y",panY.toDouble())
   .put("effects",JSONObject().also{j->for((id,effect) in layerEffects)j.put(id.toString(),effect)})
  private fun saveLocalProject(){
   val f=importedFile?:return
@@ -1463,9 +1463,9 @@ class MainActivity : Activity() {
   js("window.studioSourceBaseline&&studioSourceBaseline(true)")
   loadMode(selected)
  }
- private fun openImportedNow(f:File):Boolean{
-  saveLocalProject()
-  if(selected!="imported")projectPrefs.edit().putString("builtInLook",localState().toString()).apply()
+ private fun openImportedNow(f:File,saveOutgoing:Boolean=true):Boolean{
+  if(saveOutgoing)saveLocalProject()
+  if(selected!="imported"&&!projectPrefs.contains("lastModel"))projectPrefs.edit().putString("builtInLook",localState().toString()).apply()
   restoreLocalProject(f)
   selected="imported";importedFile=f;candidateMode=0;sourceBaseline=false;diagnostic=false;eyeActive=false;regionModel=false;maxPresetPending=false;advancedMask=0;spinning=false
   js("window.studioCandidate&&studioCandidate(0);window.studioSourceBaseline&&studioSourceBaseline(false);window.studioIris&&studioIris(false)")
@@ -1509,13 +1509,9 @@ class MainActivity : Activity() {
  private fun activateProject(project:ProjectArchive.Snapshot){
   // Save outgoing project first, then restore the imported state. The original GLB is never overwritten.
   saveLocalProject()
-  if(selected=="imported"&&importedFile==project.file){
-   // Prevent openImportedNow from saving the old state over the explicitly chosen restored state.
-   selected="full";importedFile=null
-  }
   projectPrefs.edit().putString("project-"+project.file.name,project.state.toString()).apply()
   prefs.edit().putString("model-name-"+project.file.name,project.name).apply()
-  if(!openImportedNow(project.file))returnToBuiltIn()
+  if(!openImportedNow(project.file,false))returnToBuiltIn()
  }
  private fun beginModelExport(){
   if(modelPickerOpen||candidateImporting||loading||exportBusy)return
@@ -2766,7 +2762,7 @@ object ProjectArchive {
  fun normalize(state:JSONObject):JSONObject{
   require(state.optInt("schema",0)==1){"不支持的工程版本"}
   val result=JSONObject().put("schema",1)
-  fun number(key:String,default:Double,lo:Double,hi:Double){val n=state.optDouble(key,default);require(n.isFinite()&&n in lo..hi){"渲染参数超限："+key};result.put(key,n)}
+  fun number(key:String,default:Double,lo:Double,hi:Double){val n=state.optDouble(key,default);require(n.isFinite()&&n>=lo-0.000001&&n<=hi+0.000001){"渲染参数超限："+key};result.put(key,n.coerceIn(lo,hi))}
   number("exposure",1.04,.55,1.7);number("key",1.0,0.0,2.0);number("ambient",1.0,0.0,2.0)
   number("rough",1.13,.65,1.6);number("normal",.38,0.0,1.0);number("reflect",.85,0.0,2.0)
   number("skin",.55,0.0,1.0);number("pores",.35,0.0,1.0);number("quality",2.0,0.0,2.0)
