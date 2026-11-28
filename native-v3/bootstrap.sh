@@ -3309,7 +3309,7 @@ function organizeWorkbench(){
  footer{bottom:8px;left:10px;right:10px;z-index:5}
  #studioBottom{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;pointer-events:none}
  #modelinfo,#status{margin:3px 0;font-size:11px;line-height:1.3;max-height:2.6em;overflow:hidden;text-shadow:0 1px 3px #000;pointer-events:none}
- #panel{top:80px;bottom:82px;right:10px;max-height:none;overflow:hidden;width:min(390px,calc(100vw - 20px));padding:10px;z-index:9;background:#171f2bf9;box-shadow:0 12px 40px #0007}
+ #panel{top:80px;bottom:90px;right:10px;max-height:none;overflow:hidden;width:min(390px,calc(100vw - 20px));padding:10px;z-index:9;background:#171f2bf9;box-shadow:0 12px 40px #0007}
  #studioSettingHead{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
  #studioSettingHead strong{font-size:16px}#studioSettingHead button{margin:0;padding:6px 11px}
  #studioTabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:8px}
@@ -3332,7 +3332,7 @@ function organizeWorkbench(){
   header{left:10px;top:8px;right:auto;max-width:22vw}header b{font-size:12px}
   #studioQuick{top:5px;left:24vw;right:8px;max-width:460px;margin-left:auto}
   #studioQuick button,#studioBottom button{min-height:34px;padding:7px 5px}
-  #panel{top:46px;bottom:55px;width:min(390px,56vw);padding:8px}
+  #panel{top:46px;bottom:84px;width:min(390px,56vw);padding:8px}
   #studioTabs{grid-template-columns:repeat(7,minmax(0,1fr))}
   #studioTabs button{min-height:30px;font-size:10px;padding:5px 1px}
   #studioSections{height:calc(100% - 65px)}
@@ -3382,6 +3382,11 @@ function organizeWorkbench(){
  tool('材质层',()=>{if($('model').value==='imported')send('modelLayers');else openTab(2)});
  tool('最高画质',()=>send('maximum'));tool('渲染图片',()=>send('export'));
  footer.replaceChildren(bottom,modelinfo,status);
+ // Respect the real footer height, including wrapped status and small-screen layouts.
+ function fitPanel(){const r=footer.getBoundingClientRect();panel.style.bottom=Math.max(12,Math.ceil(window.innerHeight-r.top+6))+'px'}
+ window.addEventListener('resize',fitPanel);
+ if(typeof ResizeObserver!=='undefined')new ResizeObserver(fitPanel).observe(footer);
+ fitPanel();
  $('settings').onclick=()=>{if(panel.style.display==='block')panel.style.display='none';else openTab(0)};
  openTab(0,false);
 }
