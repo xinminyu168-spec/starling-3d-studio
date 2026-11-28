@@ -27,8 +27,8 @@ android {
   applicationId 'com.starling.filament'
   minSdk 26
   targetSdk 35
-  versionCode 30
-  versionName '3.0-alpha'
+  versionCode 31
+  versionName '3.1-asset-library'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -94,7 +94,8 @@ class MainActivity : Activity() {
   val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(17,19,24)) }
   val top = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
   fun button(label:String, act:()->Unit) { top.addView(Button(this).apply { text=label; setOnClickListener { act() } }) }
-  button("导入高精度 GLB") { val i=Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="*/*" }; startActivityForResult(i,7) }
+  button("导入素材") { val i=Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="*/*" }; startActivityForResult(i,7) }
+  button("素材库") { showLibrary() }
   button("同步光照") { sync() }
   button("重置光照") { version=""; lighting(1f,1f,1f) }
   status=TextView(this).apply { text="Filament · 等待本地模型"; setTextColor(Color.WHITE); textSize=13f; setPadding(12,0,12,0) }
@@ -117,7 +118,14 @@ class MainActivity : Activity() {
   addLight(-0.6f,-0.45f,-0.5f,23000f)
   addLight(0.4f,-0.5f,0.7f,28000f)
   val saved=File(filesDir,"character.glb")
-  if(saved.exists()) load(saved)
+  if(saved.isFile && !getPreferences(0).getBoolean("legacyDeleted",false) && library.listFiles().orEmpty().none { File(it,"legacy").exists() }) {
+   val folder=File(library,java.util.UUID.randomUUID().toString())
+   try { check(folder.mkdir()); saved.copyTo(File(folder,"character.glb")); File(folder,"legacy").writeText("1"); File(folder,"name").writeText("character.glb") } catch(e:Exception) { folder.deleteRecursively() }
+  }
+  val selected=getPreferences(0).getString("selected",null)
+  val selectedFile=selected?.let { File(library,it) }
+  if(selectedFile?.isFile==true && selectedFile.canonicalPath.startsWith(library.canonicalPath+"/")) load(selectedFile)
+  else if(saved.exists() && !getPreferences(0).getBoolean("legacyDeleted",false)) load(saved)
  }
  private fun addLight(x:Float,y:Float,z:Float,power:Float) {
   val id=EntityManager.get().create()
@@ -136,25 +144,82 @@ class MainActivity : Activity() {
    val b=ByteBuffer.allocateDirect(n.toInt()).order(ByteOrder.LITTLE_ENDIAN)
    f.inputStream().channel.use { ch -> while(b.hasRemaining()) { if(ch.read(b)<0) error("文件不完整") } }
    b.flip(); require(b.getInt(0)==0x46546c67); require(b.getInt(4)==2); require(b.getInt(8)==n.toInt())
-   viewer.loadModelGlb(b); viewer.transformToUnitCube(); status.text="Filament · 已导入"
+   viewer.loadModelGlb(b); viewer.transformToUnitCube(); current=f; if(f.canonicalPath.startsWith(library.canonicalPath+"/")) getPreferences(0).edit().putString("selected",f.relativeTo(library).invariantSeparatorsPath).apply(); status.text="Filament · "+f.name
   } catch(e:Exception) { status.text="加载失败："+e.message }
+ }
+ private val library:File get()=File(filesDir,"asset_library").apply { if(!isDirectory) check(mkdirs()) }
+ private var busy=false
+ private var current:File?=null
+ private fun limitedCopy(input:java.io.InputStream,out:java.io.OutputStream,limit:Long):Long {
+  val b=ByteArray(65536); var total=0L
+  while(true){val n=input.read(b); if(n<0)break; if(n==0)continue; total+=n; require(total<=limit){"文件超过容量限制"}; out.write(b,0,n)}
+  return total
+ }
+ private fun folders()=library.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") && File(it,"name").isFile }.sortedBy { File(it,"name").readText() }
+ private fun showLibrary(){
+  val items=folders()
+  val labels=items.map { File(it,"name").readText()+" · "+(File(it,"original").length()/1024)+" KB" }.toTypedArray()
+  android.app.AlertDialog.Builder(this).setTitle("本地素材库（"+items.size+"）").setItems(labels){_,i->assetActions(items[i])}
+   .setPositiveButton("导入素材"){_,_->startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="*/*"},7)}
+   .setNegativeButton("关闭",null).show()
+ }
+ private fun assetActions(dir:File){
+  val name=File(dir,"name").readText()
+  val models=dir.walkTopDown().filter{it.isFile && it.extension.equals("glb",true)}.toList()
+  val opts=if(models.isEmpty()) arrayOf("查看文件列表","删除素材") else arrayOf("加载模型","查看文件列表","删除素材")
+  android.app.AlertDialog.Builder(this).setTitle(name).setItems(opts){_,i->
+   when(opts[i]){
+    "加载模型"-> android.app.AlertDialog.Builder(this).setTitle("选择 GLB").setItems(models.map{it.relativeTo(dir).invariantSeparatorsPath}.toTypedArray()){_,j->load(models[j])}.show()
+    "查看文件列表"->android.app.AlertDialog.Builder(this).setTitle(name).setMessage(dir.walkTopDown().filter{it.isFile && it.name !in setOf("name","legacy","original")}.take(200).joinToString("\n"){it.relativeTo(dir).invariantSeparatorsPath}.ifEmpty{name}).setPositiveButton("关闭",null).show()
+    "删除素材"->android.app.AlertDialog.Builder(this).setTitle("删除 "+name+"？").setMessage("只删除 APP 内保存的副本，手机原文件不受影响。").setNegativeButton("取消",null).setPositiveButton("删除"){_,_->
+     if(busy){status.text="素材处理中，请稍后操作";return@setPositiveButton}
+     val isLegacy=File(dir,"legacy").exists()
+     val selected=current
+     if(selected!=null && (selected.canonicalPath.startsWith(dir.canonicalPath+"/") || (isLegacy && selected==File(filesDir,"character.glb")))){
+      viewer.destroyModel();current=null;getPreferences(0).edit().remove("selected").apply()
+     }
+     if(dir.deleteRecursively()){
+      if(isLegacy){getPreferences(0).edit().putBoolean("legacyDeleted",true).apply();File(filesDir,"character.glb").delete()}
+      status.text="已删除 "+name;showLibrary()
+     }else status.text="删除失败"
+    }.show()
+   }
+  }.setNegativeButton("返回"){_,_->showLibrary()}.show()
  }
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
   super.onActivityResult(requestCode,resultCode,data)
-  if(requestCode!=7||resultCode!=RESULT_OK) return
+  if(requestCode!=7||resultCode!=RESULT_OK||busy) return
   val uri=data?.data?:return
-  status.text="正在读取模型…"
+  val raw=contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "素材"
+  val name=raw.substringAfterLast('/').substringAfterLast('\\').filter { !it.isISOControl() }.take(180).ifBlank{"素材"}
+  val safeName=if(name=="."||name==".."||name in setOf("name","legacy","original")) "素材_"+name else name
+  status.text="正在保存素材…";busy=true
   Thread {
-   val tmp=File(filesDir,"incoming.glb")
+   val id=java.util.UUID.randomUUID().toString()
+   val staging=File(library,".tmp-"+id);val dst=File(library,id)
    try {
-    contentResolver.openInputStream(uri)!!.use { input -> tmp.outputStream().use { out ->
-     val buf=ByteArray(65536); var count=0L
-     while(true) { val n=input.read(buf); if(n<0) break; count+=n; require(count<=150_000_000L); out.write(buf,0,n) }
+    check(staging.mkdir())
+    val original=File(staging,"original")
+    contentResolver.openInputStream(uri)!!.use { input->original.outputStream().use { limitedCopy(input,it,1024L*1024*1024) } }
+    if(safeName.endsWith(".zip",true)){
+     val expand=File(staging,"expanded");check(expand.mkdir());var total=0L;var count=0
+     java.util.zip.ZipInputStream(original.inputStream().buffered()).use { zip->
+      while(true){
+       val e=zip.nextEntry?:break;require(++count<=10000){"ZIP条目过多"}
+       val path=e.name.replace('\\','/');require(path.isNotBlank()&&!path.startsWith("/")&&!path.contains(':')&&path.split('/').none{it==".."||it=="."}){"不安全的ZIP路径"}
+       val f=File(expand,path).canonicalFile;require(f.path.startsWith(expand.canonicalPath+"/"))
+       if(e.isDirectory){check(f.isDirectory||f.mkdirs())}else{
+        check(f.parentFile!!.isDirectory||f.parentFile!!.mkdirs());check(f.createNewFile())
+        f.outputStream().use{total+=limitedCopy(zip,it,2L*1024*1024*1024-total)}
+       };zip.closeEntry()
+      }
+     };require(count>0){"ZIP无有效文件"}
+    }else if(safeName.endsWith(".glb",true)){check(original.renameTo(File(staging,safeName)))}
+    File(staging,"name").writeText(safeName);check(staging.renameTo(dst))
+    runOnUiThread { busy=false;if(!isDestroyed){status.text="已保存 "+safeName
+      if(safeName.endsWith(".glb",true))load(File(dst,safeName)) else showLibrary()
     } }
-    java.io.RandomAccessFile(tmp,"r").use { r -> require(r.length()>=20); require(Integer.reverseBytes(r.readInt())==0x46546c67); require(Integer.reverseBytes(r.readInt())==2); require(Integer.reverseBytes(r.readInt()).toLong()==r.length()) }
-    val dst=File(filesDir,"character.glb"); require(tmp.renameTo(dst))
-    runOnUiThread { if(!isDestroyed) load(dst) }
-   } catch(e:Exception) { tmp.delete(); runOnUiThread { status.text="导入失败："+e.message } }
+   }catch(e:Exception){staging.deleteRecursively();runOnUiThread{busy=false;status.text="导入失败："+e.message}}
   }.start()
  }
  private fun sync() {
