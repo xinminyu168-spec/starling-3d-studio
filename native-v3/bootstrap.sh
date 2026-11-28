@@ -832,7 +832,7 @@ class MainActivity : Activity() {
    modelAudit+="\n裂隙映射不完整，保留原始发光材质";return
   }
   runCatching{
-   val mat=localShader(R.raw.intro_glow);fissureMaterial=mat
+   val mat=localShader(R.raw.singularity_fissure);fissureMaterial=mat
    for(g in groups.indices){
     val pulse=mat.createInstance("Singularity_fissure_"+g);fissurePulses.add(pulse)
     pulse.setParameter("color",.13f,.62f,1f)
@@ -1551,6 +1551,20 @@ class MainActivity : Activity() {
    val doc=JSONObject(original.toString())
    val materials=doc.optJSONArray("materials")?:org.json.JSONArray().also{doc.put("materials",it)}
    val sourceMaterials=original.optJSONArray("materials")?:org.json.JSONArray().also{original.put("materials",it)}
+   // Exact legacy scene only: exporter divided a unit RGBA factor by 255.
+   // Repair the transient GLB metadata, not the persisted model or its identity.
+   if(f.name==singularityHash+".glb"){
+    for(i in 0 until materials.length()){
+     val mat=materials.getJSONObject(i)
+     if(mat.optString("name") !in listOf("platform","rim","rock"))continue
+     val pbr=mat.optJSONObject("pbrMetallicRoughness")?:continue
+     val factor=pbr.optJSONArray("baseColorFactor")?:continue
+     if(pbr.has("baseColorTexture")&&factor.length()==4&&(0..3).all{kotlin.math.abs(factor.optDouble(it)-1.0/255.0)<1e-7}){
+      pbr.put("baseColorFactor",org.json.JSONArray(listOf(1.0,1.0,1.0,1.0)))
+      sourceMaterials.getJSONObject(i).getJSONObject("pbrMetallicRoughness").put("baseColorFactor",org.json.JSONArray(listOf(1.0,1.0,1.0,1.0)))
+     }
+    }
+   }
    var defaultId=-1
    val meshes=doc.getJSONArray("meshes")
    for(i in 0 until meshes.length()){
@@ -2558,7 +2572,7 @@ class MainActivity : Activity() {
   val clarity=detailOverride&&quality&&qualityLevel>=2&&msaa
   v.setPostProcessingEnabled(!highDepth)
   val space=isSingularityScene()
-  v.bloomOptions=com.google.android.filament.View.BloomOptions().apply{enabled=space&&!highDepth&&quality;strength=.32f}
+  v.bloomOptions=com.google.android.filament.View.BloomOptions().apply{enabled=space&&!highDepth&&quality&&!flat;strength=.28f}
   v.fogOptions=com.google.android.filament.View.FogOptions().apply{enabled=space&&!highDepth&&quality;density=.035f;color=floatArrayOf(.014f,.025f,.065f)}
   v.setColorGrading(if(quality)cinematicGrading else neutralGrading)
   v.setDynamicResolutionOptions(com.google.android.filament.View.DynamicResolutionOptions().apply{enabled=false})
@@ -2604,17 +2618,22 @@ class MainActivity : Activity() {
  private fun lighting(e:Float,k:Float,a:Float) {
   viewer.camera.setExposure(16f,1f/100f,100f*e)
   val lm=viewer.engine.lightManager
+  // Scene-only warm key, cool fill and violet rim; restore exact portrait colors elsewhere.
+  val space=isSingularityScene()
+  if(mainLamp!=0)lm.setColor(lm.getInstance(mainLamp),1f,if(space).58f else .96f,if(space).29f else .92f)
+  if(fillLamp!=0)lm.setColor(lm.getInstance(fillLamp),if(space).34f else .97f,if(space).64f else .98f,1f)
+  if(rimLamp!=0)lm.setColor(lm.getInstance(rimLamp),if(space).62f else .90f,if(space).36f else .96f,1f)
   // Portrait: redistribute light rather than raising global exposure.
   if(mainLamp!=0){
    val mi=lm.getInstance(mainLamp)
    val portrait=lightProfile in 3..5&&!flat
-   if(portrait)lm.setDirection(mi,.38f,-.43f,-.82f)else lm.setDirection(mi,.58f,-.58f,-.58f)
-   lm.setIntensity(mi,(if(cinematic)46000f else 38000f)*k*(if(portrait).84f else 1f))
+   if(space)lm.setDirection(mi,.32f,-.62f,.72f)else if(portrait)lm.setDirection(mi,.38f,-.43f,-.82f)else lm.setDirection(mi,.58f,-.58f,-.58f)
+   lm.setIntensity(mi,(if(space)30000f else if(cinematic)46000f else 38000f)*k*(if(!space&&portrait).84f else 1f))
   }
   // A and D retain the V6.5 effective single-key + IBL baseline.
   // B and C exercise distinct true positional lights; intensities are candela, not lux.
-  val fillCd=when(lightProfile){1->130000f;2->20000f;4->130000f;5->80000f;else->0f}
-  val rimCd=when(lightProfile){1->25000f;2->160000f;4->240000f;5->400000f;else->0f}
+  val fillCd=if(space)85000f else when(lightProfile){1->130000f;2->20000f;4->130000f;5->80000f;else->0f}
+  val rimCd=if(space)105000f else when(lightProfile){1->25000f;2->160000f;4->240000f;5->400000f;else->0f}
   positionStudioSpots()
   if(fillLamp!=0)lm.setIntensityCandela(lm.getInstance(fillLamp),if(flat||diagnostic)0f else fillCd*k)
   if(rimLamp!=0)lm.setIntensityCandela(lm.getInstance(rimLamp),if(flat||diagnostic)0f else rimCd*k)
@@ -4253,6 +4272,26 @@ fragment {
 MAT
  "$matc" -p mobile -a opengl -o app/src/main/res/raw/singularity_mist.filamat "$tmp/singularity_mist.mat"
  test -s app/src/main/res/raw/singularity_mist.filamat
+ cat > "$tmp/singularity_fissure.mat" <<'MAT'
+material {
+    name : Singularity_fissure_emission,
+    shadingModel : unlit,
+    blending : add,
+    depthWrite : false,
+    parameters : [
+        { type : float3, name : color },
+        { type : float, name : intensity }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(materialParams.color * materialParams.intensity, 1.0);
+    }
+}
+MAT
+ "$matc" -p mobile -a opengl -o app/src/main/res/raw/singularity_fissure.filamat "$tmp/singularity_fissure.mat"
+ test -s app/src/main/res/raw/singularity_fissure.filamat
  cat > "$tmp/studio_skin.mat" <<'MAT'
 material {
     name : Studio_skin_PBR,
