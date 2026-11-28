@@ -4035,6 +4035,8 @@ if [ "${STARLING_SKIP_IBL:-0}" != 1 ]; then
  sky="$(find "$tmp/singularity_env" -name '*_skybox.ktx' -print -quit)"
  test -s "$sky"
  cp "$sky" app/src/main/res/raw/singularity_sky.ktx
+ matc="$(find "$tmp" -type f -name matc -print -quit)"
+ test -x "$matc"
  cat > "$tmp/singularity_particles.mat" <<'MAT'
 material {
     name : Singularity_particles,
@@ -4143,8 +4145,6 @@ fragment {
     }
 }
 MAT
- matc="$(find "$tmp" -type f -name matc -print -quit)"
- test -x "$matc"
  "$matc" -p mobile -a opengl -o app/src/main/res/raw/studio_skin.filamat "$tmp/studio_skin.mat"
  test -s app/src/main/res/raw/studio_skin.filamat
  cat > "$tmp/studio_hair.mat" <<'MAT'
