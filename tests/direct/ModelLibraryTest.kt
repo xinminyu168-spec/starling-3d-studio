@@ -1,0 +1,228 @@
+package com.starling.filament
+
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.view.View
+import android.widget.TextView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
+
+@RunWith(AndroidJUnit4::class)
+class ModelLibraryTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val device = UiDevice.getInstance(instrumentation)
+
+    private fun field(activity: MainActivity, name: String) =
+        MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+    private fun value(activity: MainActivity, name: String): Any? = field(activity, name).get(activity)
+
+    private fun fixture(tag: String, original: Boolean = false): ByteArray {
+        val source = context.assets.open("test-calibration.glb").use { it.readBytes() }
+        val jsonSize = ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+        val doc = JSONObject(String(source, 20, jsonSize, Charsets.UTF_8).trim())
+        doc.getJSONObject("asset").put("generator", tag)
+        if (original) {
+            doc.put("materials", JSONArray().put(doc.getJSONArray("materials").getJSONObject(0)))
+            val meshes = doc.getJSONArray("meshes")
+            for (i in 0 until meshes.length()) {
+                val primitives = meshes.getJSONObject(i).getJSONArray("primitives")
+                for (j in 0 until primitives.length()) primitives.getJSONObject(j).put("material", 0)
+            }
+        }
+        val json = doc.toString().toByteArray(Charsets.UTF_8)
+        val padded = (json.size + 3) and -4
+        val tail = 20 + jsonSize
+        val length = 20 + padded + source.size - tail
+        return ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putInt(0x46546c67).putInt(2).putInt(length).putInt(padded).putInt(0x4e4f534a)
+            put(json)
+            repeat(padded - json.size) { put(32.toByte()) }
+            put(source, tail, source.size - tail)
+        }.array()
+    }
+
+    private fun hash(bytes: ByteArray) =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun document(name: String, bytes: ByteArray): Uri {
+        val properties = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "model/gltf-binary")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = checkNotNull(context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, properties))
+        context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
+        properties.clear()
+        properties.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        context.contentResolver.update(uri, properties, null, null)
+        return uri
+    }
+
+    private fun deliver(activity: MainActivity, uri: Uri) {
+        MainActivity::class.java.getDeclaredMethod(
+            "onActivityResult", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Intent::class.java
+        ).apply { isAccessible = true }.invoke(activity, 7, Activity.RESULT_OK, Intent().setData(uri))
+    }
+
+    private fun waitUntil(scenario: ActivityScenario<MainActivity>, message: String, condition: (MainActivity) -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 75_000
+        var last = ""
+        while (SystemClock.elapsedRealtime() < deadline) {
+            var ready = false
+            scenario.onActivity {
+                ready = condition(it)
+                last = (value(it, "status") as TextView).text.toString()
+            }
+            if (ready) return
+            SystemClock.sleep(150)
+        }
+        fail(message + " · " + last)
+    }
+
+    private fun loaded(scenario: ActivityScenario<MainActivity>, file: File) {
+        waitUntil(scenario, "Model did not display: " + file.name) {
+            value(it, "loadedModelFile") == file && value(it, "loading") == false &&
+                value(it, "candidateImporting") == false
+        }
+    }
+
+    private fun openLibrary() {
+        val control = device.wait(Until.findObject(By.text("模型库")), 10_000)
+        assertNotNull("Missing model library button", control)
+        control!!.click()
+    }
+
+    private fun modelRow(label: String) = device.wait(Until.findObject(By.textStartsWith(label)), 10_000)
+
+    @Test fun importsPersistAndSwitchWithOriginalAfterRelaunch() {
+        val tag = SystemClock.elapsedRealtime().toString()
+        val first = fixture("first-" + tag)
+        val second = fixture("second-" + tag)
+        val originalBytes = fixture("original-" + tag, original = true)
+        val firstName = "LibraryA-" + tag + ".glb"
+        val secondName = "LibraryB-" + tag + ".glb"
+        val firstUri = document(firstName, first)
+        val secondUri = document(secondName, second)
+        val invalidUri = document("Bad-" + tag + ".glb", ByteArray(64))
+        val firstFile = File(context.filesDir, "user-models/" + hash(first) + ".glb")
+        val secondFile = File(context.filesDir, "user-models/" + hash(second) + ".glb")
+        val originalFile = File(context.filesDir, "studio-assets/full.glb")
+        check(!originalFile.exists())
+        originalFile.parentFile!!.mkdirs()
+        originalFile.writeBytes(originalBytes)
+        // Use a public test model in the original slot. The same original-model loader runs.
+        @Suppress("UNCHECKED_CAST")
+        val pins = StudioAssets::class.java.getDeclaredField("expected").apply { isAccessible = true }
+            .get(StudioAssets) as MutableMap<String, Pair<Long, String>>
+        val previousPin = pins.put("full.glb", originalBytes.size.toLong() to hash(originalBytes))!!
+        val projects = context.getSharedPreferences("studio_model_projects", 0)
+        val previousLast = projects.getString("lastModel", null)
+        projects.edit().remove("lastModel").commit()
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                loaded(scenario, originalFile)
+                scenario.onActivity {
+                    assertEquals(View.VISIBLE, (value(it, "standaloneBar") as View).visibility)
+                    assertEquals(0, it.resources.getIdentifier("intro_stage", "raw", it.packageName))
+                    // A result arriving during model initialization must survive until the loader is free.
+                    val loading = field(it, "loading")
+                    loading.setBoolean(it, true)
+                    try {
+                        deliver(it, firstUri)
+                        assertEquals(firstUri, value(it, "pendingModelImport"))
+                    } finally {
+                        loading.setBoolean(it, false)
+                    }
+                }
+                loaded(scenario, firstFile)
+                waitUntil(scenario, "No import confirmation") {
+                    (value(it, "status") as TextView).text.toString().contains("已导入并保存到模型库")
+                }
+                assertArrayEquals(first, firstFile.readBytes())
+                assertTrue(context.contentResolver.delete(firstUri, null, null) > 0)
+                scenario.onActivity { it.Controls().send("pose", "{\"yaw\":32}") }
+
+                scenario.onActivity { deliver(it, secondUri) }
+                loaded(scenario, secondFile)
+                assertArrayEquals(second, secondFile.readBytes())
+                assertTrue(context.contentResolver.delete(secondUri, null, null) > 0)
+                scenario.onActivity { deliver(it, invalidUri) }
+                waitUntil(scenario, "Invalid input did not report the failure") {
+                    (value(it, "status") as TextView).text.toString().startsWith("导入失败：")
+                }
+                loaded(scenario, secondFile)
+                assertArrayEquals(first, firstFile.readBytes())
+                assertArrayEquals(second, secondFile.readBytes())
+                assertNull(ModelFiles.find(context, hash(ByteArray(64)) + ".glb"))
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                loaded(scenario, secondFile)
+                openLibrary()
+                assertNotNull(modelRow(secondName))
+                assertNotNull(modelRow("原模型"))
+                val firstRow = modelRow(firstName)
+                assertNotNull(firstRow)
+                firstRow!!.click()
+                loaded(scenario, firstFile)
+                scenario.onActivity {
+                    assertEquals(32f, value(it, "yaw") as Float, .001f)
+                    assertTrue((value(it, "localLayers") as List<*>).isNotEmpty())
+                }
+
+                repeat(2) {
+                    openLibrary()
+                    modelRow("原模型")!!.click()
+                    loaded(scenario, originalFile)
+                    assertArrayEquals(originalBytes, originalFile.readBytes())
+                    openLibrary()
+                    modelRow(firstName)!!.click()
+                    loaded(scenario, firstFile)
+                    assertArrayEquals(first, firstFile.readBytes())
+                }
+
+                // Corruption of an already-stored entry must leave the current model active.
+                secondFile.writeBytes(ByteArray(64))
+                openLibrary()
+                modelRow(secondName)!!.click()
+                waitUntil(scenario, "Stored model failure was not reported") {
+                    (value(it, "status") as TextView).text.toString().startsWith("无法打开")
+                }
+                loaded(scenario, firstFile)
+                assertEquals(secondFile, second.inputStream().use { ModelFiles.install(context, it) })
+                assertArrayEquals(second, secondFile.readBytes())
+            }
+        } finally {
+            for (uri in listOf(firstUri, secondUri, invalidUri)) {
+                runCatching { context.contentResolver.delete(uri, null, null) }
+            }
+            projects.edit().remove("project-" + firstFile.name).remove("project-" + secondFile.name)
+                .putString("lastModel", previousLast).commit()
+            pins["full.glb"] = previousPin
+            originalFile.delete()
+            firstFile.delete()
+            secondFile.delete()
+        }
+    }
+}

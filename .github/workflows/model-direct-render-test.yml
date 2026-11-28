@@ -4,10 +4,13 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/model-direct-render-test.yml', 'tests/direct/**']
+  pull_request:
+    branches: [main]
+    paths: ['native-v3/**', '.github/workflows/model-direct-render-test.yml', 'tests/direct/**']
 permissions:
   contents: read
 concurrency:
-  group: starling-direct-test
+  group: starling-direct-test-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   direct-render:
@@ -44,7 +47,7 @@ jobs:
           Path('native-v3/app/src/main/assets/test-calibration.glb').write_bytes(a)
           PY
           mkdir -p native-v3/app/src/androidTest/java/com/starling/filament
-          cp tests/direct/ModelDirectRenderTest.kt native-v3/app/src/androidTest/java/com/starling/filament/
+          cp tests/direct/*.kt native-v3/app/src/androidTest/java/com/starling/filament/
           # No MainActivity startup bypass. Only ABI, test dependencies and synthetic fixture differ.
       - name: Compile both APKs before starting emulator
         run: gradle -p native-v3 :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
@@ -53,7 +56,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run direct content URI callback and Filament frame tests
+      - name: Run model library, import, and Filament frame tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
