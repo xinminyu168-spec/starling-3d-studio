@@ -2,6 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p app/src/main/java/com/starling/filament app/src/main/assets
+# Optional local scene asset: original project archive, never overwrite character resources.
+if [ -f scene-presets/singularity.starling.zip ]; then
+ mkdir -p app/src/main/assets/scene-presets
+ cp scene-presets/singularity.starling.zip app/src/main/assets/scene-presets/singularity.starling.zip
+fi
 cat > gradle.properties <<'EOF'
 android.useAndroidX=true
 org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
@@ -27,8 +32,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 86
-  versionName '8.4'
+  versionCode 87
+  versionName '8.5'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -1615,11 +1620,33 @@ class MainActivity : Activity() {
  }
  private fun showModelLibrary(){
   val models=ModelFiles.list(this)
-  val labels=arrayOf(if(builtInReady)"返回内置高精度模型" else "恢复原角色素材")+models.map{f->(prefs.getString("model-name-"+f.name,f.name.take(12)+".glb")?:f.name)+" · "+String.format(java.util.Locale.ROOT,"%.1f MB",f.length()/1000000.0)}.toTypedArray()
+  val labels=arrayOf(if(builtInReady)"返回内置高精度模型" else "恢复原角色素材","场景工程 · 引力奇点") +models.map{f->(prefs.getString("model-name-"+f.name,f.name.take(12)+".glb")?:f.name)+" · "+String.format(java.util.Locale.ROOT,"%.1f MB",f.length()/1000000.0)}.toTypedArray()
   android.app.AlertDialog.Builder(this).setTitle("本地模型库").setItems(labels){_,i->
    if(loading||exportBusy||candidateImporting)return@setItems
-   if(i==0){if(builtInReady)returnToBuiltIn() else showAssetRecovery("原角色素材尚未恢复")} else openLibraryModel(models[i-1])
+   when(i){0->{if(builtInReady)returnToBuiltIn() else showAssetRecovery("原角色素材尚未恢复")};1->openSingularityScene();else->openLibraryModel(models[i-2])}
   }.setNegativeButton("关闭",null).show()
+ }
+ private fun openSingularityScene(){
+  if(modelPickerOpen||candidateImporting||loading||exportBusy)return
+  val hash="9e3be78ef219566f75d5f3d3696ba9c28bb8476ec8cf4dce49ab5b0b36818633"
+  val saved=ModelFiles.list(this).firstOrNull{it.name==hash+".glb"}
+  if(saved!=null){openLibraryModel(saved);return}
+  if(!assets.list("scene-presets").orEmpty().contains("singularity.starling.zip")){
+   android.app.AlertDialog.Builder(this).setTitle("引力奇点 · 空间坍缩").setMessage("请选择已下载的引力奇点.starling.zip 工程。导入后自动保存至本地模型库，后续无需重复导入。").setPositiveButton("导入场景"){_,_->beginProjectImport()}.setNegativeButton("取消",null).show()
+   return
+  }
+  candidateImporting=true;status.text="正在校验场景工程"
+  Thread{
+   val result=runCatching{assets.open("scene-presets/singularity.starling.zip").use{ProjectArchive.read(this,it)}}
+   runOnUiThread{
+    candidateImporting=false
+    if(isDestroyed||isFinishing)return@runOnUiThread
+    result.fold(onSuccess={project->
+     if(projectPrefs.contains("project-"+project.file.name))openLibraryModel(project.file)
+     else activateProject(project)
+    },onFailure={status.text="场景加载失败："+it.message})
+   }
+  }.start()
  }
  private fun beginProjectImport(){
   if(modelPickerOpen||candidateImporting||loading||exportBusy)return
