@@ -1,0 +1,625 @@
+<title>深海心跳</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=ZCOOL+XiaoWei&family=Noto+Sans+SC:wght@400;500&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a full-bleed real-time deep-sea stage. HUD hugs the edges: title + rhythm meter top-left, learning switches top-right,
+   explanation strip + sound along the bottom. Single committed dark look (the abyss). */
+:root {
+  --abyss: #041622;
+  --panel: rgba(4, 22, 34, 0.66);
+  --line: rgba(67, 222, 214, 0.22);
+  --ink: #d4fff4;
+  --dim: #7fa9b0;
+  --glow: #43ded6;
+  --warm: #f5ab62;
+  --f-title: "ZCOOL XiaoWei", "Songti SC", "STSong", serif;
+  --f-body: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--abyss); color: var(--ink); font-family: var(--f-body); overflow: hidden; }
+#stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#stage:active { cursor: grabbing; }
+.hud { position: fixed; z-index: 2; }
+
+.brand { top: calc(env(safe-area-inset-top, 0px) + 16px); left: max(16px, env(safe-area-inset-left, 0px)); display: grid; gap: 6px; pointer-events: none; }
+.brand h1 { margin: 0; font: 400 clamp(34px, 6.5vw, 58px)/1 var(--f-title); letter-spacing: 0.12em; text-shadow: 0 0 22px rgba(67, 222, 214, 0.55); }
+.brand .sub { font: 500 11px/1.4 var(--f-mono); letter-spacing: 0.24em; color: var(--glow); text-transform: uppercase; }
+
+.meter { display: flex; align-items: center; gap: 12px; margin-top: 8px; pointer-events: none; }
+.beats { display: flex; gap: 6px; }
+.beats i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--line); background: transparent; transition: background-color .08s, box-shadow .08s; }
+.beats i.on { background: var(--glow); box-shadow: 0 0 10px var(--glow); }
+.beats i.on.down { background: var(--ink); box-shadow: 0 0 14px var(--glow), 0 0 4px #fff; }
+.count { font: 600 12px var(--f-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.count small { color: var(--dim); font-weight: 400; }
+.meter.off .beats i { opacity: .25; }
+
+.panel { top: calc(env(safe-area-inset-top, 0px) + 16px); right: max(16px, env(safe-area-inset-right, 0px)); width: 252px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.panel summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; font: 600 11px var(--f-mono); letter-spacing: .2em; color: var(--glow); }
+.panel summary::-webkit-details-marker { display: none; }
+.panel summary::after { content: "−"; color: var(--dim); }
+.panel:not([open]) summary::after { content: "+"; }
+.panel .body { display: grid; gap: 12px; margin-top: 12px; }
+.group { display: grid; gap: 6px; }
+.group > span { font-size: 12px; color: var(--dim); }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { all: unset; cursor: pointer; text-align: center; padding: 7px 0; font-size: 12.5px; color: var(--dim); }
+.seg button[aria-pressed="true"] { background: rgba(67, 222, 214, .16); color: var(--ink); }
+.seg button:focus-visible, .btn:focus-visible, .tog:focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+.toggles { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.tog { all: unset; cursor: pointer; text-align: center; padding: 7px 0; font-size: 12.5px; border: 1px solid var(--line); border-radius: 8px; color: var(--dim); }
+.tog[aria-pressed="true"] { color: var(--ink); background: rgba(67, 222, 214, .12); }
+
+.dock { left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 14px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); padding-top: 48px;
+  background: linear-gradient(to top, rgba(2, 10, 16, .85), rgba(2, 10, 16, 0)); pointer-events: none; }
+.explain { max-width: 62ch; min-width: 0; pointer-events: none; }
+.explain b { display: block; font: 600 11px var(--f-mono); letter-spacing: .18em; color: var(--glow); margin-bottom: 4px; }
+.explain p { margin: 0; font-size: 14px; line-height: 1.65; color: var(--ink); text-wrap: pretty; }
+.btn { all: unset; pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px;
+  border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 13.5px; white-space: nowrap; }
+.btn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+.btn[aria-pressed="true"] .dot { background: var(--warm); box-shadow: 0 0 8px var(--warm); }
+#err[hidden] { display: none; }
+#err { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--dim); z-index: 5; }
+
+@media (max-width: 640px) {
+  .panel { width: auto; max-width: 62vw; }
+  .explain p { font-size: 13px; }
+  .dock { grid-template-columns: 1fr; }
+  .dock .btn { justify-self: start; }
+}
+@media (prefers-reduced-motion: reduce) { .beats i { transition: none; } }
+</style>
+
+<canvas id="stage" aria-label="深海心跳：环形海底裂谷、玄武岩柱、发光水母与潮汐眼的实时三维场景"></canvas>
+
+<header class="hud brand">
+  <span class="sub">Abyssal Heartbeat · 66 BPM</span>
+  <h1>深海心跳</h1>
+  <div class="meter" id="meter">
+    <div class="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="count" id="count">小节 01 <small>/ 16</small></div>
+  </div>
+</header>
+
+<details class="hud panel" id="panel">
+  <summary>学习开关</summary>
+  <div class="body">
+    <div class="group"><span>描边</span>
+      <div class="seg" role="group" aria-label="描边风格">
+        <button data-outline="glow" aria-pressed="true">发光</button>
+        <button data-outline="ink" aria-pressed="false">插画</button>
+        <button data-outline="off" aria-pressed="false">关</button>
+      </div>
+    </div>
+    <div class="group"><span>节奏</span>
+      <div class="seg" role="group" aria-label="节奏">
+        <button data-rhythm="on" aria-pressed="true">66 BPM</button>
+        <button data-rhythm="off" aria-pressed="false">各走各的</button>
+      </div>
+    </div>
+    <div class="group"><span>水下光学</span>
+      <div class="toggles">
+        <button class="tog" data-fx="caustics" aria-pressed="true">焦散</button>
+        <button class="tog" data-fx="beams" aria-pressed="true">光束</button>
+        <button class="tog" data-fx="fog" aria-pressed="true">吸收</button>
+      </div>
+    </div>
+  </div>
+</details>
+
+<footer class="hud dock">
+  <div class="explain" aria-live="polite"><b id="ex-t">心跳光波</b><p id="ex-p">潮汐眼每小节第 1 拍发出一圈光环，扫到哪根岩柱，哪根的描边就亮起来——时间的节奏变成了空间的节奏。点右上角「学习开关」逐个对比。</p></div>
+  <button class="btn" id="sound" aria-pressed="false"><span class="dot"></span><span id="sound-l">开启声音</span></button>
+</footer>
+<div id="err" hidden></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+
+// ===================== 节拍时钟（和 Blender 脚本同一套数字） =====================
+const BPM = 66, BEAT = 60 / BPM, BAR = 4 * BEAT, LOOP_BARS = 16, LOOP = LOOP_BARS * BAR;
+// Blender 是 Z 向上，Three.js 是 Y 向上：(x, y, z)_blender → (x, z, −y)_three（规范审阅第 4 条：数学参数也要换）
+const B = (x, y, z) => new THREE.Vector3(x, z, -y);
+const small = Math.min(innerWidth, innerHeight) < 700 || (navigator.hardwareConcurrency || 8) <= 4;
+const Q = small ? 0.6 : 1;
+
+function rngOf(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const fract = x => x - Math.floor(x);
+// 值噪声（固定种子）
+const R0 = rngOf(66), PERM = [...Array(256).keys()].sort(() => R0() - 0.5), VAL = PERM.map(() => R0() * 2 - 1);
+const hsh = (x, y) => VAL[(PERM[(x & 255)] + (y & 255)) & 255];
+function noise(x, y) { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), w = fy * fy * (3 - 2 * fy);
+  const a = hsh(xi, yi) + (hsh(xi + 1, yi) - hsh(xi, yi)) * u, b = hsh(xi, yi + 1) + (hsh(xi + 1, yi + 1) - hsh(xi, yi + 1)) * u; return a + (b - a) * w; }
+// P02 海床高度函数（与 Blender 同式）
+function height(x, y) {
+  const r = Math.hypot(x, y);
+  let h = -12 * (1 - smooth(26, 42, r)) - 5 * Math.exp(-((r / 4.6) ** 2)) + 7 * smooth(48, 78, r);
+  return h + smooth(6, 14, r) * (1.1 * noise(x * 0.045, y * 0.045) + 0.45 * noise(x * 0.13 + 50, y * 0.13 + 50));
+}
+
+// ===================== 渲染器 =====================
+const canvas = document.getElementById("stage");
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }); }
+catch (e) { const el = document.getElementById("err"); el.hidden = false; el.textContent = "这个浏览器无法启用 WebGL。请换用新版 Chrome / Safari / Edge。"; throw e; }
+renderer.setPixelRatio(Math.min(devicePixelRatio, small ? 1.25 : 1.75));
+renderer.toneMapping = THREE.AgXToneMapping;          // 与 Blender 的 AgX 对齐（规范审阅第 7 条）
+renderer.toneMappingExposure = 1.0;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x020b12);
+const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 400);
+
+// ===================== 共享着色器片段 =====================
+const U = {
+  uTime: { value: 0 }, uBar: { value: 0 }, uBeat: { value: 0 }, uStyle: { value: 0 }, uOutline: { value: 1 },
+  uCaustics: { value: 1 }, uFog: { value: 1 }, uSun: { value: B(25, 15, -49).normalize().negate() },
+  uCam: { value: new THREE.Vector3() },
+};
+const COMMON = `
+uniform float uTime, uBar, uBeat, uStyle, uOutline, uCaustics, uFog; uniform vec3 uSun, uCam;
+float hash21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+// 心跳光波：小节内进度 f → 光环半径 r_w = 5 + 70·(1−(1−f)²)，强度 (1−f)^1.5
+float waveGlow(float r){ float f = uBar; float rw = 5. + 70.*(1.-(1.-f)*(1.-f)); float d = (r-rw)/2.6; return exp(-d*d)*pow(1.-f, 1.5); }
+// 焦散：两层会动的细胞纹取最大值
+float cell(vec2 p){ vec2 i = floor(p), f = fract(p); float d1 = 8., d2 = 8.;
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 g = vec2(x,y); vec2 o = vec2(hash21(i+g), hash21(i+g+17.3)); o = .5+.4*sin(uTime*.6 + 6.283*o);
+    float d = length(g+o-f); if(d<d1){ d2=d1; d1=d; } else if(d<d2) d2=d; }
+  return d2-d1; }
+float caustic(vec3 wp, vec3 n){
+  if(uCaustics < .5) return 0.;
+  vec2 p = wp.xz;
+  float a = 1. - min((cell(p*.45 + uTime*vec2(.12,.05)))*14., 1.); a = a*a*a*a;   // 细而柔的光网，不要粗白线
+  float b = 1. - min((cell(p*.3 + uTime*vec2(-.07,.1)))*14., 1.); b = b*b*b*b;
+  float depth = exp(-max(4. - wp.y, 0.)*.05);
+  return max(a, b*.8) * .45 * pow(max(n.y, 0.), 2.) * depth;
+}
+// P17 分通道吸收：红光衰减最快，越远越蓝（普通雾只有一种颜色，做不到这一点）
+vec3 absorb(vec3 col, vec3 wp){
+  if(uFog < .5) return col;
+  float d = length(wp - uCam);
+  vec3 T = exp(-vec3(.055, .026, .018) * d * .75);
+  vec3 haze = mix(vec3(.0015,.009,.016), vec3(.006,.04,.056), smoothstep(-20., 40., wp.y)) * (uStyle > .5 ? 3.2 : 1.);
+  return col*T + haze*(1.-T);
+}
+// 叠加发光的物体只乘透射率，不再加雾色（否则雾被算两次，发光体会显得发灰）
+vec3 attn(vec3 col, vec3 wp){ if(uFog < .5) return col; return col*exp(-vec3(.055,.026,.018)*length(wp - uCam)*.75); }
+vec3 light(vec3 base, vec3 n){
+  float nd = max(dot(n, uSun), 0.);
+  if(uStyle > .5) nd = nd > .55 ? 1. : (nd > .18 ? .55 : .18);      // 插画风：光照压成三档（卡通着色）
+  vec3 hemi = mix(vec3(.004,.012,.02), vec3(.02,.09,.11), n.y*.5+.5) * (uStyle > .5 ? 3.5 : 1.);
+  return base*(hemi + vec3(.75,.93,1.)*nd*(uStyle > .5 ? 1.2 : .6));
+}`;
+
+function solidMat({ color, light: lightColor = null, instanced = false, glowAttr = false, causticK = .45, slope = false }) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uColor: { value: new THREE.Color(color) }, uColor2: { value: new THREE.Color(lightColor ?? color) } },
+    vertexShader: `${COMMON}
+      ${glowAttr ? "attribute float aR;" : ""} varying vec3 vW; varying vec3 vN; varying float vR;
+      void main(){
+        mat4 m = modelMatrix;
+        #ifdef USE_INSTANCING
+          m = modelMatrix * instanceMatrix;
+        #endif
+        vec4 w = m * vec4(position, 1.); vW = w.xyz;
+        vN = normalize(mat3(m) * normal);
+        vR = ${glowAttr ? "aR" : "length(w.xz)"};
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: `${COMMON}
+      uniform vec3 uColor, uColor2; varying vec3 vW; varying vec3 vN; varying float vR;
+      void main(){
+        vec3 n = normalize(vN);
+        vec3 base = uColor;
+        ${slope ? "base = mix(uColor2, uColor, smoothstep(.55, .95, n.y));" : ""}
+        if(uStyle > .5) base = base*1.9 + vec3(.04,.09,.1);
+        vec3 c = light(base, n);
+        c += vec3(.26,.87,.84) * (caustic(vW, n) * ${causticK.toFixed(2)} + waveGlow(vR) * .35);
+        gl_FragColor = vec4(absorb(c, vW), 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+// 反向外壳描边：沿法线外推、只画背面（BackSide）→ 轮廓外露出一圈
+function hullMat({ thick = .05, glowAttr = false, base = .3, color = 0x43ded6, pulseBeats = 0 }) {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide, transparent: true, depthWrite: true,
+    uniforms: { ...U, uThick: { value: thick }, uBase: { value: base }, uC: { value: new THREE.Color(color) }, uPulse: { value: pulseBeats }, uAlpha: { value: 1 } },
+    vertexShader: `${COMMON}
+      uniform float uThick; ${glowAttr ? "attribute float aR;" : ""} varying float vR; varying vec3 vW;
+      void main(){
+        mat4 m = modelMatrix;
+        #ifdef USE_INSTANCING
+          m = modelMatrix * instanceMatrix;
+        #endif
+        vec4 w = m * vec4(position, 1.);
+        vec3 n = normalize(mat3(m) * normal);
+        w.xyz += n * uThick * step(.5, uOutline);
+        vW = w.xyz; vR = ${glowAttr ? "aR" : "-1."};
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: `${COMMON}
+      uniform float uBase, uPulse, uAlpha; uniform vec3 uC; varying float vR; varying vec3 vW;
+      void main(){
+        if(uOutline < .5) discard;
+        float wv = vR >= 0. ? waveGlow(vR) : 0.;
+        float pulse = uPulse > 0. ? .6 + 1.4*pow(1. - fract(uTime/(${BEAT.toFixed(6)}*uPulse)), 3.) : 1.;
+        vec3 c;
+        if(uStyle > .5){ float k = min(wv*2.5, 1.); c = mix(vec3(.006,.022,.035), uC*(1.+5.*k), k); }
+        else c = uC * (uBase + wv*14.) * pulse;
+        gl_FragColor = vec4(absorb(c, vW), uAlpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+function addMat(fs, extraUniforms = {}, side = THREE.FrontSide) {
+  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side,
+    uniforms: { ...U, ...extraUniforms },
+    vertexShader: `${COMMON} varying vec2 vUv; varying vec3 vW; varying vec3 vN;
+      void main(){ vUv = uv; vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `${COMMON} varying vec2 vUv; varying vec3 vW; varying vec3 vN; ${fs}`,
+  });
+}
+
+// ===================== P02 海床 =====================
+const SEG = small ? 110 : 160;
+const seabedGeo = new THREE.PlaneGeometry(160, 160, SEG, SEG);
+seabedGeo.rotateX(-Math.PI / 2);
+{ const p = seabedGeo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setY(i, height(x, -z)); } seabedGeo.computeVertexNormals(); }
+scene.add(new THREE.Mesh(seabedGeo, solidMat({ color: 0x1e3b40, light: 0x26343b, slope: true, causticK: .5 })));
+
+// 天空球：用同一个吸收公式算颜色 → 远处海床与背景无缝融合，没有「地平线」
+{ const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: U,
+    vertexShader: `${COMMON} varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `${COMMON} varying vec3 vW; void main(){ vec3 c = uFog > .5 ? absorb(vec3(0.), uCam + normalize(vW - uCam)*300.) : vec3(.002,.012,.02);
+      if(uStyle > .5) c = c*2.2 + vec3(.01,.05,.06);
+      gl_FragColor = vec4(c, 1.); }` }));
+  sky.renderOrder = -1; sky.onBeforeRender = () => sky.position.copy(camera.position); scene.add(sky); }
+
+// ===================== P03–P04 玄武岩柱（InstancedMesh：一个原型，几百个实例） =====================
+const rng = rngOf(7);
+const cols = [];
+{ const grid = new Map(), cell = 3; let tries = 0; const want = Math.round(520 * Q);
+  while (cols.length < want && tries++ < want * 60) {
+    const r = lerp(7.5, 72, rng()), a = rng() * Math.PI * 2, x = r * Math.cos(a), y = r * Math.sin(a);
+    let dens = 0.03 + 0.97 * Math.exp(-(((r - 38) / 8) ** 2)) + 0.45 * Math.exp(-(((r - 10) / 1.4) ** 2)) + 0.3 * smooth(52, 68, r);
+    const front = Math.exp(-(((Math.atan2(y, x) + Math.PI / 2) / 0.42) ** 2)) * (1 - smooth(30, 52, r));
+    dens *= (1 - 0.92 * front) * (0.15 + 1.6 * Math.max(0, noise(x * 0.05 + 9, y * 0.05 - 4)));
+    if (rng() > dens) continue;
+    const rad = lerp(0.45, 1.4, rng()) * (r < 13 ? 0.7 : 1), key = `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+    let ok = true;
+    for (let dx = -1; dx <= 1 && ok; dx++) for (let dy = -1; dy <= 1 && ok; dy++)
+      for (const [px, py, pr] of grid.get(`${Math.floor(x / cell) + dx},${Math.floor(y / cell) + dy}`) || []) if (Math.hypot(px - x, py - y) < (pr + rad) * 1.08) { ok = false; break; }
+    if (!ok) continue;
+    let tall = (1 + 5 * (0.25 + 0.75 * rng()) * (0.45 + 0.55 * smooth(20, 60, r))) * (r < 13 ? 0.45 : 1);
+    cols.push({ x, y, r, rad, tall, rot: rng() * 6.28, z0: height(x, y) - lerp(0.3, 0.8, rng()) });
+    const k = `${Math.floor(x / cell)},${Math.floor(y / cell)}`; (grid.get(k) || grid.set(k, []).get(k)).push([x, y, rad]);
+  } }
+// 描边外壳要「焊接」顶点：顶面和侧面共用顶点、法线取平均，外推时轮廓才不会在棱角处裂开
+function weld(g) { const w = g.clone(); w.deleteAttribute("normal"); w.deleteAttribute("uv"); const m = mergeVertices(w); m.computeVertexNormals(); return m; }
+function colGeo(flat) { const g = new THREE.CylinderGeometry(0.94, 1.06, 1, 6, 1, false); g.translate(0, 0.5, 0); if (flat) { const n = g.toNonIndexed(); n.computeVertexNormals(); return n; } return weld(g); }
+function instanced(geo, mat, items, set) {
+  const m = new THREE.InstancedMesh(geo, mat, items.length); const M = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  const aR = new Float32Array(items.length);
+  items.forEach((c, i) => { set(c, M, q, s); m.setMatrixAt(i, M); aR[i] = c.r; });
+  geo.setAttribute("aR", new THREE.InstancedBufferAttribute(aR, 1)); m.frustumCulled = false; scene.add(m); return m;
+}
+const placeCol = (c, M, q, s) => M.compose(B(c.x, c.y, c.z0), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), c.rot), s.set(c.rad, c.tall, c.rad));
+instanced(colGeo(true), solidMat({ color: 0x26343b, glowAttr: true, causticK: .55 }), cols, placeCol);
+const colHull = hullMat({ thick: .07, glowAttr: true, base: .25 });
+instanced(colGeo(false), colHull, cols, placeCol);
+
+// ===================== P05 碎石（静态实例）+ 潮汐眼外的 Voronoi 碎裂岩环 =====================
+{ const items = []; const r2 = rngOf(21);
+  for (let i = 0; i < 520 * Q; i++) { const r = lerp(7, 55, r2()), a = r2() * 6.28, x = r * Math.cos(a), y = r * Math.sin(a), s = lerp(0.06, 0.4, r2()) * (r < 14 ? 0.6 : 1);
+    items.push({ x, y, r, s, z: height(x, y) - s * 0.25, e: new THREE.Euler(r2() * 6, r2() * 6, r2() * 6) }); }
+  instanced(new THREE.IcosahedronGeometry(1, 0), solidMat({ color: 0x26343b, causticK: .4 }), items, (c, M, q, s) => M.compose(B(c.x, c.y, c.z), q.setFromEuler(c.e), s.set(c.s, c.s * .6, c.s * .8))); }
+function clip(poly, s, o) { const mx = (s[0] + o[0]) / 2, my = (s[1] + o[1]) / 2, nx = o[0] - s[0], ny = o[1] - s[1], out = [];
+  for (let k = 0; k < poly.length; k++) { const p = poly[k], q = poly[(k + 1) % poly.length], dp = (p[0] - mx) * nx + (p[1] - my) * ny, dq = (q[0] - mx) * nx + (q[1] - my) * ny;
+    if (dp <= 0) out.push(p); if ((dp <= 0) !== (dq <= 0)) { const t = dp / (dp - dq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); } } return out; }
+{ const r3 = rngOf(5), sites = [];
+  while (sites.length < 90) { const r = lerp(5.6, 11.5, r3()), a = r3() * 6.28; sites.push([r * Math.cos(a), r * Math.sin(a)]); }
+  const pos = [], aR = [], edges = [], eR = [];
+  for (const s of sites) {
+    let poly = [[-13, -13], [13, -13], [13, 13], [-13, 13]];
+    for (const o of [...sites].sort((a, b) => ((a[0] - s[0]) ** 2 + (a[1] - s[1]) ** 2) - ((b[0] - s[0]) ** 2 + (b[1] - s[1]) ** 2)).slice(1, 16)) poly = clip(poly, s, o);
+    if (poly.length < 3) continue;
+    const cx = poly.reduce((a, p) => a + p[0], 0) / poly.length, cy = poly.reduce((a, p) => a + p[1], 0) / poly.length, rc = Math.hypot(cx, cy);
+    if (rc < 5.4 || rc > 11.8) continue;
+    const sh = 0.86 - 0.08 * r3(), th = lerp(.2, .6, r3()), z = height(cx, cy) + r3() * 0.5 * smooth(7, 11, rc);
+    const top = poly.map(p => B(cx + (p[0] - cx) * sh, cy + (p[1] - cy) * sh, z)), bot = top.map(v => v.clone().setY(v.y - th));
+    const push = (...vs) => vs.forEach(v => { pos.push(v.x, v.y, v.z); aR.push(rc); });
+    for (let k = 1; k < top.length - 1; k++) push(top[0], top[k + 1], top[k]);
+    for (let k = 0; k < top.length; k++) { const n = (k + 1) % top.length; push(bot[k], top[k], top[n], bot[k], top[n], bot[n]); edges.push(...top[k].toArray(), ...top[n].toArray()); eR.push(rc, rc); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("aR", new THREE.Float32BufferAttribute(aR, 1)); g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g, solidMat({ color: 0x26343b, glowAttr: true, causticK: .5 })));
+  const eg = new THREE.BufferGeometry(); eg.setAttribute("position", new THREE.Float32BufferAttribute(edges, 3)); eg.setAttribute("aR", new THREE.Float32BufferAttribute(eR, 1));
+  const lm = new THREE.ShaderMaterial({ transparent: true, uniforms: U,
+    vertexShader: `${COMMON} attribute float aR; varying float vR; varying vec3 vW; void main(){ vR = aR; vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `${COMMON} varying float vR; varying vec3 vW; void main(){ if(uOutline<.5) discard; float wv = waveGlow(vR);
+      vec3 c = uStyle > .5 ? mix(vec3(.006,.022,.035), vec3(.26,.87,.84)*4., min(wv*2.5,1.)) : vec3(.26,.87,.84)*(.6 + wv*10.);
+      gl_FragColor = vec4(absorb(c, vW), 1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }` });
+  scene.add(new THREE.LineSegments(eg, lm));
+}
+
+// ===================== P06 海草：顶点着色器摆动，摆幅 A·s²，周期 2 拍 =====================
+{ const r4 = rngOf(9), pos = [], aS = [], aP = [], aA = [], idx = []; let n = 0;
+  while (n < 320 * Q) { const r = lerp(9, 48, r4()), a = r4() * 6.28, x = r * Math.cos(a), y = r * Math.sin(a);
+    if (noise(x * .09 - 3, y * .09 + 7) < -0.05) continue;
+    const h = lerp(.4, 2, r4()), w0 = lerp(.06, .12, r4()), seg = 7, fa = r4() * 6.28, sx = Math.cos(fa), sy = Math.sin(fa), z0 = height(x, y) - .05, base = pos.length / 3, ph = Math.atan2(y, x) * 2 + r * .15;
+    for (let k = 0; k <= seg; k++) { const s = k / seg, w = w0 * (1 - s) ** .8 + .004;
+      for (const sg of [-1, 1]) { const v = B(x + sx * w * sg, y + sy * w * sg, z0 + h * s); pos.push(v.x, v.y, v.z); aS.push(s); aP.push(ph); aA.push(.18 * h + .05); } }
+    for (let k = 0; k < seg; k++) { const q = base + 2 * k; idx.push(q, q + 1, q + 3, q, q + 3, q + 2); } n++; }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  [["aS", aS], ["aP", aP], ["aA", aA]].forEach(([k, v]) => g.setAttribute(k, new THREE.Float32BufferAttribute(v, 1))); g.setIndex(idx); g.computeVertexNormals();
+  const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { ...U, uSwayT: { value: 2 * BEAT } },
+    vertexShader: `${COMMON} uniform float uSwayT; attribute float aS, aP, aA; varying float vS; varying vec3 vW; varying vec3 vN;
+      void main(){ vec3 p = position; float r = max(length(p.xz), .1); vec3 tang = vec3(p.z, 0., -p.x)/r;
+        float k = aA*aS*aS*(sin(uTime*6.2832/uSwayT + aP) + .35); p += tang*k; vS = aS;
+        vec4 w = modelMatrix*vec4(p,1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `${COMMON} varying float vS; varying vec3 vW; varying vec3 vN;
+      void main(){ vec3 base = mix(vec3(.006,.05,.04), vec3(.03,.3,.22), vS); if(uStyle>.5) base *= 2.; vec3 c = light(base, normalize(vN)*sign(dot(normalize(vN), uCam - vW)));
+        c += vec3(.26,.87,.84)*pow(vS, 6.)*2.5; gl_FragColor = vec4(absorb(c, vW), 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` });
+  scene.add(new THREE.Mesh(g, mat)); }
+
+// ===================== P08 + P12 潮汐眼：三层螺旋光带 =====================
+const spirals = [];
+function ribbon(r0, r1, turns, z, width, arms, segs, lift) {
+  const pos = [], uv = [], idx = [];
+  for (let arm = 0; arm < arms; arm++) { const base = pos.length / 3, a0 = arm * 6.2832 / arms;
+    for (let i = 0; i <= segs; i++) { const s = i / segs, ang = a0 + s * turns * 6.2832, r = r1 + (r0 - r1) * s, w = width * (.35 + .65 * Math.sin(Math.PI * Math.min(1, s * 1.15))), zz = z + lift * (1 - s);
+      for (const sg of [-1, 1]) { const v = B((r + sg * w / 2) * Math.cos(ang), (r + sg * w / 2) * Math.sin(ang), zz); pos.push(v.x, v.y, v.z); uv.push(s, sg < 0 ? 0 : 1); } }
+    for (let i = 0; i < segs; i++) { const q = base + 2 * i; idx.push(q, q + 2, q + 3, q, q + 3, q + 1); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g; }
+[[6.5, 13, 1.25, -11.2, 1.1, 3, .6, 0xd4fff4, .15, 3], [9, 19, 1, -10.3, 1.6, 3, 1.2, 0x43ded6, .10, 2], [14, 26, .85, -8.9, 2.2, 2, 2, 0x087e91, .06, 1]].forEach(([r0, r1, t, z, w, arms, lift, col, speed, k], i) => {
+  const m = new THREE.Mesh(ribbon(r0, r1, t, z, w, arms, 160, lift), addMat(`
+    uniform vec3 uC; uniform float uSpeed, uSeed, uK;
+    void main(){ float u = vUv.x - uTime*uSpeed; float stripes = pow(1. - abs(fract(u*14.) - .5), 6.);
+      float nz = .5 + .5*sin(u*37. + uSeed) * sin(u*11. - uSeed*2.);
+      float edge = pow(sin(vUv.y*3.1416), 1.6), rim = pow(abs(vUv.y - .5)*2., 8.);
+      float heart = pow(1. - uBar, 4.);
+      float lum = ((nz*1.2 + stripes*.8)*edge + rim*1.4) * (.8 + 1.2*heart) * uK;
+      vec3 c = uC*lum; if(uStyle>.5) c *= .75;
+      gl_FragColor = vec4(attn(c, vW)*.9, 1.); }`, { uC: { value: new THREE.Color(col) }, uSpeed: { value: speed }, uSeed: { value: i * 3.1 }, uK: { value: 1.3 - .22 * i } }, THREE.DoubleSide));
+  m.userData.k = k; spirals.push(m); scene.add(m); });
+// 瞳孔细环 + 心跳光环
+function ring(r0, r1, col) { const g = new THREE.RingGeometry(r0, r1, 160, 1); g.rotateX(-Math.PI / 2);
+  return new THREE.Mesh(g, addMat(`uniform vec3 uC; uniform float uI; void main(){ gl_FragColor = vec4(attn(uC*uI, vW), 1.); }`, { uC: { value: new THREE.Color(col) }, uI: { value: 1 } }, THREE.DoubleSide)); }
+const eyeRim = ring(5.2, 5.5, 0xd4fff4); eyeRim.position.y = height(5.2, 0) + .15; scene.add(eyeRim);
+const beatRing = ring(.965, 1, 0x43ded6); beatRing.position.y = -11; scene.add(beatRing);
+
+// ===================== P07 水母：一拍一呼吸，相位按方位角错开（轮唱） =====================
+const loopSpeed = w => Math.max(1, Math.round(w * LOOP / 6.2832)) * 6.2832 / LOOP;  // 量化：每个循环转整数圈 → 首尾无缝
+const jellies = [];
+{ const r5 = rngOf(3);
+  const bellGeo = new THREE.SphereGeometry(1, 22, 8, 0, 6.2832, 0, Math.PI / 2); bellGeo.scale(1, .75, 1);
+  const rimGeo = new THREE.TorusGeometry(1, .04, 6, 48); rimGeo.rotateX(Math.PI / 2);
+  const tentGeo = (() => { const pos = [], aS = []; for (let k = 0; k < 8; k++) { const ph = k / 8 * 6.2832, bx = .75 * Math.cos(ph), bz = .75 * Math.sin(ph), L = 2.2 + 1.4 * fract(Math.sin(k * 7.1) * 43758);
+      for (let i = 0; i < 14; i++) { const s0 = i / 14, s1 = (i + 1) / 14; pos.push(bx, -L * s0, bz, bx, -L * s1, bz); aS.push(s0, s1); } }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("aS", new THREE.Float32BufferAttribute(aS, 1)); return g; })();
+  for (let i = 0; i < 20; i++) {
+    let r = lerp(12, 30, r5()), a0 = r5() * 6.2832;
+    const warm = i === 3 || i === 11, col = new THREE.Color(warm ? 0xf5ab62 : 0x43ded6), sc = lerp(1.3, 2.4, r5());
+    const uJ = { uC: { value: col }, uPh: { value: a0 / 6.2832 }, uBreath: { value: 0 } };
+    const grp = new THREE.Group();
+    const bell = new THREE.Mesh(bellGeo, addMat(`uniform vec3 uC; uniform float uBreath;
+      void main(){ float f = 1. - abs(dot(normalize(vN), normalize(uCam - vW))); float rim = pow(f, 2.);
+        vec3 c = uC*(.05 + rim*1.3)*(.6 + uBreath*1.2); if(uStyle > .5) c *= .6; gl_FragColor = vec4(attn(c, vW), 1.); }`, uJ, THREE.DoubleSide));
+    // 水母伞是开口的半球，不能用反向外壳（外壳内壁会整个露出来）→ 用菲涅尔边缘光当描边
+    const rim = new THREE.Mesh(rimGeo, addMat(`uniform vec3 uC; uniform float uBreath; void main(){ gl_FragColor = vec4(attn(uC*(3. + 3.*uBreath), vW), 1.); }`, uJ));
+    const tent = new THREE.LineSegments(tentGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...U, ...uJ },
+      vertexShader: `${COMMON} uniform float uPh, uBreath; attribute float aS; varying float vS; varying vec3 vW;
+        void main(){ vec3 p = position; float wv = sin(uTime*6.2832/${(2 * BEAT).toFixed(5)} - aS*5. + uPh*6.2832); p.x += wv*aS*.22; p.z += wv*aS*.13; p.y += uBreath*aS*.25; vS = aS;
+          vec4 w = modelMatrix*vec4(p,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+      fragmentShader: `${COMMON} uniform vec3 uC; varying float vS; varying vec3 vW; void main(){ gl_FragColor = vec4(attn(uC*(1.-vS)*1.6, vW), 1.); }` }));
+    grp.add(bell, rim, tent); grp.scale.setScalar(sc); scene.add(grp);
+    jellies.push({ grp, bell, r, a0, z0: lerp(-5, 6, r5()), w: loopSpeed(0.18 / (1 + (r / 14) ** 2)), uJ, sc, freeT: lerp(.8, 1.6, r5()) });
+  } }
+
+// ===================== P10 漂浮碎石（流场驱动） =====================
+const floats = []; const fr = rngOf(17);
+for (let i = 0; i < 100 * Q; i++) { const r = lerp(8, 30, fr()), a0 = fr() * 6.28, s = lerp(.08, .42, fr()) * (r > 14 ? 1 : .6);
+  floats.push({ r, a0, s, z0: height(r * Math.cos(a0), r * Math.sin(a0)) + lerp(.5, 8, fr()), w: loopSpeed(0.18 / (1 + (r / 14) ** 2) * (s > .3 ? .6 : 1)), spin: loopSpeed(lerp(.05, .25, fr())), e0: fr() * 6 }); }
+const icoGeo = new THREE.IcosahedronGeometry(1, 0);
+const floatMesh = new THREE.InstancedMesh(icoGeo, solidMat({ color: 0x2b3c44, causticK: 0 }), floats.length);
+const floatHull = new THREE.InstancedMesh(weld(icoGeo), hullMat({ thick: .04, base: .5 }), floats.length);
+[floatMesh, floatHull].forEach(m => { m.frustumCulled = false; scene.add(m); });
+
+// ===================== P13/P14 气泡、浮游微粒（约 7% 暖色） =====================
+{ const n = Math.round(2000 * Q), pos = new Float32Array(n * 3), kind = new Float32Array(n), k = new Float32Array(n), sz = new Float32Array(n); const r6 = rngOf(13);
+  for (let i = 0; i < n; i++) { const v = B(lerp(-55, 55, r6()), lerp(-40, 40, r6()), lerp(-14, 12, r6())); pos.set([v.x, v.y, v.z], i * 3);
+    const u = r6(); kind[i] = u < .2 ? 1 : (u < .27 ? 2 : 0); k[i] = 1 + Math.floor(r6() * 2); sz[i] = kind[i] === 1 ? lerp(.05, .14, r6()) : lerp(.02, .06, r6()); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("aKind", new THREE.BufferAttribute(kind, 1)); g.setAttribute("aK", new THREE.BufferAttribute(k, 1)); g.setAttribute("aSz", new THREE.BufferAttribute(sz, 1));
+  const pts = new THREE.Points(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...U, uPx: { value: renderer.getPixelRatio() } },
+    vertexShader: `${COMMON} uniform float uPx; attribute float aKind, aK, aSz; varying float vK; varying float vA; varying vec3 vW;
+      void main(){ vec3 p = position; float H = 26.;
+        if(aKind > .5 && aKind < 1.5){ p.y = -14. + fract((p.y + 14. + uTime*aK*H/${LOOP.toFixed(4)})/H)*H; p.x += sin(uTime*6.2832/${(4 * BEAT).toFixed(4)} + p.z)*.25; }  // 气泡：每循环正好升 aK 圈
+        else { p.x += sin(uTime*6.2832/${(16 * BEAT).toFixed(4)} + p.z)*.6; }
+        vec4 mv = viewMatrix*modelMatrix*vec4(p,1.); vW = (modelMatrix*vec4(p,1.)).xyz; gl_Position = projectionMatrix*mv;
+        gl_PointSize = min(aSz*uPx*520./-mv.z, 7.*uPx); vK = aKind; vA = smoothstep(1.5, 8., -mv.z); }`,
+    fragmentShader: `${COMMON} varying float vK; varying float vA; varying vec3 vW;
+      void main(){ vec2 d = gl_PointCoord - .5; float r = length(d); if(r > .5) discard;
+        float a = vK > .5 && vK < 1.5 ? smoothstep(.5,.38,r)*smoothstep(.22,.38,r)*1.2 : smoothstep(.5, 0., r);
+        vec3 c = vK > 1.5 ? vec3(.96,.67,.38)*2.2 : (vK > .5 ? vec3(.83,1.,.96)*.9 : vec3(.26,.87,.84)*1.5);
+        gl_FragColor = vec4(attn(c*a*vA, vW), 1.); }` }));
+  pts.frustumCulled = false; scene.add(pts); }
+
+// ===================== P16 光束代理：中段最亮，8 拍一次明暗呼吸 =====================
+const beams = [];
+{ const sunDir = B(25, 15, -49).normalize(); // 光的传播方向（向下）
+  [[-14, 8], [6, 14], [16, -4], [-4, -10]].forEach(([tx, ty], i) => {
+    const L = 62, g = new THREE.CylinderGeometry(0.8, 5 + i, L, 24, 1, true);
+    const m = new THREE.Mesh(g, addMat(`uniform float uI;
+      void main(){ float soft = pow(abs(dot(normalize(vN), normalize(uCam - vW))), 2.5); float along = pow(sin(vUv.y*3.1416), 1.5);
+        gl_FragColor = vec4(attn(vec3(.55,.9,1.)*soft*along*uI*.18, vW), 1.); }`, { uI: { value: 1 } }, THREE.DoubleSide));
+    const tgt = B(tx, ty, -8), top = tgt.clone().addScaledVector(sunDir, -L);
+    m.position.copy(tgt.clone().add(top).multiplyScalar(.5)); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), sunDir.clone().negate());
+    beams.push(m); scene.add(m); }); }
+
+// ===================== 新增：远景巨型蝠鲼（平面 + 正弦扇翅，2 小节一次） =====================
+const manta = new THREE.Group();
+{ const W = 9, L = 6.5, nx = 36, ny = 14, pos = [], idx = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { const u = -1 + 2 * i / nx, t = j / ny, chord = 1 - Math.abs(u) ** 1.7;
+    pos.push(u * W, 0, -(L * (.45 - t) * (.25 + .75 * chord) - .8 * u * u * W * .25)); }
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i; idx.push(a, a + nx + 1, a + 1, a + 1, a + nx + 1, a + nx + 2); }
+  const base = pos.length / 3; for (let k = 0; k <= 12; k++) { const tt = k / 12, w = .18 * (1 - tt) + .02; pos.push(-w, 0, L * .55 + tt * 9, w, 0, L * .55 + tt * 9); }
+  for (let k = 0; k < 12; k++) { const q = base + 2 * k; idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const flap = `float ax = abs(p.x)/${W.toFixed(1)}; p.y += sin(uTime*6.2832/${(2 * BAR).toFixed(4)} - ax*1.4)*ax*ax*${(W * .33).toFixed(2)};`;
+  const body = new THREE.Mesh(g, new THREE.ShaderMaterial({ side: THREE.DoubleSide, transparent: true, uniforms: { ...U, uA: { value: 1 } },
+    vertexShader: `${COMMON} varying vec3 vW; void main(){ vec3 p = position; ${flap} vec4 w = modelMatrix*vec4(p,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `${COMMON} uniform float uA; varying vec3 vW; void main(){ gl_FragColor = vec4(absorb(vec3(.002,.008,.012), vW), uA);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }` }));
+  const edge = new THREE.LineSegments(new THREE.EdgesGeometry(g, 1), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...U, uA: { value: 1 } },
+    vertexShader: `${COMMON} varying vec3 vW; void main(){ vec3 p = position; ${flap} vec4 w = modelMatrix*vec4(p,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `${COMMON} uniform float uA; varying vec3 vW; void main(){ if(uOutline<.5) discard; float p = .6 + 1.4*pow(1.-fract(uTime/${(8 * BEAT).toFixed(4)}), 3.);
+      vec3 c = uStyle > .5 ? vec3(0.) : vec3(.26,.87,.84)*2.4*p; gl_FragColor = vec4(attn(c*uA, vW), 1.); }` }));
+  manta.add(body, edge); manta.scale.setScalar(1.5); scene.add(manta); manta.userData.mats = [body.material, edge.material]; }
+
+// ===================== 后期：Bloom（阈值高，只抓真正的发光体） =====================
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.7, 0.42, 0.82); composer.addPass(bloom);
+composer.addPass(new OutputPass());
+function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h; camera.fov = w / h < 1 ? 70 : 46; camera.updateProjectionMatrix(); }
+addEventListener("resize", resize); resize();
+
+// ===================== 学习开关 + 讲解 =====================
+const EXPLAIN = {
+  "outline-glow": ["描边 · 发光", "反向外壳法：把模型复制一层、沿法线稍微放大、只画背面——轮廓外就露出一圈光边，像深海生物自己在发光。心跳光波扫过时，这圈光边会一下子亮起来。"],
+  "outline-ink": ["描边 · 插画", "同一层外壳换成深墨色，再把光照压成三档明暗（卡通着色），画面就像一幅会动的插画。光波扫过时，墨线会变成青色。"],
+  "outline-off": ["描边 · 关", "关掉描边，岩柱的轮廓就融进了暗处。来回切换对比，就能看出描边让形体清楚了多少。"],
+  "rhythm-on": ["节奏 · 66 BPM", "所有动画的周期都是「拍」的整数倍：水母一拍呼吸一次，海草两拍摆一次，潮汐眼每小节（4 拍）发一次心跳，镜头每 4 小节推近一次。16 小节约 58 秒后首尾无缝。"],
+  "rhythm-off": ["节奏 · 各走各的", "现在每个动画用各自随手定的周期，心跳也在随机时刻发出。单独看每个都没错，放在一起就乱了——这就是为什么要先定一个节拍。"],
+  "fx-caustics": ["焦散", "海面的波浪把阳光聚成会动的光网，投在海床和岩柱的顶面上；越深越弱，竖直的侧面不受影响。"],
+  "fx-beams": ["光束", "斜穿海水的光柱，是体积光的低成本近似：中段最亮、两端淡出，8 拍一次明暗呼吸。"],
+  "fx-fog": ["水下吸收", "红光在水里衰减最快、蓝绿最慢，所以越远越蓝、越暗。普通「雾」只有一种颜色，做不出这种层次，这里是按 RGB 三个通道分别计算的。"],
+};
+function explain(key) { const [t, p] = EXPLAIN[key]; document.getElementById("ex-t").textContent = t; document.getElementById("ex-p").textContent = p; }
+const state = { outline: "glow", rhythm: true, fx: { caustics: true, beams: true, fog: true } };
+document.querySelectorAll("[data-outline]").forEach(b => b.onclick = () => { state.outline = b.dataset.outline;
+  document.querySelectorAll("[data-outline]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  U.uOutline.value = state.outline === "off" ? 0 : 1; U.uStyle.value = state.outline === "ink" ? 1 : 0;
+  scene.background.set(state.outline === "ink" ? 0x0a3a45 : 0x020b12); bloom.strength = state.outline === "ink" ? .4 : .7; explain("outline-" + state.outline); });
+document.querySelectorAll("[data-rhythm]").forEach(b => b.onclick = () => { state.rhythm = b.dataset.rhythm === "on";
+  document.querySelectorAll("[data-rhythm]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  document.getElementById("meter").classList.toggle("off", !state.rhythm); explain("rhythm-" + b.dataset.rhythm); });
+document.querySelectorAll("[data-fx]").forEach(b => b.onclick = () => { const k = b.dataset.fx; state.fx[k] = !state.fx[k]; b.setAttribute("aria-pressed", String(state.fx[k]));
+  if (k === "caustics") U.uCaustics.value = state.fx[k] ? 1 : 0; if (k === "fog") U.uFog.value = state.fx[k] ? 1 : 0; if (k === "beams") beams.forEach(m => m.visible = state.fx[k]); explain("fx-" + k); });
+if (innerWidth > 640) document.getElementById("panel").open = true;
+
+// ===================== 声音：程序化生成（底噪 + 每拍心跳 + 小节铃音），点击后才开始 =====================
+let ac = null, audioEpoch = 0, nextBeat = 0, master;
+function thump(t, gain, f0) { const o = ac.createOscillator(), g = ac.createGain(); o.type = "sine"; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(38, t + .18);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + .012); g.gain.exponentialRampToValueAtTime(0.0001, t + .35); o.connect(g).connect(master); o.start(t); o.stop(t + .4); }
+function chime(t) { [880, 1318.5, 1760].forEach((f, i) => { const o = ac.createOscillator(), g = ac.createGain(); o.type = "triangle"; o.frequency.value = f;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.035 / (i + 1), t + .02); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.6); o.connect(g).connect(master); o.start(t); o.stop(t + 2.7); }); }
+function startAudio() {
+  ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = .9; master.connect(ac.destination);
+  const lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 260; lp.connect(master);
+  [55, 82.5, 110.3].forEach((f, i) => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.value = [.07, .04, .02][i]; o.connect(g).connect(lp); o.start();
+    const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 1 / (8 * BAR); lg.gain.value = .02; lfo.connect(lg).connect(g.gain); lfo.start(); });
+  audioEpoch = ac.currentTime - simT;            // 声音时钟接管：画面时间 = 声音时间，永不漂移
+  nextBeat = Math.ceil(simT / BEAT);
+}
+const soundBtn = document.getElementById("sound");
+soundBtn.onclick = async () => {
+  try { if (!ac) { startAudio(); await ac.resume(); } else if (ac.state === "running") await ac.suspend(); else { await ac.resume(); audioEpoch = ac.currentTime - simT; nextBeat = Math.ceil(simT / BEAT); } }
+  catch (e) { document.getElementById("sound-l").textContent = "无法播放声音"; return; }
+  const on = ac.state === "running"; soundBtn.setAttribute("aria-pressed", String(on)); document.getElementById("sound-l").textContent = on ? "关闭声音" : "开启声音"; };
+function scheduleAudio() {
+  if (!ac || ac.state !== "running") return;
+  while ((nextBeat * BEAT) - simT < .25) { const t = audioEpoch + nextBeat * BEAT; const inBar = ((nextBeat % 4) + 4) % 4;
+    // 声音始终踩在 66 BPM 上 —— 关掉「节奏」时画面会和声音错开，正好用来对比
+    if (inBar === 0) { thump(t, .55, 95); thump(t + .16, .32, 80); chime(t); } else thump(t, .16, 70);
+    nextBeat++; }
+}
+
+// ===================== 拖拽环视 =====================
+let yawT = 0, pitchT = 0, yaw = 0, pitch = 0, drag = null;
+canvas.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, yaw: yawT, pitch: pitchT }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", e => { if (!drag) return; yawT = drag.yaw - (e.clientX - drag.x) * .004; pitchT = Math.max(-.35, Math.min(.35, drag.pitch - (e.clientY - drag.y) * .003)); });
+["pointerup", "pointercancel"].forEach(ev => canvas.addEventListener(ev, () => { drag = null; }));
+
+// ===================== 主循环：一个时间源 simT，由真实帧间隔累加（截断 50 ms，规范审阅第 3 条） =====================
+let simT = 0, last = performance.now(), freeWave = 0, nextFree = 3.1;
+const beatDots = [...document.querySelectorAll(".beats i")], countEl = document.getElementById("count");
+const M = new THREE.Matrix4(), q = new THREE.Quaternion(), sv = new THREE.Vector3(), eul = new THREE.Euler();
+const pulseOf = (t, period, phase = 0) => { const p = fract(t / period + phase); return Math.min(1, p * 14) * Math.pow(1 - p, 2.5); };
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function tick(now) {
+  const dt = Math.max(0, Math.min(.05, (now - last) / 1000)); last = now;
+  if (ac && ac.state === "running") simT = ac.currentTime - audioEpoch; else { simT += reduce ? dt * .35 : dt; if (ac) audioEpoch = (ac.currentTime || 0) - simT; }
+  const t = simT, R = state.rhythm;
+  // 心跳：节奏开 = 每小节第 1 拍；节奏关 = 随机时刻
+  let barF;
+  if (R) barF = fract(t / BAR);
+  else { if (t > nextFree) { freeWave = nextFree; nextFree = t + 2.2 + 2.8 * fract(Math.sin(t * 91.7) * 43758); } barF = Math.min(.999, (t - freeWave) / BAR); }
+  U.uTime.value = t; U.uBar.value = barF; U.uBeat.value = fract(t / BEAT);
+  // 节拍指示
+  const bi = Math.floor(t / BEAT); beatDots.forEach((d, i) => { const on = R && (((bi % 4) + 4) % 4) === i && fract(t / BEAT) < .45; d.classList.toggle("on", on); d.classList.toggle("down", on && i === 0); });
+  countEl.innerHTML = R ? `小节 ${String(Math.floor(fract(t / LOOP) * LOOP_BARS) + 1).padStart(2, "0")} <small>/ 16</small>` : `节拍 <small>已关闭</small>`;
+  // 心跳光环
+  const rw = 5 + 70 * (1 - (1 - barF) ** 2); beatRing.scale.set(rw, 1, rw); beatRing.material.uniforms.uI.value = 10 * Math.pow(1 - barF, 1.5);
+  eyeRim.material.uniforms.uI.value = 2.5 + 4 * Math.pow(1 - barF, 3);
+  // 螺旋：每循环转整数圈（内快外慢）
+  spirals.forEach(m => m.rotation.y = 6.2832 * m.userData.k * t / LOOP * (R ? 1 : 1.37));
+  // 水母
+  jellies.forEach((j, i) => { const ang = j.a0 + j.w * t; j.grp.position.copy(B(j.r * Math.cos(ang), j.r * Math.sin(ang), j.z0 + .6 * Math.sin(6.2832 * t / (16 * BEAT) + j.a0)));
+    const p = R ? pulseOf(t, BEAT, j.a0 / 6.2832) : pulseOf(t, j.freeT, i * .37);
+    j.grp.scale.set(j.sc * (1 - .16 * p), j.sc * (1 + .1 * p), j.sc * (1 - .16 * p)); j.uJ.uBreath.value = p; j.uJ.uPh.value = R ? j.a0 / 6.2832 : i * .37; });
+  // 漂浮碎石
+  floats.forEach((f, i) => { const ang = f.a0 + f.w * t; M.compose(B(f.r * Math.cos(ang), f.r * Math.sin(ang), f.z0 + .25 * Math.sin(6.2832 * t / (8 * BEAT) + f.a0 * 3)), q.setFromEuler(eul.set(f.e0 + f.spin * .5 * t, f.e0 + f.spin * t, 0)), sv.set(f.s, f.s * .6, f.s * .8));
+    floatMesh.setMatrixAt(i, M); floatHull.setMatrixAt(i, M); });
+  floatMesh.instanceMatrix.needsUpdate = floatHull.instanceMatrix.needsUpdate = true;
+  // 光束呼吸（8 拍）
+  beams.forEach((m, i) => m.material.uniforms.uI.value = .55 + .45 * Math.pow(.5 + .5 * Math.cos(6.2832 * (t / (R ? 8 * BEAT : 5.3) + i * .25)), 2));
+  // 蝠鲼：每循环从深处浮现、俯冲向潮汐眼，首尾 12% 淡入淡出
+  const mf = fract(t / LOOP); manta.position.copy(B(40 - 70 * mf, 95 - 70 * mf, 13 - 9 * mf));
+  manta.rotation.set(0, 0, 0); manta.rotateY(3 * Math.PI / 4); manta.rotateX(-.61);   // 头朝前进方向，低头 35°
+  const ma = Math.max(0, Math.min(1, Math.min(mf / .12, (1 - mf) / .12))); manta.userData.mats.forEach(m => m.uniforms.uA.value = ma);
+  // 镜头：8 小节一次缓慢摆动 + 每 4 小节第 1 拍推近（节奏关 → 用不相关的周期）
+  if (!drag) { yawT *= .985; pitchT *= .985; } yaw += (yawT - yaw) * .12; pitch += (pitchT - pitch) * .12;
+  const sway = (16 * Math.PI / 180) * Math.sin(6.2832 * t / (R ? 8 * BAR : 23.1)) + yaw;
+  const push = 2.2 * Math.pow(.5 + .5 * Math.cos(6.2832 * t / (R ? 4 * BAR : 11.3)), 6);
+  const camB = new THREE.Vector3(0, -52 + push, 15 - .6 * push).applyAxisAngle(new THREE.Vector3(0, 0, 1), sway);
+  camera.position.copy(B(camB.x, camB.y, camB.z)); const tgt = B(0, 0, -4); tgt.y += pitch * 30; camera.lookAt(tgt);
+  U.uCam.value.copy(camera.position);
+  scheduleAudio();
+  composer.render();
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+window.__abyss = { scene, U, bloom, beams, state };
+</script>
