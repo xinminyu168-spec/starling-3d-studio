@@ -1,0 +1,136 @@
+name: Starling model IO Android tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/model-io-test.yml']
+permissions:
+  contents: read
+jobs:
+  model-io:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Generate production source and isolated test configuration
+        run: |
+          set -euo pipefail
+          bash native-v3/bootstrap.sh
+          cd native-v3
+          # Emulator-only configuration; production bootstrap and release unchanged.
+          sed -i "s/abiFilters 'arm64-v8a'/abiFilters 'x86_64'/; /minSdk 26/a\\  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'" app/build.gradle
+          cat >> app/build.gradle <<'EOF'
+          dependencies {
+            androidTestImplementation 'androidx.test:runner:1.6.2'
+            androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+          }
+          EOF
+          mkdir -p app/src/androidTest/java/com/starling/filament
+          cat > app/src/androidTest/java/com/starling/filament/ModelFilesTest.kt <<'EOF'
+          package com.starling.filament
+
+          import androidx.test.ext.junit.runners.AndroidJUnit4
+          import androidx.test.platform.app.InstrumentationRegistry
+          import org.junit.Assert.*
+          import org.junit.Test
+          import org.junit.runner.RunWith
+          import org.json.JSONObject
+          import java.io.ByteArrayOutputStream
+          import java.io.File
+          import java.nio.ByteBuffer
+          import java.nio.ByteOrder
+          import java.security.MessageDigest
+          import android.graphics.Bitmap
+
+          @RunWith(AndroidJUnit4::class)
+          class ModelFilesTest {
+            private val context get()=InstrumentationRegistry.getInstrumentation().targetContext
+            private fun hash(bytes:ByteArray)=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}
+            private fun fixture(textured:Boolean=false, external:Boolean=false, badView:Boolean=false):ByteArray {
+              val positions=ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
+              floatArrayOf(0f,0f,0f,1f,0f,0f,0f,1f,0f).forEach{positions.putFloat(it)}
+              val uv=ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+              floatArrayOf(0f,0f,1f,0f,0f,1f).forEach{uv.putFloat(it)}
+              val image=if(textured) ByteArrayOutputStream().use{out->
+                val bmp=Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(0xff4499ff.toInt())
+                check(bmp.compress(Bitmap.CompressFormat.PNG,100,out));bmp.recycle()
+                out.toByteArray()
+              } else ByteArray(0)
+              val offset=if(textured)60 else 36
+              val size=offset+image.size
+              val pad=(4-size%4)%4
+              val bin=positions.array()+(if(textured)uv.array() else ByteArray(0))+image+ByteArray(pad)
+              val doc=JSONObject("""{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0},{"attributes":{"POSITION":0},"material":1}]}],"materials":[{},{}],"buffers":[{"byteLength":$size}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]}""")
+              if(external)doc.getJSONArray("buffers").getJSONObject(0).put("uri","outside.bin")
+              if(badView)doc.getJSONArray("bufferViews").getJSONObject(0).put("byteLength",99999)
+              if(textured){
+                doc.getJSONArray("bufferViews").put(JSONObject("""{"buffer":0,"byteOffset":36,"byteLength":24,"target":34962}""")).put(JSONObject("""{"buffer":0,"byteOffset":60,"byteLength":undefined}"""))
+                doc.getJSONArray("accessors").put(JSONObject("""{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}"""))
+                val ps=doc.getJSONArray("meshes").getJSONObject(0).getJSONArray("primitives")
+                for(i in 0 until ps.length())ps.getJSONObject(i).getJSONObject("attributes").put("TEXCOORD_0",1)
+                doc.put("images",org.json.JSONArray("""[{"bufferView":2,"mimeType":"image/png"}]"""))
+                doc.put("textures",org.json.JSONArray("""[{"source":0}]"""))
+                doc.getJSONArray("materials").getJSONObject(0).put("pbrMetallicRoughness",JSONObject("""{"baseColorTexture":{"index":0}}"""))
+              }
+              val raw=doc.toString().toByteArray(Charsets.UTF_8)
+              val json=raw+ByteArray((4-raw.size%4)%4){32}
+              return ByteBuffer.allocate(28+json.size+bin.size).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(0x46546c67).putInt(2).putInt(28+json.size+bin.size)
+                .putInt(json.size).putInt(0x4e4f534a).put(json)
+                .putInt(bin.size).putInt(0x004e4942).put(bin).array()
+            }
+            @Test fun importsAndDeduplicatesUntexturedAndTexturedModels(){
+              for(textured in listOf(false,true)){
+                val bytes=fixture(textured)
+                val first=ModelFiles.install(context,bytes.inputStream())
+                assertEquals(hash(bytes)+".glb",first.name)
+                assertArrayEquals(bytes,first.readBytes())
+                assertEquals(first,ModelFiles.install(context,bytes.inputStream()))
+                assertTrue(ModelFiles.list(context).contains(first))
+                ModelFiles.verify(first)
+                val output=ByteArrayOutputStream()
+                first.inputStream().use{assertEquals(bytes.size.toLong(),it.copyTo(output,65536))}
+                assertEquals(hash(bytes),hash(output.toByteArray()))
+              }
+            }
+            @Test fun rejectsInvalidInputWithoutChangingLibrary(){
+              val before=ModelFiles.list(context).map{it.name to hash(it.readBytes())}.toSet()
+              val bad=listOf(fixture().copyOf(18),fixture(external=true),fixture(badView=true),fixture().apply{this[0]=0})
+              for(bytes in bad){
+                assertTrue(runCatching{ModelFiles.install(context,bytes.inputStream())}.isFailure)
+                assertEquals(before,ModelFiles.list(context).map{it.name to hash(it.readBytes())}.toSet())
+                assertFalse(File(context.filesDir,"user-models").listFiles().orEmpty().any{it.name.endsWith(".part")})
+              }
+            }
+          }
+          EOF
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Execute real Android instrumentation tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: gradle -p native-v3 :app:connectedDebugAndroidTest --no-daemon --stacktrace
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: starling-model-io-test-results
+          path: |
+            native-v3/app/build/outputs/androidTest-results/
+            native-v3/app/build/reports/androidTests/
+          if-no-files-found: warn
