@@ -98,6 +98,7 @@ class MainActivity : Activity() {
    if (!active) return
    if(spinning&&!exportBusy){yaw=(yaw+0.45f)%360f;applyTransform()}
    if(viewer.view.viewport.width!=lastLensW||viewer.view.viewport.height!=lastLensH)applyLensProjection()
+   updateSceneMotion(t)
    viewer.render(t)
    loadProgress()
    if (t-lastCheck>30_000_000_000L) { lastCheck=t; if(initialized&&!pausedResources)sync() }
@@ -148,7 +149,7 @@ class MainActivity : Activity() {
  private val skinBindings=mutableListOf<SkinBinding>()
  private data class Atlas(val parameter:String,val image:ByteArray,val srgb:Boolean)
  private var pendingAtlas=listOf<Atlas>()
- private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();nodeEntities.clear();nodeTree=null;layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
+ private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();nodeEntities.clear();nodeTree=null;sceneMotionNodes.clear();sceneMotionLast=0L;layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
  // The shared atlas has no semantic material ID. Only refine conservative
  // colour/roughness candidates; do not relabel arbitrary regions as skin/cloth.
  private fun decodedAtlas(a:Atlas,mutable:Boolean=false):android.graphics.Bitmap{
@@ -755,6 +756,7 @@ class MainActivity : Activity() {
    if(selected=="imported"){
     buildLocalLayers()
     buildNodeLayers()
+    prepareSceneMotion()
     val failed=mutableListOf<String>()
     for((id,effect) in layerEffects.toMap())localLayers.find{it.id==id}?.let{layer->runCatching{applyLocalLayer(layer,effect)}.onFailure{failed.add(layer.label+"："+it.message)}}
     for(layer in localLayers)if(layer.id in hiddenLayers)runCatching{refreshLayerVisibility(layer)}.onFailure{failed.add(layer.label+" 显隐："+it.message)}
@@ -789,6 +791,67 @@ class MainActivity : Activity() {
  private var soloNode=-1
  private var nodeTree:ModelHierarchy.Tree?=null
  private val nodeEntities=mutableMapOf<Int,MutableList<Int>>()
+ private val singularityHash="9e3be78ef219566f75d5f3d3696ba9c28bb8476ec8cf4dce49ab5b0b36818633"
+ private data class SceneMotionNode(val entity:Int,val base:FloatArray,val disk:Boolean,val phase:Float,val speed:Float)
+ private val sceneMotionNodes=mutableListOf<SceneMotionNode>()
+ private val sceneMotionScratch=FloatArray(16)
+ private val sceneMotionRotation=FloatArray(16)
+ private var sceneMotionEnabled=true
+ private var sceneMotionTime=0.0
+ private var sceneMotionLast=0L
+ private fun isSingularityScene()=selected=="imported"&&loadedModelFile?.name==singularityHash+".glb"
+ private fun prepareSceneMotion(){
+  sceneMotionNodes.clear();sceneMotionTime=0.0;sceneMotionLast=0L
+  if(!isSingularityScene())return
+  sceneMotionEnabled=projectPrefs.getBoolean("scene-motion-"+singularityHash,true)
+  val tree=nodeTree?:return
+  val tm=viewer.engine.transformManager
+  for((id,entities) in nodeEntities){
+   val name=tree.nodes[id].name
+   val disk=name.startsWith("disk_band_")
+   if(!disk&&!name.startsWith("rock_"))continue
+   val index=name.substringAfterLast('_').toIntOrNull()?:continue
+   val phase=(index*2.39996323%6.2831853).toFloat()
+   val speed=if(disk) 24f-index.coerceIn(0,61)*.29f else .38f+(index%13)*.035f
+   for(entity in entities){
+    if(sceneMotionNodes.size>=512)break
+    val ti=tm.getInstance(entity);if(ti==0)continue
+    sceneMotionNodes.add(SceneMotionNode(entity,tm.getTransform(ti,FloatArray(16)),disk,phase,speed))
+   }
+  }
+  modelAudit+="\n场景动态节点："+sceneMotionNodes.size+"（吸积盘差速/碎岩微漂移）"
+ }
+ private fun updateSceneMotion(t:Long){
+  if(!sceneMotionEnabled||!isSingularityScene()||loading||exportBusy||sceneMotionNodes.isEmpty()){sceneMotionLast=0L;return}
+  val last=sceneMotionLast
+  if(last!=0L&&t-last<33_333_333L)return
+  sceneMotionLast=t
+  if(last==0L)return
+  sceneMotionTime+=((t-last)/1_000_000_000.0).coerceIn(0.0,0.10)
+  val tm=viewer.engine.transformManager
+  for(node in sceneMotionNodes){
+   val ti=tm.getInstance(node.entity);if(ti==0)continue
+   if(node.disk){
+    android.opengl.Matrix.setRotateM(sceneMotionRotation,0,((sceneMotionTime*node.speed)%360.0).toFloat(),-.136f,.969f,.208f)
+    android.opengl.Matrix.multiplyMM(sceneMotionScratch,0,sceneMotionRotation,0,node.base,0)
+   }else{
+    node.base.copyInto(sceneMotionScratch)
+    val a=sceneMotionTime*node.speed
+    sceneMotionScratch[12]+=((kotlin.math.sin(a+node.phase)-kotlin.math.sin(node.phase.toDouble()))*.09).toFloat()
+    sceneMotionScratch[13]+=((kotlin.math.sin(a*.73+node.phase)-kotlin.math.sin(node.phase.toDouble()))*.12).toFloat()
+    sceneMotionScratch[14]+=((kotlin.math.cos(a*.82+node.phase)-kotlin.math.cos(node.phase.toDouble()))*.09).toFloat()
+   }
+   tm.setTransform(ti,sceneMotionScratch)
+  }
+ }
+ private fun toggleSceneMotion(){
+  if(loading||exportBusy||candidateImporting||!isSingularityScene()||sceneMotionNodes.isEmpty()){
+   Toast.makeText(this,"请先加载引力奇点场景",Toast.LENGTH_SHORT).show();return
+  }
+  sceneMotionEnabled=!sceneMotionEnabled;sceneMotionLast=0L
+  projectPrefs.edit().putBoolean("scene-motion-"+singularityHash,sceneMotionEnabled).apply()
+  status.text=if(sceneMotionEnabled)"场景动态已继续" else "场景动态已暂停"
+ }
  private val layerStrengths=mutableMapOf<Int,Float>()
  private var hiddenShader:Material?=null
  private var hiddenInstance:MaterialInstance?=null
@@ -975,6 +1038,7 @@ class MainActivity : Activity() {
    action(tools,"材质层"){showLocalLayers()}
    action(tools,"最高画质"){if(viewer.asset!=null)maximumPreset() else status.text="请先导入模型"}
    action(tools,"渲染图片"){chooseExport()}
+   action(tools,"场景动态"){toggleSceneMotion()}
    status.setTextColor(Color.WHITE);status.setPadding(8,6,8,8);status.maxLines=3
    panel.addView(status,LinearLayout.LayoutParams(-1,-2))
    (surface.parent as FrameLayout).addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
@@ -1148,6 +1212,7 @@ class MainActivity : Activity() {
       "sourceBaseline"->toggleSourceBaseline()
       "modelImport"->{if(!loading&&!exportBusy){modelPickerOpen=true;try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),7)}catch(e:Exception){modelPickerOpen=false;throw e}}}
       "modelLibrary"->{if(!loading&&!exportBusy)showModelLibrary()}
+      "sceneMotion"->toggleSceneMotion()
       "modelLayers"->showLocalLayers()
       "geometryLayers"->showGeometryLayers()
       "projectSettings"->showLocalRenderSettings()
@@ -1628,7 +1693,7 @@ class MainActivity : Activity() {
  }
  private fun openSingularityScene(){
   if(modelPickerOpen||candidateImporting||loading||exportBusy)return
-  val hash="9e3be78ef219566f75d5f3d3696ba9c28bb8476ec8cf4dce49ab5b0b36818633"
+  val hash=singularityHash
   val saved=ModelFiles.list(this).firstOrNull{it.name==hash+".glb"}
   if(saved!=null){openLibraryModel(saved);return}
   if(!assets.list("scene-presets").orEmpty().contains("singularity.starling.zip")){
@@ -3386,7 +3451,8 @@ function organizeWorkbench(){
  const used=new Set();
  function group(section,label,items,note){section.appendChild(el('h3',null,label));const g=el('div');g.className='studioGroup';if(note){const p=el('div',null,note);p.className='studioNote';g.appendChild(p)}for(const n of items){if(!n||used.has(n))continue;used.add(n);g.appendChild(n)}section.appendChild(g)}
  const label=id=>$(id).closest('label')||$(id);
- group(model,'模型与工程',[label('model'),$('switchModel'),geometryLayersButton,modelLayersButton,projectSaveButton,projectImportButton,projectExportButton],'导入和导出模型位于主界面顶部；完整工程 ZIP 保留效果配置。');
+ const sceneMotionButton=el('button',null,'暂停 / 继续场景动态');sceneMotionButton.onclick=()=>send('sceneMotion');
+ group(model,'模型与工程',[label('model'),$('switchModel'),geometryLayersButton,modelLayersButton,projectSaveButton,projectImportButton,projectExportButton,sceneMotionButton],'导入和导出模型位于主界面顶部；完整工程 ZIP 保留效果配置。');
  group(render,'画质与渲染',[label('quality'),maxButton,look,detailAAButton,projectSettingsButton]);
  group(render,'灯光',[lightingButton,label('light'),label('exposure'),label('key'),label('ambient')]);
  group(render,'参数管理',[$('save'),$('defaults')]);
