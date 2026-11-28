@@ -759,7 +759,7 @@ class MainActivity : Activity() {
    if(selected=="imported"){
     buildLocalLayers()
     buildNodeLayers()
-    prepareSceneMotion()
+    runCatching{prepareSceneMotion()}.onFailure{sceneMotionNodes.clear();sceneMotionLast=0L;modelAudit+="\n场景动态初始化失败，保留静态模型："+it.message}
     val failed=mutableListOf<String>()
     for((id,effect) in layerEffects.toMap())localLayers.find{it.id==id}?.let{layer->runCatching{applyLocalLayer(layer,effect)}.onFailure{failed.add(layer.label+"："+it.message)}}
     for(layer in localLayers)if(layer.id in hiddenLayers)runCatching{refreshLayerVisibility(layer)}.onFailure{failed.add(layer.label+" 显隐："+it.message)}
@@ -823,10 +823,12 @@ class MainActivity : Activity() {
     sceneMotionNodes.add(SceneMotionNode(entity,tm.getTransform(ti,FloatArray(16)),disk,phase,speed))
    }
   }
-  modelAudit+="\n场景动态节点："+sceneMotionNodes.size+"（吸积盘差速/碎岩微漂移）"
+  val diskCount=sceneMotionNodes.count{it.disk}
+  modelAudit+="\n场景动态节点：吸积盘 "+diskCount+"/62 · 碎岩 "+(sceneMotionNodes.size-diskCount)+"/450"
+  if(diskCount!=62||sceneMotionNodes.size!=512){sceneMotionNodes.clear();modelAudit+="\n节点映射不完整，使用静态场景避免错误动画。"}
  }
  private fun updateSceneMotion(t:Long){
-  if(!sceneMotionEnabled||!isSingularityScene()||loading||exportBusy||sceneMotionNodes.isEmpty()){sceneMotionLast=0L;return}
+  if(!sceneMotionEnabled||!isSingularityScene()||loading||exportBusy||candidateImporting||intro!=null||sceneMotionNodes.isEmpty()){sceneMotionLast=0L;return}
   val last=sceneMotionLast
   if(last!=0L&&t-last<33_333_333L)return
   sceneMotionLast=t
@@ -836,14 +838,14 @@ class MainActivity : Activity() {
   for(node in sceneMotionNodes){
    val ti=tm.getInstance(node.entity);if(ti==0)continue
    if(node.disk){
-    android.opengl.Matrix.setRotateM(sceneMotionRotation,0,((sceneMotionTime*node.speed)%360.0).toFloat(),-.136f,.969f,.208f)
+    android.opengl.Matrix.setRotateM(sceneMotionRotation,0,((sceneMotionTime*node.speed)%360.0).toFloat(),-.13613183f,.96862834f,.20791169f)
     android.opengl.Matrix.multiplyMM(sceneMotionScratch,0,sceneMotionRotation,0,node.base,0)
    }else{
     node.base.copyInto(sceneMotionScratch)
     val a=sceneMotionTime*node.speed
-    sceneMotionScratch[12]+=((kotlin.math.sin(a+node.phase)-kotlin.math.sin(node.phase.toDouble()))*.09).toFloat()
-    sceneMotionScratch[13]+=((kotlin.math.sin(a*.73+node.phase)-kotlin.math.sin(node.phase.toDouble()))*.12).toFloat()
-    sceneMotionScratch[14]+=((kotlin.math.cos(a*.82+node.phase)-kotlin.math.cos(node.phase.toDouble()))*.09).toFloat()
+    sceneMotionScratch[12]+=((kotlin.math.sin(a+node.phase)-kotlin.math.sin(node.phase.toDouble()))*.32).toFloat()
+    sceneMotionScratch[13]+=((kotlin.math.sin(a*.73+node.phase)-kotlin.math.sin(node.phase.toDouble()))*.42).toFloat()
+    sceneMotionScratch[14]+=((kotlin.math.cos(a*.82+node.phase)-kotlin.math.cos(node.phase.toDouble()))*.32).toFloat()
    }
    tm.setTransform(ti,sceneMotionScratch)
   }
@@ -1746,7 +1748,7 @@ class MainActivity : Activity() {
   val models=ModelFiles.list(this)
   val labels=arrayOf(if(builtInReady)"返回内置高精度模型" else "恢复原角色素材","场景工程 · 引力奇点") +models.map{f->(prefs.getString("model-name-"+f.name,f.name.take(12)+".glb")?:f.name)+" · "+String.format(java.util.Locale.ROOT,"%.1f MB",f.length()/1000000.0)}.toTypedArray()
   android.app.AlertDialog.Builder(this).setTitle("本地模型库").setItems(labels){_,i->
-   if(loading||exportBusy||candidateImporting)return@setItems
+   if(loading||exportBusy||candidateImporting||modelPickerOpen||intro!=null)return@setItems
    when(i){0->{if(builtInReady)returnToBuiltIn() else showAssetRecovery("原角色素材尚未恢复")};1->openSingularityScene();else->openLibraryModel(models[i-2])}
   }.setNegativeButton("关闭",null).show()
  }
@@ -1761,7 +1763,7 @@ class MainActivity : Activity() {
   }
   candidateImporting=true;status.text="正在校验场景工程"
   Thread{
-   val result=runCatching{assets.open("scene-presets/singularity.starling.zip").use{ProjectArchive.read(this,it)}}
+   val result=runCatching{assets.open("scene-presets/singularity.starling.zip").use{ProjectArchive.read(this,it)}.also{require(it.file.name==singularityHash+".glb"){"场景资产与预期模型不一致"}}}
    runOnUiThread{
     candidateImporting=false
     if(isDestroyed||isFinishing)return@runOnUiThread
