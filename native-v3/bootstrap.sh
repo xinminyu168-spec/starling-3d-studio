@@ -2566,6 +2566,114 @@ fragment {
 MAT
  "$matc" -p mobile -a opengl -o app/src/main/res/raw/studio_hair.filamat "$tmp/studio_hair.mat"
  test -s app/src/main/res/raw/studio_hair.filamat
+ cat > "$tmp/intro_stage.mat" <<'MAT'
+material {
+    name : Intro_stage,
+    shadingModel : lit,
+    blending : fade,
+    parameters : [
+        { type : float3, name : baseColor },
+        { type : float, name : roughness },
+        { type : float, name : metallic },
+        { type : float, name : seamGlow },
+        { type : float, name : fade }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(materialParams.baseColor, materialParams.fade);
+        material.roughness = clamp(materialParams.roughness, 0.045, 1.0);
+        material.metallic = clamp(materialParams.metallic, 0.0, 1.0);
+        material.emissive = vec4(vec3(0.3, 0.85, 1.0) * materialParams.seamGlow * 4.0, 1.0);
+    }
+}
+MAT
+ "$matc" -p mobile -a opengl -o app/src/main/res/raw/intro_stage.filamat "$tmp/intro_stage.mat"
+ test -s app/src/main/res/raw/intro_stage.filamat
+ cat > "$tmp/intro_nebula.mat" <<'MAT'
+material {
+    name : Intro_nebula,
+    shadingModel : unlit,
+    blending : transparent,
+    culling : front,
+    depthWrite : false,
+    parameters : [
+        { type : float, name : time },
+        { type : float, name : fade }
+    ]
+}
+fragment {
+    highp float h31(highp vec3 p) {
+        p = fract(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+    }
+    highp float vnoise(highp vec3 x) {
+        highp vec3 i = floor(x);
+        highp vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(h31(i), h31(i + vec3(1.0, 0.0, 0.0)), f.x),
+                       mix(h31(i + vec3(0.0, 1.0, 0.0)), h31(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+                   mix(mix(h31(i + vec3(0.0, 0.0, 1.0)), h31(i + vec3(1.0, 0.0, 1.0)), f.x),
+                       mix(h31(i + vec3(0.0, 1.0, 1.0)), h31(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
+    }
+    highp float fbm(highp vec3 p) {
+        highp float a = 0.5;
+        highp float s = 0.0;
+        for (int i = 0; i < 5; i++) {
+            s += a * vnoise(p);
+            p *= 2.03;
+            a *= 0.5;
+        }
+        return s;
+    }
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec3 d = normalize(getWorldPosition() - getWorldCameraPosition());
+        float t = materialParams.time;
+        float n = fbm(d * 2.4 + vec3(0.0, 0.0, t * 0.004));
+        vec3 c = mix(vec3(0.004, 0.008, 0.022), vec3(0.01, 0.03, 0.08), smoothstep(0.3, 0.5, n));
+        c = mix(c, vec3(0.02, 0.42, 0.62), smoothstep(0.52, 0.66, n));
+        c = mix(c, vec3(0.42, 0.12, 1.0), smoothstep(0.64, 0.74, n));
+        c = mix(c, vec3(1.0, 0.18, 0.62), smoothstep(0.74, 0.86, n));
+        vec3 sub = normalize(vec3(0.0, -0.06, -1.0));
+        float halo = pow(clamp((dot(d, sub) - 0.55) / 0.45, 0.0, 1.0), 2.2);
+        float band = exp(-28.0 * pow(dot(d, normalize(vec3(0.85, -0.5, 0.12))), 2.0));
+        c *= 0.08 + 0.95 * (halo + 0.5 * band);
+        highp vec3 g = floor(d * 320.0);
+        float r = h31(g);
+        highp vec3 f = fract(d * 320.0) - 0.5;
+        float star = step(0.985, r) * smoothstep(0.22, 0.0, length(f)) * (0.6 + 0.8 * h31(g + 7.0));
+        c += vec3(star) * (1.2 + 0.6 * sin(t * 2.0 + r * 40.0));
+        c += vec3(0.02, 0.05, 0.12) * smoothstep(0.2, -0.05, d.y);
+        float fd = clamp(materialParams.fade, 0.0, 1.0);
+        material.baseColor = vec4(c, fd);
+    }
+}
+MAT
+ "$matc" -p mobile -a opengl -o app/src/main/res/raw/intro_nebula.filamat "$tmp/intro_nebula.mat"
+ test -s app/src/main/res/raw/intro_nebula.filamat
+ cat > "$tmp/intro_glow.mat" <<'MAT'
+material {
+    name : Intro_glow,
+    shadingModel : unlit,
+    blending : add,
+    depthWrite : false,
+    parameters : [
+        { type : float3, name : color },
+        { type : float, name : intensity }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(materialParams.color * materialParams.intensity, 1.0);
+    }
+}
+MAT
+ "$matc" -p mobile -a opengl -o app/src/main/res/raw/intro_glow.filamat "$tmp/intro_glow.mat"
+ test -s app/src/main/res/raw/intro_glow.filamat
  cat > "$tmp/studio_cloth.mat" <<'MAT'
 material {
     name : Studio_cloth_sheen,
