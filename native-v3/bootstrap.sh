@@ -1277,7 +1277,7 @@ class MainActivity : Activity() {
   android.app.AlertDialog.Builder(this).setTitle("设置").setItems(categories){_,i->
    if(loading||candidateImporting||exportBusy||modelPickerOpen||eyePreparing)return@setItems
    when(i){
-    0->standaloneMenu("模型与工程",arrayOf("导入模型 GLB","模型库","导入完整工程 ZIP","保存当前工程","恢复原角色")){n->when(n){0->Controls().send("modelImport","{}");1->showModelLibrary();2->beginProjectImport();3->saveProjectFromMenu();4->showAssetRecovery("原角色素材尚未恢复")}}
+    0->standaloneMenu("模型与工程",arrayOf("导入模型/工程","模型库","导入完整工程 ZIP","保存当前工程","恢复原角色")){n->when(n){0->Controls().send("modelImport","{}");1->showModelLibrary();2->beginProjectImport();3->saveProjectFromMenu();4->showAssetRecovery("原角色素材尚未恢复")}}
     1->showLocalRenderSettings()
     2->standaloneMenu("几何与材质",arrayOf("几何部件树","材质层与效果")){n->if(n==0)showGeometryLayers()else showLocalLayers()}
     3->standaloneMenu("视角与构图",arrayOf("正面","侧面","背面","放大","缩小","自动旋转 / 停止","复位")){n->
@@ -2929,26 +2929,6 @@ class MainActivity : Activity() {
     }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="工程导出失败（目标可能不完整）："+e.message}}
    }.start();return
   }
-  if(requestCode==86){
-   modelPickerOpen=false
-   val uri=data?.data
-   if(resultCode!=RESULT_OK||uri==null||candidateImporting||loading||exportBusy)return
-   candidateImporting=true;status.text="正在校验工程 ZIP"
-   Thread{
-    try{
-     val project=contentResolver.openInputStream(uri)!!.use{ProjectArchive.read(this,it)}
-     runOnUiThread{
-      candidateImporting=false
-      if(isDestroyed||isFinishing)return@runOnUiThread
-      if(projectPrefs.contains("project-"+project.file.name)){
-       android.app.AlertDialog.Builder(this).setTitle("恢复已存在的模型工程？")
-        .setMessage("源模型已在本地。确认后用备份中的渲染设置替换这个模型的当前设置；不会覆盖模型文件。")
-        .setNegativeButton("保留当前设置",null).setPositiveButton("恢复备份"){_,_->if(!loading&&!candidateImporting&&!exportBusy)activateProject(project)}.show()
-      }else activateProject(project)
-     }
-    }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="工程导入失败："+e.message}}
-   }.start();return
-  }
   if(requestCode==85){
    modelPickerOpen=false
    val f=pendingModelExport;pendingModelExport=null
@@ -3017,7 +2997,7 @@ class MainActivity : Activity() {
    }.start()
    return
   }
-  if(requestCode!=7)return
+  if(requestCode!=7&&requestCode!=86)return
   modelPickerOpen=false
   if(resultCode==RESULT_OK){
    pendingModelImport=data?.data
@@ -3043,20 +3023,28 @@ class MainActivity : Activity() {
   if(!initialized||modelBusy())return
   pendingModelImport=null
   candidateImporting=true
-  status.text="正在读取并保存 GLB"
+  status.text="正在识别并保存模型或工程"
   Thread{
    val result=runCatching{
     val displayName=runCatching{contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null}}.getOrNull()
-    val name=ModelFiles.safeDisplayName(displayName)
-    val file=(contentResolver.openInputStream(uri)?:error("无法读取所选文件")).use{ModelFiles.install(this,it)}
-    prefs.edit().putString("model-name-"+file.name,name).commit()
-    android.util.Log.i("StarlingModel","local model verified; bytes="+file.length())
-    file to name
+    val imported=(contentResolver.openInputStream(uri)?:error("无法读取所选文件")).use{ModelImport.read(this,it,displayName)}
+    if(imported.project==null)prefs.edit().putString("model-name-"+imported.file.name,imported.name).commit()
+    android.util.Log.i("StarlingModel","local model verified; bytes="+imported.file.length())
+    imported
    }
    runOnUiThread{
     candidateImporting=false
     if(isDestroyed||isFinishing)return@runOnUiThread
-    result.fold(onSuccess={(file,name)->openImportedNow(file,name)},onFailure={
+    result.fold(onSuccess={imported->
+     val project=imported.project
+     if(project==null)openImportedNow(imported.file,imported.name)
+     else if(projectPrefs.contains("project-"+project.file.name)){
+      android.app.AlertDialog.Builder(this).setTitle("恢复已存在的模型工程？")
+       .setMessage("保留当前设置，或恢复工程备份。不会覆盖源模型文件。")
+       .setNegativeButton("保留当前设置"){_,_->if(!modelBusy())openLibraryModel(project.file)}
+       .setPositiveButton("恢复备份"){_,_->if(!modelBusy())activateProject(project)}.show()
+     }else activateProject(project)
+    },onFailure={
      val message="导入失败："+(it.message?:"模型文件无法读取")
      status.text=message
      Toast.makeText(this,message,Toast.LENGTH_LONG).show()
@@ -3501,6 +3489,29 @@ import java.util.zip.ZipOutputStream
 import org.json.JSONObject
 
 // Explicit user-owned backup, not a signed resource update. No executable content.
+// Both native and web import entry points use the same content-based parser.
+object ModelImport {
+ data class Selection(val file:File,val name:String,val project:ProjectArchive.Snapshot?)
+ fun read(c:Context,input:InputStream,displayName:String?):Selection{
+  return input.buffered().use{stream->
+   val head=ByteArray(4)
+   stream.mark(4)
+   var offset=0
+   while(offset<4){
+    val n=stream.read(head,offset,4-offset)
+    if(n<0)break
+    if(n==0){val next=stream.read();if(next<0)break;head[offset++]=next.toByte()}else offset+=n
+   }
+   stream.reset()
+   require(offset==4){"文件为空或不完整"}
+   when{
+    head.contentEquals(byteArrayOf(0x67,0x6c,0x54,0x46))->Selection(ModelFiles.install(c,stream),ModelFiles.safeDisplayName(displayName),null)
+    head.contentEquals(byteArrayOf(0x50,0x4b,0x03,0x04))->ProjectArchive.read(c,stream).let{Selection(it.file,it.name,it)}
+    else->error("不支持的文件格式：请选择 GLB 模型或完整工程 ZIP")
+   }
+  }
+ }
+}
 object ProjectArchive {
  private const val MAX=150_000_000L
  private const val META=262144
@@ -3916,7 +3927,7 @@ function organizeWorkbench(){
  `;document.head.appendChild(style);
  const el=(tag,id,txt)=>{let n=document.createElement(tag);if(id)n.id=id;if(txt)n.textContent=txt;return n};
  const quick=el('div','studioQuick');document.body.appendChild(quick);
- modelImportButton.textContent='导入模型';modelExportButton.textContent='导出模型';modelLibraryButton.textContent='模型库';
+ modelImportButton.textContent='导入模型/工程';modelExportButton.textContent='导出模型';modelLibraryButton.textContent='模型库';
  modelImportButton.classList.add('primary');modelExportButton.classList.add('primary');
  $('settings').textContent='⚙ 设置';quick.append(modelImportButton,modelExportButton,modelLibraryButton,$('settings'));
  const status=$('status'),modelinfo=$('modelinfo');
