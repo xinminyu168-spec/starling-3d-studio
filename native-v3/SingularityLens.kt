@@ -29,7 +29,7 @@ internal class SingularityLens(private val engine:Engine,private val scene:Scene
   mi.setParameter("axis",0f,0f,-1f)
   mi.setParameter("coreAngle",.08f)
   mi.setParameter("strength",.035f)
-  mi.setParameter("brightness",5500f)
+  mi.setParameter("brightness",.25f)
   val vertices=VertexBuffer.Builder().vertexCount(3).bufferCount(1)
    .attribute(VertexBuffer.VertexAttribute.POSITION,0,VertexBuffer.AttributeType.FLOAT3,0,12).build(engine)
   vb=vertices
@@ -59,7 +59,7 @@ internal class SingularityLens(private val engine:Engine,private val scene:Scene
   val radius=(4f*scale).coerceAtLeast(.0001f)
   instance?.setParameter("axis",x/dist,y/dist,z/dist)
   instance?.setParameter("coreAngle",atan2(radius,dist).coerceIn(.0001f,1.1f))
-  instance?.setParameter("brightness",brightness.coerceIn(0f,50000f))
+  instance?.setParameter("brightness",brightness.coerceIn(0f,1f))
  }
  fun show(visible:Boolean){
   if(entity==0||added==visible)return
