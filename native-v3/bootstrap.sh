@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p app/src/main/java/com/starling/filament app/src/main/assets
 cp SingularityParticles.kt app/src/main/java/com/starling/filament/SingularityParticles.kt
+cp SingularityLens.kt app/src/main/java/com/starling/filament/SingularityLens.kt
 # Optional local scene asset: original project archive, never overwrite character resources.
 if [ -f scene-presets/singularity.starling.zip ]; then
  mkdir -p app/src/main/assets/scene-presets
@@ -153,7 +154,7 @@ class MainActivity : Activity() {
  private val skinBindings=mutableListOf<SkinBinding>()
  private data class Atlas(val parameter:String,val image:ByteArray,val srgb:Boolean)
  private var pendingAtlas=listOf<Atlas>()
- private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();nodeEntities.clear();nodeTree=null;sceneMotionNodes.clear();sceneMotionLast=0L;disposeSceneParticles();studioBlackSky?.let{viewer.scene.skybox=it};layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
+ private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();nodeEntities.clear();nodeTree=null;sceneMotionNodes.clear();sceneMotionLast=0L;disposeSceneParticles();disposeSpaceLens();studioBlackSky?.let{viewer.scene.skybox=it};layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
  // The shared atlas has no semantic material ID. Only refine conservative
  // colour/roughness candidates; do not relabel arbitrary regions as skin/cloth.
  private fun decodedAtlas(a:Atlas,mutable:Boolean=false):android.graphics.Bitmap{
@@ -807,12 +808,17 @@ class MainActivity : Activity() {
    .onFailure{particles.destroy();modelAudit+="\n粒子初始化失败，保留原场景："+it.message}
  }
  private fun syncSceneParticles(){val root=viewer.asset?.root?:return;spaceParticles?.update(root,sceneMotionTime.toFloat(),cinematic&&qualityLevel>=2)}
+ private var spaceLens:SingularityLens?=null
+ private var spaceLensFailed=false
+ private fun disposeSpaceLens(){spaceLens?.destroy();spaceLens=null}
+ private fun syncSpaceLens(){val root=viewer.asset?.root?:return;spaceLens?.update(root,viewer.camera,ibl.intensity)}
  private var studioBlackSky:Skybox?=null
  private var singularitySky:Skybox?=null
  private var singularitySkyFailed=false
  private fun updateSceneSky(){
   val black=studioBlackSky?:return
   if(!isSingularityScene()){
+   spaceLens?.show(false)
    viewer.scene.skybox=black
    return
   }
@@ -826,7 +832,17 @@ class MainActivity : Activity() {
     singularitySky=com.google.android.filament.utils.KTX1Loader.createSkybox(viewer.engine,data)
    }.onFailure{singularitySkyFailed=true;modelAudit+="\n星空载入失败，保留黑色背景："+it.message}
   }
-  viewer.scene.skybox=singularitySky?:black
+  val sky=singularitySky
+  if(sky!=null&&cinematic&&qualityLevel>=2&&!diagnostic&&intro==null&&!spaceLensFailed){
+   if(spaceLens==null){
+    val lens=SingularityLens(viewer.engine,viewer.scene)
+    runCatching{lens.build(this,requireNotNull(sky.texture));spaceLens=lens;modelAudit+="\n引力透镜：仅背景光线偏移"}
+     .onFailure{lens.destroy();spaceLensFailed=true;modelAudit+="\n透镜不可用，保留普通星空："+it.message}
+   }
+   if(spaceLens!=null){syncSpaceLens();spaceLens?.show(true);viewer.scene.skybox=null;return}
+  }
+  spaceLens?.show(false)
+  viewer.scene.skybox=sky?:black
  }
  private val singularityHash="9e3be78ef219566f75d5f3d3696ba9c28bb8476ec8cf4dce49ab5b0b36818633"
  private data class SceneMotionNode(val entity:Int,val base:FloatArray,val disk:Boolean,val phase:Float,val speed:Float)
@@ -1186,6 +1202,7 @@ class MainActivity : Activity() {
   val tm=viewer.engine.transformManager
   tm.setTransform(tm.getInstance(asset.root),result)
   syncSceneParticles()
+  syncSpaceLens()
   positionStudioSpots()
   applyLensProjection()
  }
@@ -2532,6 +2549,7 @@ class MainActivity : Activity() {
   if(fillLamp!=0)lm.setIntensityCandela(lm.getInstance(fillLamp),if(flat||diagnostic)0f else fillCd*k)
   if(rimLamp!=0)lm.setIntensityCandela(lm.getInstance(rimLamp),if(flat||diagnostic)0f else rimCd*k)
   setEnvironment(if(isSingularityScene())a*.38f else a)
+  syncSpaceLens()
  }
  private fun load(f:File):Boolean {
   try {
@@ -2766,7 +2784,7 @@ class MainActivity : Activity() {
   if(manual)status.text="保真恢复版：资源更新暂缓，程序更新正常"
  }
  override fun onResume() { super.onResume(); active=true; frames.postFrameCallback(ticker); if(initialized){if(!pausedResources)sync();appUpdates.start()} }
- override fun onDestroy() { intro?.abort();disposeSceneParticles();super.onDestroy() }
+ override fun onDestroy() { intro?.abort();disposeSceneParticles();disposeSpaceLens();super.onDestroy() }
  override fun onPause() { startupPaused=true;intro?.abort();saveLocalProject();sceneMotionLast=0L;active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
 }
 EOF
@@ -4087,6 +4105,49 @@ fragment {
 MAT
  "$matc" -p mobile -a opengl -o app/src/main/res/raw/singularity_particles.filamat "$tmp/singularity_particles.mat"
  test -s app/src/main/res/raw/singularity_particles.filamat
+ cat > "$tmp/singularity_lens.mat" <<'MAT'
+material {
+    name : Singularity_background_lens,
+    shadingModel : unlit,
+    vertexDomain : device,
+    depthWrite : false,
+    culling : none,
+    variantFilter : [skinning, shadowReceiver, vsm],
+    variables : [eyeDirection],
+    parameters : [
+        { type : samplerCubemap, name : skybox },
+        { type : float3, name : axis, precision : high },
+        { type : float, name : coreAngle, precision : high },
+        { type : float, name : strength },
+        { type : float, name : brightness }
+    ]
+}
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        highp vec4 p = getPosition();
+        p.z = p.z * -0.5 + 0.5;
+        material.eyeDirection.xyz = (getWorldFromClipMatrix()*p).xyz;
+    }
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec3 ray = normalize(variable_eyeDirection.xyz);
+        highp vec3 axis = normalize(materialParams.axis);
+        highp float c = clamp(dot(ray,axis),-1.0,1.0);
+        highp float a = acos(c);
+        highp float core = max(materialParams.coreAngle,.0001);
+        highp vec3 tangent = (ray-axis*c)/max(length(ray-axis*c),.00001);
+        highp float w = (1.0-smoothstep(1.3*core,3.0*core,a))*smoothstep(.15*core,.75*core,a);
+        highp float shift = materialParams.strength*w*core/max(a,.75*core);
+        highp vec3 bent = normalize(ray-tangent*shift);
+        vec3 sky = textureLod(materialParams_skybox,bent,0.0).rgb;
+        material.baseColor = vec4(sky*materialParams.brightness,1.0);
+    }
+}
+MAT
+ "$matc" -p mobile -a opengl -o app/src/main/res/raw/singularity_lens.filamat "$tmp/singularity_lens.mat"
+ test -s app/src/main/res/raw/singularity_lens.filamat
  cat > "$tmp/studio_skin.mat" <<'MAT'
 material {
     name : Studio_skin_PBR,
