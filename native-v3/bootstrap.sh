@@ -2458,8 +2458,8 @@ class MainActivity : Activity() {
   val clarity=detailOverride&&quality&&qualityLevel>=2&&msaa
   v.setPostProcessingEnabled(!highDepth)
   val space=isSingularityScene()
-  v.bloomOptions=View.BloomOptions().apply{enabled=space&&!highDepth&&quality;strength=.32f}
-  v.fogOptions=View.FogOptions().apply{enabled=space&&!highDepth&&quality;density=.035f;color=floatArrayOf(.014f,.025f,.065f)}
+  v.bloomOptions=com.google.android.filament.View.BloomOptions().apply{enabled=space&&!highDepth&&quality;strength=.32f}
+  v.fogOptions=com.google.android.filament.View.FogOptions().apply{enabled=space&&!highDepth&&quality;density=.035f;color=floatArrayOf(.014f,.025f,.065f)}
   v.setColorGrading(if(quality)cinematicGrading else neutralGrading)
   v.setDynamicResolutionOptions(com.google.android.filament.View.DynamicResolutionOptions().apply{enabled=false})
   v.setShadowingEnabled(quality)
