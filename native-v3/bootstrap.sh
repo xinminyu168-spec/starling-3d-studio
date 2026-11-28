@@ -863,7 +863,7 @@ class MainActivity : Activity() {
   runCatching{mist.build(this);spaceMist=mist;syncSpaceMist();modelAudit+="\n局部雾：5 个独立低透明度代理"}
    .onFailure{mist.destroy();spaceMist=null;modelAudit+="\n局部雾不可用，保留距离雾："+it.message}
  }
- private fun syncSpaceMist(){val root=viewer.asset?.root?:return;spaceMist?.update(root,viewer.camera,sceneMotionTime.toFloat(),cinematic&&qualityLevel>=2&&!diagnostic&&intro==null)}
+ private fun syncSpaceMist(){val root=viewer.asset?.root?:return;spaceMist?.update(root,viewer.camera,sceneMotionTime.toFloat(),cinematic&&qualityLevel>=2&&!diagnostic&&intro==null&&!spaceSafeLook)}
  private var spaceParticles:SingularityParticles?=null
  private fun disposeSceneParticles(){spaceParticles?.destroy();spaceParticles=null}
  private fun prepareSceneParticles(){
@@ -876,14 +876,16 @@ class MainActivity : Activity() {
  private fun syncSceneParticles(){val root=viewer.asset?.root?:return;spaceParticles?.update(root,sceneMotionTime.toFloat(),cinematic&&qualityLevel>=2)}
  private var spaceLens:SingularityLens?=null
  private var spaceLensFailed=false
+ private var spaceLensEnabled=false
+ private var spaceSafeLook=false
  private fun disposeSpaceLens(){spaceLens?.destroy();spaceLens=null}
- private fun syncSpaceLens(){val root=viewer.asset?.root?:return;spaceLens?.update(root,viewer.camera,ibl.intensity)}
+ private fun syncSpaceLens(){val root=viewer.asset?.root?:return;spaceLens?.update(root,viewer.camera,(ibl.intensity*exp/30720f).coerceIn(0f,1f))}
  private var studioBlackSky:Skybox?=null
  private var singularitySky:Skybox?=null
  private var singularitySkyFailed=false
  private fun updateSceneSky(){
   val black=studioBlackSky?:return
-  if(!isSingularityScene()){
+  if(!isSingularityScene()||spaceSafeLook){
    spaceLens?.show(false)
    viewer.scene.skybox=black
    return
@@ -899,7 +901,7 @@ class MainActivity : Activity() {
    }.onFailure{singularitySkyFailed=true;modelAudit+="\n星空载入失败，保留黑色背景："+it.message}
   }
   val sky=singularitySky
-  if(sky!=null&&cinematic&&qualityLevel>=2&&!diagnostic&&intro==null&&!spaceLensFailed){
+  if(sky!=null&&spaceLensEnabled&&!spaceSafeLook&&cinematic&&qualityLevel>=2&&!diagnostic&&intro==null&&!spaceLensFailed){
    if(spaceLens==null){
     val lens=SingularityLens(viewer.engine,viewer.scene)
     runCatching{lens.build(this,requireNotNull(sky.texture));spaceLens=lens;modelAudit+="\n引力透镜：仅背景光线偏移"}
@@ -923,6 +925,8 @@ class MainActivity : Activity() {
   sceneMotionNodes.clear();sceneMotionTime=0.0;sceneMotionLast=0L
   if(!isSingularityScene())return
   sceneMotionEnabled=projectPrefs.getBoolean("scene-motion-"+singularityHash,true)
+  spaceLensEnabled=projectPrefs.getBoolean("space-lens-exposure-fixed-"+singularityHash,false)
+  spaceSafeLook=projectPrefs.getBoolean("space-safe-look-"+singularityHash,false)
   val tree=nodeTree?:return
   val tm=viewer.engine.transformManager
   for((id,entities) in nodeEntities){
@@ -1212,6 +1216,7 @@ class MainActivity : Activity() {
    action(cameraTools,"－ 缩小"){changeStandaloneZoom(1f/1.2f,true)}
    action(cameraTools,"复位视角"){if(viewer.asset!=null){yaw=0f;pitch=0f;zoom=1f;panX=0f;panY=0f;spinning=false;applyTransform();saveLocalProject();status.text="视角已复位 · 100%"}}
    action(cameraTools,"＋ 放大"){changeStandaloneZoom(1.2f,true)}
+   action(cameraTools,"画面修复"){showSpaceLookRecovery()}
    status.setTextColor(Color.WHITE);status.setPadding(8,6,8,8);status.maxLines=3
    panel.addView(status,LinearLayout.LayoutParams(-1,-2))
    (surface.parent as FrameLayout).addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
@@ -1269,6 +1274,18 @@ class MainActivity : Activity() {
   status.text="本地模型模式 · 可直接导入 GLB，无需恢复原角色"
   if(viewer.asset==null)resumeLocalProject(startup=true)
   if(active)appUpdates.start()
+ }
+ private fun showSpaceLookRecovery(){
+  if(!isSingularityScene()){status.text="请先加载引力奇点";return}
+  android.app.AlertDialog.Builder(this).setTitle("空间渲染模式")
+   .setItems(arrayOf("正常星空（推荐）","引力透镜（修正版，实验）","安全画面（黑色背景，无雾无辉光）")){_,i->
+    if(loading||exportBusy||candidateImporting||!isSingularityScene())return@setItems
+    spaceLensEnabled=i==1;spaceSafeLook=i==2
+    projectPrefs.edit().putBoolean("space-lens-exposure-fixed-"+singularityHash,spaceLensEnabled).putBoolean("space-safe-look-"+singularityHash,spaceSafeLook).apply()
+    if(spaceSafeLook){exp=1f;keyPower=1f;ambientPower=1f;flat=false}
+    applyStudioLook();saveLocalProject()
+    status.text=if(i==2)"安全画面 · 黑色背景" else if(i==1)"修正版引力透镜" else "正常星空 · 透镜已关闭"
+   }.setNegativeButton("取消",null).show()
  }
  private fun changeStandaloneZoom(factor:Float,commit:Boolean){
   if(loading||candidateImporting||exportBusy||modelPickerOpen||eyePreparing||viewer.asset==null||!factor.isFinite()||factor<=0f)return
@@ -2620,8 +2637,8 @@ class MainActivity : Activity() {
   val clarity=detailOverride&&quality&&qualityLevel>=2&&msaa
   v.setPostProcessingEnabled(!highDepth)
   val space=isSingularityScene()
-  v.bloomOptions=com.google.android.filament.View.BloomOptions().apply{enabled=space&&!highDepth&&quality&&!flat;strength=.28f}
-  v.fogOptions=com.google.android.filament.View.FogOptions().apply{enabled=space&&!highDepth&&quality;density=.035f;color=floatArrayOf(.014f,.025f,.065f)}
+  v.bloomOptions=com.google.android.filament.View.BloomOptions().apply{enabled=space&&!spaceSafeLook&&!highDepth&&quality&&!flat;strength=.18f}
+  v.fogOptions=com.google.android.filament.View.FogOptions().apply{enabled=space&&!spaceSafeLook&&!highDepth&&quality;density=.012f;color=floatArrayOf(.008f,.014f,.03f)}
   v.setColorGrading(if(quality)cinematicGrading else neutralGrading)
   v.setDynamicResolutionOptions(com.google.android.filament.View.DynamicResolutionOptions().apply{enabled=false})
   v.setShadowingEnabled(quality)
@@ -4284,7 +4301,7 @@ fragment {
         highp float shift = min(materialParams.strength*core/max(a,core),.45*core)*w;
         highp vec3 bent = normalize(ray-tangent*shift);
         vec3 sky = textureLod(materialParams_skybox,bent,0.0).rgb;
-        material.baseColor = vec4(sky*materialParams.brightness,1.0);
+        material.baseColor = vec4(min(max(sky,vec3(0.0))*clamp(materialParams.brightness,0.0,1.0),vec3(2.0)),1.0);
     }
 }
 MAT
