@@ -1,4 +1,4 @@
-name: Starling V8.5 scene compile check
+name: Starling integrated scene compile check
 on:
   push:
     branches: [scene-singularity-v85]
@@ -30,48 +30,6 @@ jobs:
         run: gradle -p native-v3 :app:assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: starling-v85-debug-only
+          name: starling-integrated-scene-debug
           path: native-v3/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-      - name: Build isolated offline scene preview
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          root = Path("native-v3/app")
-          def replace(p, old, new):
-              text = p.read_text()
-              assert text.count(old) == 1, (str(p), old)
-              p.write_text(text.replace(old,new))
-          replace(root/"build.gradle", "applicationId 'com.xs.character.viewer'", "applicationId 'com.xs.singularity.demo'")
-          p = root/"src/main/AndroidManifest.xml"
-          replace(p, 'android:label="星灵 · 3D 查看器"', 'android:label="引力奇点 · 场景测试"')
-          replace(p, 'android:authorities="com.xs.character.viewer.updates"', 'android:authorities="com.xs.singularity.demo.updates"')
-          replace(p, '<uses-permission android:name="android.permission.INTERNET"/>', '')
-          replace(p, '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>', '')
-          replace(p, 'android:configChanges="orientation|screenSize|keyboardHidden"', 'android:configChanges="orientation|screenSize|keyboardHidden" android:screenOrientation="sensorLandscape"')
-          p = root/"src/main/java/com/starling/filament/AppUpdates.kt"
-          replace(p,'fun start(){if(running)return;running=true;handler.post(tick)}','fun start(){}')
-          replace(p,'fun check(manual:Boolean)=check(manual,null)','fun check(manual:Boolean){if(manual)notify("独立离线场景测试版，不检查更新")}')
-          p = root/"src/main/java/com/starling/filament/MainActivity.kt"
-          replace(p,'  if(introDecided)return','  if(true)return // Preview starts immediately; do not run character intro.')
-          PY
-          gradle -p native-v3 :app:assembleDebug --no-daemon --stacktrace
-          mkdir -p /tmp/singularity-preview
-          cp native-v3/app/build/outputs/apk/debug/app-debug.apk /tmp/singularity-preview/Singularity-V86-preview.apk
-          sdk="${ANDROID_HOME}/build-tools/35.0.0"
-          apk=/tmp/singularity-preview/Singularity-V86-preview.apk
-          "$sdk/apksigner" verify --verbose --print-certs "$apk"
-          "$sdk/zipalign" -c -P 16 4 "$apk"
-          "$sdk/aapt" dump badging "$apk" | tee /tmp/singularity-preview/badging.txt
-          grep -F "package: name='com.xs.singularity.demo'" /tmp/singularity-preview/badging.txt
-          ! grep -F "uses-permission: name='android.permission.INTERNET'" /tmp/singularity-preview/badging.txt
-          ! grep -F "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" /tmp/singularity-preview/badging.txt
-          cd /tmp/singularity-preview
-          sha256sum Singularity-V86-preview.apk > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: singularity-v86-offline-preview
-          path: /tmp/singularity-preview/
           if-no-files-found: error
