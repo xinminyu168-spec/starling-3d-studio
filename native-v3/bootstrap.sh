@@ -30,8 +30,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 89
-  versionName '8.7'
+  versionCode 90
+  versionName '8.8'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -768,7 +768,7 @@ class MainActivity : Activity() {
    status.text=presetReport?:if(eyeActive)"虹膜反射试验 · "+irisLastResult else if(diagnostic)"仅色彩图诊断 · 已加载" else if(selected=="imported")"本地工程 · "+localLayers.size+" 个材质层" else if(candidateMode!=0)"候选 "+candidateMode+" · glTF 原生独立贴图" else if(sourceBaseline)"原始 GLB PBR · 未修改材质" else if(cinematic)"影视渲染 · 纹理绑定完成" else "保真渲染 · 纹理绑定完成"
    val savedName=modelSwitch?.savedName
    modelSwitch=null
-   if(selected=="imported"){saveLocalProject();syncLocalUi()}
+   if(selected=="imported"){applyLocalNativeTuning();saveLocalProject();syncLocalUi()}
    restoredModelNotice?.let{status.text=it}
    restoredModelNotice=null
    if(savedName!=null)announceModelSaved(savedName)
@@ -927,7 +927,7 @@ class MainActivity : Activity() {
      if(name=="reference.png")android.webkit.WebResourceResponse("image/png",null,StudioAssets.file(this@MainActivity,name).inputStream())
      else {
       val original=StudioAssets.file(this@MainActivity,"viewer.html").readText()
-      val ui=original.substringBefore("<script").replace("V2.3","V8.7").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
+      val ui=original.substringBefore("<script").replace("V2.3","V8.8").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
       val script=assets.open("studio-controls.js").bufferedReader().use{it.readText()}
       val html=ui+"<style>html,body,canvas{background:transparent!important}body.compare canvas{margin-left:43%;width:57%}</style><script>"+script+"</script></body></html>"
       android.webkit.WebResourceResponse("text/html","UTF-8",java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
@@ -1099,6 +1099,7 @@ class MainActivity : Activity() {
   flat=j.optBoolean("flat",false)
   skinSoftness=j.optDouble("skin",.55).toFloat().coerceIn(0f,1f)
   applySkinDetail()
+  if(selected=="imported"&&!loading)applyLocalNativeTuning()
   lighting(exp,if(flat)0f else keyPower,if(flat)2f else ambientPower)
  }
  inner class Controls {
@@ -1132,37 +1133,41 @@ class MainActivity : Activity() {
       "quality"->{qualityLevel=j.optDouble("value",2.0);applyStudioLook();syncDetailAA()}
       "detailAA"->toggleDetailAA()
       "detailEvidence"->exportEvidence(false,aaTest=true)
-      "fabricDetail"->chooseFabricDetail()
+      "fabricDetail"->if(selected=="imported")chooseImportedEffect("cloth") else chooseFabricDetail()
       "fabricEvidence"->exportEvidence(false,fabricTest=true)
-      "shellDetail"->chooseShellDetail()
+      "shellDetail"->if(selected=="imported")chooseImportedEffect("shell") else chooseShellDetail()
       "shellEvidence"->exportEvidence(false,shellTest=true)
-      "skinMicroDetail"->chooseSkinMicroDetail()
+      "skinMicroDetail"->if(selected=="imported")chooseImportedEffect("skin") else chooseSkinMicroDetail()
       "skinMicroEvidence"->exportEvidence(false,skinTest=true)
-      "skinOpticalDetail"->chooseSkinOpticalDetail()
+      "skinOpticalDetail"->if(selected=="imported")chooseImportedEffect("skin") else chooseSkinOpticalDetail()
       "skinOpticalEvidence"->exportEvidence(false,opticalTest=true)
-      "hairOpticalDetail"->chooseHairOpticalDetail()
+      "hairOpticalDetail"->if(selected=="imported")chooseImportedEffect("hair") else chooseHairOpticalDetail()
       "hairOpticalEvidence"->exportEvidence(false,hairTest=true)
       "cinematic"->{val changed=cinematic!=j.optBoolean("enabled",true);cinematic=j.optBoolean("enabled",true);prefs.edit().putBoolean("cinematic",cinematic).apply();applyStudioLook();js("window.studioLook&&studioLook("+cinematic+")");if(changed&&refineAtlas&&!diagnostic&&selected!="imported"&&candidateMode==0)loadMode(selected)}
       "refineAtlas"->{val next=j.optBoolean("enabled",true);if(next!=refineAtlas){refineAtlas=next;prefs.edit().putBoolean("refineAtlas",next).apply();if(!diagnostic&&selected!="imported"&&candidateMode==0)loadMode(selected)};js("window.studioRefine&&studioRefine("+refineAtlas+")")}
       "sss"->{
+       if(selected=="imported"){chooseImportedEffect("skin");return@runOnUiThread}
        if(!loading&&regionModel&&!diagnostic){
         status.text=if(j.optBoolean("enabled",false))installSkinShader()else{disableSkinShader();"已恢复皮肤 PBR"}
        }
        js("window.studioSSS&&studioSSS("+(sssInstance!=null)+");window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")
       }
       "hair"->{
+       if(selected=="imported"){chooseImportedEffect("hair");return@runOnUiThread}
        if(!loading&&regionModel&&!diagnostic){
         status.text=if(j.optBoolean("enabled",false))installHairShader()else{disableHairShader();"已恢复头发 PBR"}
        }
        js("window.studioHair&&studioHair("+(hairInstance!=null)+");window.studioCloth&&studioCloth("+(clothInstance!=null)+");window.studioShell&&studioShell("+(shellInstance!=null)+")")
       }
       "cloth"->{
+       if(selected=="imported"){chooseImportedEffect("cloth");return@runOnUiThread}
        if(!loading&&regionModel&&!diagnostic){
         status.text=if(j.optBoolean("enabled",false))installClothShader()else{disableClothShader();"已恢复织物微表面 PBR"}
        }
        js("window.studioCloth&&studioCloth("+(clothInstance!=null)+")")
       }
       "shell"->{
+       if(selected=="imported"){chooseImportedEffect("shell");return@runOnUiThread}
        if(!loading&&regionModel&&!diagnostic){
         status.text=if(j.optBoolean("enabled",false))installShellShader()else{disableShellShader();"已恢复外壳双层烤漆 PBR"}
        }
@@ -1173,14 +1178,14 @@ class MainActivity : Activity() {
       "exportProof"->packageExportProof()
       "maximum"->maximumPreset()
       "portrait"->portraitPreset()
-      "irisTest"->toggleIrisTest()
-      "irisStrength"->chooseIrisStrength()
+      "irisTest"->if(selected=="imported")chooseImportedEffect("eye") else toggleIrisTest()
+      "irisStrength"->if(selected=="imported")chooseImportedEffect("eye") else chooseIrisStrength()
       "irisEvidence"->exportIrisEvidence()
       "materialEvidence"->exportMaterialEvidence()
       "lightEvidence"->exportEvidence(false,true)
       "lightProfile"->chooseLightProfile()
       "materialCompare"->compareMaterials()
-      "safeMaterials"->restoreSafeMaterials()
+      "safeMaterials"->if(selected=="imported")resetImportedEffects() else restoreSafeMaterials()
       "sourceBaseline"->toggleSourceBaseline()
       "modelImport"->beginModelImport()
       "modelLibrary"->showModelLibrary()
@@ -1507,17 +1512,47 @@ class MainActivity : Activity() {
   val rm=viewer.engine.renderableManager
   for(binding in layer.bindings){val ri=rm.getInstance(binding.entity);if(ri!=0)rm.setMaterialInstanceAt(ri,binding.primitive,mi?:binding.original)}
  }
+ // Multipliers are relative to the established UI defaults: at defaults the authored PBR is unchanged.
+ private fun applyLocalNativeTuning(){
+  if(selected!="imported"||loading||viewer.asset==null)return
+  for(layer in localLayers)applyNativeTuning(layer)
+ }
+ private fun applyNativeTuning(layer:ModelLayer){
+  if(activeLayerShaders.containsKey(layer.id))return
+  val def=layer.definition
+  // Extensions (including unlit/specular/transmission) may use different parameter semantics.
+  if(def.has("extensions"))return
+  val p=def.optJSONObject("pbrMetallicRoughness")?:JSONObject()
+  val effect=activeLayerEffects[layer.id]
+  val t=layerStrength(layer.id)
+  val sourceR=p.optDouble("roughnessFactor",1.0).toFloat()
+  val sourceN=def.optJSONObject("normalTexture")?.optDouble("scale",1.0)?.toFloat()
+  val sourceM=p.optDouble("metallicFactor",1.0).toFloat()
+  val baseR=when(effect){"eye"->sourceR+(.24f-sourceR)*t;"metal"->sourceR+(.28f-sourceR)*t;else->sourceR}
+  val baseM=when(effect){"eye"->sourceM*(1f-t);"metal"->sourceM+(1f-sourceM)*t;else->sourceM}
+  val touched=mutableSetOf<MaterialInstance>()
+  for(binding in layer.bindings){
+   val mi=binding.original
+   if(!touched.add(mi))continue
+   if(mi.material.hasParameter("roughnessFactor"))mi.setParameter("roughnessFactor",(baseR*(rough/1.13f)).coerceIn(0f,1f))
+   if(sourceN!=null&&mi.material.hasParameter("normalScale"))mi.setParameter("normalScale",(sourceN*(normal/.38f)).coerceIn(-16f,16f))
+   if(effect=="eye"||effect=="metal"){if(mi.material.hasParameter("metallicFactor"))mi.setParameter("metallicFactor",baseM.coerceIn(0f,1f))}
+   // Standard glTF dielectric reflectance is 0.5. Leave non-default extensions untouched.
+   if(mi.material.hasParameter("reflectance"))mi.setParameter("reflectance",(.5f*reflectPower/.85f).coerceIn(0f,1f))
+  }
+ }
  private fun layerStrength(id:Int)=layerStrengths[id]?:.5f
  private fun updateLayerStrength(layer:ModelLayer){
   val effect=activeLayerEffects[layer.id]?:return;val t=layerStrength(layer.id)
   if(effect=="eye"||effect=="metal"){
    val p=layer.definition.optJSONObject("pbrMetallicRoughness")?:JSONObject();val m=p.optDouble("metallicFactor",1.0).toFloat();val r=p.optDouble("roughnessFactor",1.0).toFloat()
    for(binding in layer.bindings){binding.original.setParameter("metallicFactor",m+((if(effect=="eye")0f else 1f)-m)*t);binding.original.setParameter("roughnessFactor",r+((if(effect=="eye").24f else .28f)-r)*t)}
+   applyNativeTuning(layer)
   }else activeLayerShaders[layer.id]?.let{mi->when(effect){"skin"->{mi.setParameter("microDetail",t);mi.setParameter("opticalDetail",t)};"hair"->{mi.setParameter("strength",t);mi.setParameter("opticalDetail",t)};"cloth","shell"->{mi.setParameter("strength",t);mi.setParameter("detailStrength",t)}}}
  }
  private fun applyLocalLayer(layer:ModelLayer,effect:String){
   resetLocalLayer(layer)
-  if(effect=="original"){refreshLayerVisibility(layer);return}
+  if(effect=="original"){applyNativeTuning(layer);refreshLayerVisibility(layer);return}
   val rm=viewer.engine.renderableManager
   if(effect=="eye"||effect=="metal"){
    require(layer.bindings.all{it.original.material.hasParameter("metallicFactor")&&it.original.material.hasParameter("roughnessFactor")}){"该材质不支持原生金属度/粗糙度参数"}
@@ -1563,6 +1598,25 @@ class MainActivity : Activity() {
   return Material.Builder().payload(b,bytes.size).build(viewer.engine)
  }
  private fun effectLabel(effect:String)=when(effect){"skin"->"皮肤光学精修";"hair"->"头发各向异性";"cloth"->"织物微表面";"shell"->"双层烤漆";"eye"->"眼部 PBR";"metal"->"金属 PBR";else->"原始 PBR"}
+ private fun chooseImportedEffect(effect:String){
+  if(modelBusy()||selected!="imported"||viewer.asset==null)return
+  val layers=localLayers.toList()
+  if(layers.isEmpty()){status.text="未识别可编辑材质层";return}
+  android.app.AlertDialog.Builder(this).setTitle(effectLabel(effect)+" · 选择模型自己的材质层")
+   .setItems(layers.map{it.label+" · "+effectLabel(activeLayerEffects[it.id]?:"original")}.toTypedArray()){_,i->
+    val layer=layers[i]
+    if(modelBusy()||!localLayers.contains(layer)||selected!="imported")return@setItems
+    val previous=layerEffects[layer.id]?:"original"
+    try{applyLocalLayer(layer,effect);layerEffects[layer.id]=effect;saveLocalProject();status.text=layer.label+" · "+effectLabel(effect);showLayerStrength(layer)}
+    catch(e:Exception){runCatching{applyLocalLayer(layer,previous)}.onFailure{layerEffects.remove(layer.id);resetLocalLayer(layer);applyNativeTuning(layer);refreshLayerVisibility(layer)};saveLocalProject();status.text="高级效果不兼容，保留模型材质："+e.message;Toast.makeText(this,status.text,Toast.LENGTH_LONG).show()}
+   }.setNegativeButton("取消",null).show()
+ }
+ private fun resetImportedEffects(){
+  if(modelBusy()||selected!="imported")return
+  for(layer in localLayers)applyLocalLayer(layer,"original")
+  layerEffects.clear();rough=1.13f;normal=.38f;reflectPower=.85f;applyLocalNativeTuning();saveLocalProject();syncLocalUi()
+  status.text="已恢复模型自身的 PBR 材质；原贴图保留"
+ }
  private fun showLocalLayers(){
   if(loading||candidateImporting||exportBusy||selected!="imported"||viewer.asset==null){Toast.makeText(this,"请先加载本地模型工程",Toast.LENGTH_SHORT).show();return}
   if(localLayers.isEmpty()){status.text="未识别可编辑材质层";return}
@@ -1631,6 +1685,9 @@ class MainActivity : Activity() {
    })})
   }
   bar("曝光",exp,.55f,1.7f){exp=it};bar("主光",keyPower,0f,2f){keyPower=it};bar("环境光",ambientPower,0f,2f){ambientPower=it}
+  bar("原生材质粗糙度",rough,.65f,1.6f){rough=it;applyLocalNativeTuning()}
+  bar("原生法线强度",normal,0f,1f){normal=it;applyLocalNativeTuning()}
+  bar("原生反射强度（支持的材质）",reflectPower,0f,2f){reflectPower=it;applyLocalNativeTuning()}
   bar("皮肤柔化",skinSoftness,0f,1f){skinSoftness=it;applySkinDetail()};bar("毛孔细节",poreStrength,0f,1f){poreStrength=it;applySkinDetail()}
   android.app.AlertDialog.Builder(this).setTitle("当前模型 · 渲染参数").setView(ScrollView(this).apply{addView(panel)}).setPositiveButton("保存"){_,_->saveLocalProject();syncLocalUi()}.setNegativeButton("关闭"){_,_->saveLocalProject();syncLocalUi()}.show()
  }
@@ -2062,10 +2119,10 @@ class MainActivity : Activity() {
    "旧皮肤 Subsurface 已移除，替换为保真 lit PBR；四套候选材质仍须逐项真机验证。虹膜候选面仅 69 个，眼球尚未独立重建。\n"+
    "标准 PNG 共用实时光影配置；离屏抗锯齿与超大尺寸 AO 仍有区别。\n"+
    "16-bit PNG 使用独立线性浮点回读及色调映射，实际精度依赖 GPU。\n\n"+modelAudit
-  android.app.AlertDialog.Builder(this).setTitle("渲染诊断 · V8.7").setMessage(report)
+  android.app.AlertDialog.Builder(this).setTitle("渲染诊断 · V8.8").setMessage(report)
    .setNegativeButton("关闭",null).setPositiveButton("复制报告"){_,_->
     val cm=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-    cm.setPrimaryClip(android.content.ClipData.newPlainText("Starling V8.7",report))
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("Starling V8.8",report))
     Toast.makeText(this,"诊断报告已复制",Toast.LENGTH_SHORT).show()
    }.show()
  }
@@ -2073,7 +2130,7 @@ class MainActivity : Activity() {
   if(exportBusy||loading){Toast.makeText(this,"请先完成当前操作",Toast.LENGTH_SHORT).show();return}
   if(selected=="imported"||candidateMode!=0){
    cinematic=true;qualityLevel=2.0;flat=false;detailAA=false;exp=1.04f;keyPower=1f;ambientPower=1f;lightProfile=4;syncDetailAA();applyStudioLook()
-   if(selected=="imported"){syncLocalUi();saveLocalProject()}else js("window.studioMaximum&&studioMaximum();studioModel("+JSONObject.quote(selected)+")")
+   if(selected=="imported"){applyLocalNativeTuning();syncLocalUi();saveLocalProject()}else js("window.studioMaximum&&studioMaximum();studioModel("+JSONObject.quote(selected)+")")
    status.text="当前模型最高画质 · 保留已设置材质效果";return
   }
   val reload=candidateMode!=0||sourceBaseline||!regionModel||selected!="full"||!cinematic||!refineAtlas||diagnostic
@@ -3557,7 +3614,7 @@ const uvButton=document.createElement('button');uvButton.style.margin='4px';uvBu
 const uvAutoButton=document.createElement('button');uvAutoButton.textContent='自动 UV 一致性检测';uvAutoButton.style.margin='4px';uvAutoButton.disabled=true;uvAutoButton.onclick=()=>send('uvAuto');$('check').insertAdjacentElement('afterend',uvAutoButton);
 const diag=document.createElement('button');diag.textContent='纹理诊断';diag.style.margin='4px';diag.onclick=()=>send('diagnose');$('check').insertAdjacentElement('afterend',diag);
 
-/* V8.7: reorganize original DOM nodes, preserving IDs, listeners and runtime state. */
+/* V8.8: reorganize original DOM nodes, preserving IDs, listeners and runtime state. */
 function organizeWorkbench(){
  const panel=$('panel'),footer=document.querySelector('footer'),header=document.querySelector('header');
  const style=document.createElement('style');style.textContent=`
