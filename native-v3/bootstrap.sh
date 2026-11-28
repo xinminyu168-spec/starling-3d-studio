@@ -2183,17 +2183,19 @@ import java.security.MessageDigest
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.util.zip.ZipInputStream
+import com.starling.intro.*
 import org.json.JSONObject
 
 // Opt-in offline asset updates. No network location or executable content.
 object SignedAssets {
- private const val MAX=150_000_000L
  private const val CERT="065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba"
- private const val SOURCE="97c80d3a7f5b8e6412687ab30574fa4efdb5cd4db0a3115356de426ae411e379"
  data class Spec(val id:Int,val size:Long,val hash:String)
  private fun dir(c:Context)=File(c.filesDir,"studio-candidates")
  private fun model(c:Context,id:Int)=File(dir(c),"candidate-"+id+".glb")
  private fun meta(c:Context,id:Int)=File(dir(c),"candidate-"+id+".signed.json")
+ private fun introDir(c:Context)=File(c.filesDir,"studio-intro")
+ private fun shardModel(c:Context,ch:String)=File(introDir(c),"shards-"+ch+".glb")
+ private fun shardMeta(c:Context,ch:String)=File(introDir(c),"shards-"+ch+".signed.json")
  private fun hex(b:ByteArray)=b.joinToString(""){"%02x".format(it)}
  private fun digest(f:File):String{
   val md=MessageDigest.getInstance("SHA-256")
@@ -2206,7 +2208,7 @@ object SignedAssets {
   return out.toByteArray()
  }
  @Suppress("DEPRECATION")
- private fun verified(c:Context,raw:ByteArray):Spec{
+ private fun verified(c:Context,raw:ByteArray):AssetSpec{
   require(raw.size<=32768)
   val env=JSONObject(String(raw,Charsets.UTF_8))
   val payload=Base64.decode(env.getString("payload"),Base64.NO_WRAP)
@@ -2219,17 +2221,20 @@ object SignedAssets {
   val pub=CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()).publicKey
   require(Signature.getInstance("SHA256withRSA").apply{initVerify(pub);update(payload)}.verify(sig)){"资产签名无效"}
   val j=JSONObject(String(payload,Charsets.UTF_8))
-  require(j.getInt("schema")==1&&j.getString("package")=="com.xs.character.viewer"&&j.getString("sourceSha256")==SOURCE&&j.getString("profile")=="semantic8"){"资产协议不匹配"}
   val v=if(android.os.Build.VERSION.SDK_INT>=28)pkg.longVersionCode else pkg.versionCode.toLong()
-  require(j.getInt("minAppVersion") in 82..v.toInt()){"需要更新 APP"}
-  val id=j.getInt("id");val size=j.getLong("size");val hash=j.getString("sha256")
-  require(id in 5..999999&&size in 20L..MAX&&hash.matches(Regex("[0-9a-f]{64}"))){"资产参数不合法"}
-  return Spec(id,size,hash)
+  return ManifestRules.check(PayloadFields(j.getInt("schema"),j.getString("package"),j.getString("profile"),j.getInt("minAppVersion"),j.getInt("id"),j.getLong("size"),j.getString("sha256"),j.getString("sourceSha256"),if(j.has("characterId"))j.getString("characterId") else null),v)
  }
  fun read(c:Context,id:Int):Spec{
   require(id in 5..999999)
-  return verified(c,meta(c,id).inputStream().use{small(it,32768)}).also{require(it.id==id)}
+  val a=verified(c,meta(c,id).inputStream().use{small(it,32768)})
+  require(a.profile=="semantic8"&&a.id==id)
+  return Spec(a.id,a.size,a.sha256)
  }
+ fun introShards(c:Context,characterId:String):File?=runCatching{
+  val a=verified(c,shardMeta(c,characterId).inputStream().use{small(it,32768)})
+  val f=shardModel(c,characterId)
+  f.takeIf{a.profile=="shards1"&&a.characterId==characterId&&it.length()==a.size&&digest(it)==a.sha256}
+ }.getOrNull()
  fun ids(c:Context):List<Int> =(dir(c).listFiles()?:emptyArray<File>()).mapNotNull{f->
   Regex("candidate-([0-9]+)\\.signed\\.json").matchEntire(f.name)?.groupValues?.get(1)?.toIntOrNull()
  }.filter{id->runCatching{val s=read(c,id);model(c,id).length()==s.size}.getOrDefault(false)}.sorted()
@@ -2245,18 +2250,22 @@ object SignedAssets {
     val spec=verified(c,raw)
     z.closeEntry()
     require(d.usableSpace>spec.size+10_000_000L){"空间不足"}
-    val dst=model(c,spec.id);val mdst=meta(c,spec.id)
-    require(!mdst.exists()||read(c,spec.id)==spec){"资产编号已占用，请使用新编号"}
+    val shard=spec.profile=="shards1"
+    val dst=if(shard)shardModel(c,spec.characterId!!) else model(c,spec.id)
+    val mdst=if(shard)shardMeta(c,spec.characterId!!) else meta(c,spec.id)
+    dst.parentFile!!.mkdirs()
+    if(!shard)require(!mdst.exists()||read(c,spec.id).let{it.id==spec.id&&it.size==spec.size&&it.hash==spec.sha256}){"资产编号已占用，请使用新编号"}
     val second=z.nextEntry?:error("缺少模型")
     require(second.name=="model.glb"&&!second.isDirectory){"资产包条目错误"}
     val md=MessageDigest.getInstance("SHA-256");var total=0L
     staged.outputStream().use{out->val b=ByteArray(65536);while(true){val n=z.read(b);if(n<0)break;total+=n;require(total<=spec.size){"模型长度超限"};md.update(b,0,n);out.write(b,0,n)};out.fd.sync()}
-    require(total==spec.size&&hex(md.digest())==spec.hash){"模型哈希不匹配"}
+    require(total==spec.size&&hex(md.digest())==spec.sha256){"模型哈希不匹配"}
     z.closeEntry();require(z.nextEntry==null){"不允许额外条目"}
     java.io.RandomAccessFile(staged,"r").use{f->require(Integer.reverseBytes(f.readInt())==0x46546c67&&Integer.reverseBytes(f.readInt())==2&&Integer.reverseBytes(f.readInt()).toLong()==total){"无效 GLB"}}
-    if(dst.exists()){require(dst.length()==spec.size&&digest(dst)==spec.hash){"模型编号冲突"}}
+    if(shard)android.system.Os.rename(staged.absolutePath,dst.absolutePath)
+    else if(dst.exists()){require(dst.length()==spec.size&&digest(dst)==spec.sha256){"模型编号冲突"}}
     else android.system.Os.rename(staged.absolutePath,dst.absolutePath)
-    if(!mdst.exists()){
+    if(shard||!mdst.exists()){
      descriptor.outputStream().use{it.write(raw);it.fd.sync()}
      android.system.Os.rename(descriptor.absolutePath,mdst.absolutePath)
     }
