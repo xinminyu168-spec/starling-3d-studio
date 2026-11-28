@@ -1198,7 +1198,7 @@ class MainActivity : Activity() {
     },LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(2,2,2,2)})
    }
    val files=row()
-   action(files,"导入模型",true){Controls().send("modelImport","{}")}
+   action(files,"导入模型/工程",true){Controls().send("modelImport","{}")}
    action(files,"导出模型",true){beginModelExport()}
    action(files,"模型库"){showModelLibrary()}
    action(files,"设置"){showStandaloneSettings()}
@@ -2766,24 +2766,42 @@ class MainActivity : Activity() {
     }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="工程导出失败（目标可能不完整）："+e.message}}
    }.start();return
   }
-  if(requestCode==86){
+  if(requestCode==86||requestCode==7){
    modelPickerOpen=false
    val uri=data?.data
    if(resultCode!=RESULT_OK||uri==null||candidateImporting||loading||exportBusy)return
-   candidateImporting=true;status.text="正在校验工程 ZIP"
+   candidateImporting=true;status.text="正在识别并校验模型或工程"
    Thread{
     try{
-     val project=contentResolver.openInputStream(uri)!!.use{ProjectArchive.read(this,it)}
-     runOnUiThread{
-      candidateImporting=false
-      if(isDestroyed||isFinishing)return@runOnUiThread
-      if(projectPrefs.contains("project-"+project.file.name)){
-       android.app.AlertDialog.Builder(this).setTitle("恢复已存在的模型工程？")
-        .setMessage("源模型已在本地。确认后用备份中的渲染设置替换这个模型的当前设置；不会覆盖模型文件。")
-        .setNegativeButton("保留当前设置",null).setPositiveButton("恢复备份"){_,_->if(!loading&&!candidateImporting&&!exportBusy)activateProject(project)}.show()
-      }else activateProject(project)
+     val name=runCatching{contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}}.getOrNull()?.replace(Regex("[^\\p{L}\\p{N}._ -]"),"_")?.take(96)?.let{if(it.endsWith(".glb",true))it else it+".glb"}?:"model.glb"
+     contentResolver.openInputStream(uri)!!.buffered().use{input->
+      val head=ByteArray(4);input.mark(4);var n=0
+      while(n<4){val k=input.read(head,n,4-n);if(k<0)break;n+=k}
+      input.reset()
+      require(n==4){"文件为空或不完整"}
+      when{
+       head.contentEquals(byteArrayOf(0x50,0x4b,0x03,0x04))->{
+        val project=ProjectArchive.read(this,input)
+        runOnUiThread{
+         candidateImporting=false
+         if(isDestroyed||isFinishing)return@runOnUiThread
+         if(projectPrefs.contains("project-"+project.file.name)){
+          android.app.AlertDialog.Builder(this).setTitle("恢复已存在的模型工程？")
+           .setMessage("可保留当前设置并打开模型，或恢复工程备份。不会覆盖模型文件。")
+           .setNegativeButton("保留当前设置"){_,_->if(!loading&&!candidateImporting&&!exportBusy)openLibraryModel(project.file)}
+           .setPositiveButton("恢复备份"){_,_->if(!loading&&!candidateImporting&&!exportBusy)activateProject(project)}.show()
+         }else activateProject(project)
+        }
+       }
+       head.contentEquals(byteArrayOf(0x67,0x6c,0x54,0x46))->{
+        val f=ModelFiles.install(this,input)
+        prefs.edit().putString("model-name-"+f.name,name).apply()
+        runOnUiThread{candidateImporting=false;if(!isDestroyed&&!isFinishing){if(!openImportedNow(f))returnToBuiltIn()}}
+       }
+       else->error("不支持的文件格式：请选择 GLB 模型或 .starling.zip 工程")
+      }
      }
-    }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="工程导入失败："+e.message}}
+    }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="导入失败："+e.message}}
    }.start();return
   }
   if(requestCode==85){
@@ -2854,20 +2872,7 @@ class MainActivity : Activity() {
    }.start()
    return
   }
-  if(requestCode!=7)return
-  modelPickerOpen=false
-  val uri=data?.data
-  if(resultCode!=RESULT_OK||uri==null||candidateImporting||loading||exportBusy)return
-  candidateImporting=true;status.text="正在读取并校验 GLB"
-  Thread{
-   try{
-    val name=runCatching{contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}}.getOrNull()?.replace(Regex("[^\\p{L}\\p{N}._ -]"),"_")?.take(96)?.let{if(it.endsWith(".glb",true))it else it+".glb"}?:"model.glb"
-    val f=contentResolver.openInputStream(uri)!!.use{ModelFiles.install(this,it)}
-    android.util.Log.i("StarlingModel","local model verified; bytes="+f.length())
-    prefs.edit().putString("model-name-"+f.name,name).apply()
-    runOnUiThread{candidateImporting=false;if(!isDestroyed&&!isFinishing){if(!openImportedNow(f))returnToBuiltIn()}}
-   }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="导入失败："+e.message}}
-  }.start()
+
  }
  private fun sync(approved:String?=null,manual:Boolean=false) {
   if(manual)status.text="保真恢复版：资源更新暂缓，程序更新正常"
