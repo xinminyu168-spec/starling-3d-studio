@@ -143,7 +143,7 @@ class MainActivity : Activity() {
  private val skinBindings=mutableListOf<SkinBinding>()
  private data class Atlas(val parameter:String,val image:ByteArray,val srgb:Boolean)
  private var pendingAtlas=listOf<Atlas>()
- private fun clearExplicit(){for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
+ private fun clearExplicit(){hiddenInstance?.let{viewer.engine.destroyMaterialInstance(it)};hiddenInstance=null;for(mi in activeLayerShaders.values)viewer.engine.destroyMaterialInstance(mi);activeLayerShaders.clear();activeLayerEffects.clear();localLayers.clear();layerTextures.clear();layerTexturePixels=0;irisBoundSlots=0;irisMaterials.clear();irisStrength=1f;uvProbeBindings.clear();uvProbeInstance?.let{viewer.engine.destroyMaterialInstance(it)};uvProbeInstance=null;shellBindings.clear();shellInstance?.let{viewer.engine.destroyMaterialInstance(it)};shellInstance=null;clothBindings.clear();clothInstance?.let{viewer.engine.destroyMaterialInstance(it)};clothInstance=null;hairBindings.clear();hairInstance?.let{viewer.engine.destroyMaterialInstance(it)};hairInstance=null;skinMaterials.clear();skinBindings.clear();sssInstance?.let{viewer.engine.destroyMaterialInstance(it)};sssInstance=null;boundAtlas.clear();for(t in explicitTextures)viewer.engine.destroyTexture(t);explicitTextures.clear();pendingAtlas=emptyList()}
  // The shared atlas has no semantic material ID. Only refine conservative
  // colour/roughness candidates; do not relabel arbitrary regions as skin/cloth.
  private fun decodedAtlas(a:Atlas,mutable:Boolean=false):android.graphics.Bitmap{
@@ -751,6 +751,7 @@ class MainActivity : Activity() {
     buildLocalLayers()
     val failed=mutableListOf<String>()
     for((id,effect) in layerEffects.toMap())localLayers.find{it.id==id}?.let{layer->runCatching{applyLocalLayer(layer,effect)}.onFailure{failed.add(layer.label+"："+it.message)}}
+    for(layer in localLayers)if(layer.id in hiddenLayers)runCatching{refreshLayerVisibility(layer)}.onFailure{failed.add(layer.label+" 显隐："+it.message)}
     if(failed.isNotEmpty())modelAudit+="\n工程效果未恢复："+failed.joinToString("；")
    }
    applyStudioLook()
@@ -776,6 +777,10 @@ class MainActivity : Activity() {
  private data class ModelLayer(val id:Int,val label:String,val definition:JSONObject,val bindings:List<SkinBinding>)
  private val localLayers=mutableListOf<ModelLayer>()
  private val layerEffects=linkedMapOf<Int,String>()
+ private val hiddenLayers=mutableSetOf<Int>()
+ private val layerStrengths=mutableMapOf<Int,Float>()
+ private var hiddenShader:Material?=null
+ private var hiddenInstance:MaterialInstance?=null
  private val activeLayerShaders=mutableMapOf<Int,MaterialInstance>()
  private val activeLayerEffects=mutableMapOf<Int,String>()
  private val layerTextures=mutableMapOf<String,Texture>()
@@ -1225,6 +1230,8 @@ class MainActivity : Activity() {
   .put("flat",flat).put("cinematic",cinematic).put("quality",qualityLevel).put("lightProfile",lightProfile).put("detailAA",detailAA).put("lensZoom",lensZoom)
   .put("yaw",(yaw%360f).toDouble()).put("pitch",pitch.toDouble()).put("zoom",zoom.toDouble()).put("x",panX.toDouble()).put("y",panY.toDouble())
   .put("effects",JSONObject().also{j->for((id,effect) in layerEffects)j.put(id.toString(),effect)})
+  .put("hiddenLayers",org.json.JSONArray(hiddenLayers.sorted()))
+  .put("layerStrengths",JSONObject().also{j->for((id,value) in layerStrengths)j.put(id.toString(),value.toDouble())})
  private fun saveLocalProject(){
   val f=importedFile?:return
   if(selected!="imported"||loadedModelFile!=f||loading||viewer.asset==null||exportBusy)return
@@ -1232,8 +1239,10 @@ class MainActivity : Activity() {
  }
  private fun restoreLocalProject(f:File){
   val saved=projectPrefs.getString("project-"+f.name,null)
-  val j=runCatching{JSONObject(saved?:localState().put("effects",JSONObject()).toString())}.getOrDefault(JSONObject())
+  val j=runCatching{JSONObject(saved?:localState().put("effects",JSONObject()).put("hiddenLayers",org.json.JSONArray()).put("layerStrengths",JSONObject()).toString())}.getOrDefault(JSONObject())
   restoreLook(j)
+  hiddenLayers.clear();j.optJSONArray("hiddenLayers")?.let{a->for(i in 0 until a.length()){val id=a.optInt(i,-1);if(id in 0..2047)hiddenLayers.add(id)}}
+  layerStrengths.clear();j.optJSONObject("layerStrengths")?.let{o->for(k in o.keys()){val id=k.toIntOrNull()?:continue;val v=o.optDouble(k,.5).toFloat();if(id in 0..2047&&v.isFinite())layerStrengths[id]=v.coerceIn(0f,1f)}}
   layerEffects.clear();j.optJSONObject("effects")?.let{effects->for(key in effects.keys()){val id=key.toIntOrNull()?:continue;val effect=effects.optString(key);if(id>=0&&effect in listOf("skin","hair","cloth","shell","eye","metal"))layerEffects[id]=effect}}
  }
  private fun restoreLook(j:JSONObject){
@@ -1249,7 +1258,7 @@ class MainActivity : Activity() {
   saveLocalProject()
   projectPrefs.edit().remove("lastModel").apply()
   projectPrefs.getString("builtInLook",null)?.let{runCatching{restoreLook(JSONObject(it))}}
-  layerEffects.clear()
+  layerEffects.clear();hiddenLayers.clear();layerStrengths.clear()
  }
  private fun syncLocalUi(){js("window.studioLocalState&&studioLocalState("+localState()+")")}
  private fun resumeLocalProject():Boolean{
@@ -1365,16 +1374,29 @@ class MainActivity : Activity() {
   com.google.android.filament.android.TextureHelper.setBitmap(viewer.engine,tex,0,bmp,android.os.Handler(mainLooper),Runnable{bmp.recycle()})
   tex.generateMipmaps(viewer.engine);return tex
  }
+ private fun refreshLayerVisibility(layer:ModelLayer){
+  val mi=if(layer.id in hiddenLayers)hiddenInstance?:run{val mat=hiddenShader?:localShader(R.raw.studio_hidden).also{hiddenShader=it};mat.createInstance("Studio_hidden").also{hiddenInstance=it}}else activeLayerShaders[layer.id]
+  val rm=viewer.engine.renderableManager
+  for(binding in layer.bindings){val ri=rm.getInstance(binding.entity);if(ri!=0)rm.setMaterialInstanceAt(ri,binding.primitive,mi?:binding.original)}
+ }
+ private fun layerStrength(id:Int)=layerStrengths[id]?:.5f
+ private fun updateLayerStrength(layer:ModelLayer){
+  val effect=activeLayerEffects[layer.id]?:return;val t=layerStrength(layer.id)
+  if(effect=="eye"||effect=="metal"){
+   val p=layer.definition.optJSONObject("pbrMetallicRoughness")?:JSONObject();val m=p.optDouble("metallicFactor",1.0).toFloat();val r=p.optDouble("roughnessFactor",1.0).toFloat()
+   for(binding in layer.bindings){binding.original.setParameter("metallicFactor",m+((if(effect=="eye")0f else 1f)-m)*t);binding.original.setParameter("roughnessFactor",r+((if(effect=="eye").24f else .28f)-r)*t)}
+  }else activeLayerShaders[layer.id]?.let{mi->when(effect){"skin"->{mi.setParameter("microDetail",t);mi.setParameter("opticalDetail",t)};"hair"->{mi.setParameter("strength",t);mi.setParameter("opticalDetail",t)};"cloth","shell"->{mi.setParameter("strength",t);mi.setParameter("detailStrength",t)}}}
+ }
  private fun applyLocalLayer(layer:ModelLayer,effect:String){
   resetLocalLayer(layer)
-  if(effect=="original")return
+  if(effect=="original"){refreshLayerVisibility(layer);return}
   val rm=viewer.engine.renderableManager
   if(effect=="eye"||effect=="metal"){
    require(layer.bindings.all{it.original.material.hasParameter("metallicFactor")&&it.original.material.hasParameter("roughnessFactor")}){"该材质不支持原生金属度/粗糙度参数"}
    for(binding in layer.bindings){
     binding.original.setParameter("metallicFactor",if(effect=="eye")0f else 1f)
     binding.original.setParameter("roughnessFactor",if(effect=="eye").24f else .28f)
-   };activeLayerEffects[layer.id]=effect;return
+   };activeLayerEffects[layer.id]=effect;updateLayerStrength(layer);refreshLayerVisibility(layer);return
   }
   val def=layer.definition;val p=def.optJSONObject("pbrMetallicRoughness")?:JSONObject()
   require(def.optString("alphaMode","OPAQUE")=="OPAQUE"&&!def.has("extensions")&&!def.has("emissiveTexture")&&!def.has("occlusionTexture")&&
@@ -1402,10 +1424,10 @@ class MainActivity : Activity() {
     "cloth","shell"->{mi.setParameter("strength",.55f);mi.setParameter("detailStrength",.5f)}
    }
    for(binding in layer.bindings)rm.setMaterialInstanceAt(rm.getInstance(binding.entity),binding.primitive,mi)
-   activeLayerShaders[layer.id]=mi;activeLayerEffects[layer.id]=effect
+   activeLayerShaders[layer.id]=mi;activeLayerEffects[layer.id]=effect;updateLayerStrength(layer);refreshLayerVisibility(layer)
   }catch(e:Exception){
    for(binding in layer.bindings)rm.setMaterialInstanceAt(rm.getInstance(binding.entity),binding.primitive,binding.original)
-   viewer.engine.destroyMaterialInstance(mi);throw e
+   activeLayerShaders.remove(layer.id);activeLayerEffects.remove(layer.id);viewer.engine.destroyMaterialInstance(mi);throw e
   }
  }
  private fun localShader(id:Int):Material{
@@ -1417,8 +1439,40 @@ class MainActivity : Activity() {
   if(loading||candidateImporting||exportBusy||selected!="imported"||viewer.asset==null){Toast.makeText(this,"请先加载本地模型工程",Toast.LENGTH_SHORT).show();return}
   if(localLayers.isEmpty()){status.text="未识别可编辑材质层";return}
   val layers=localLayers.toList()
-  val labels=layers.map{layer->(layer.id+1).toString()+" · "+layer.label+" · "+effectLabel(activeLayerEffects[layer.id]?:"original")+(if(layerEffects.containsKey(layer.id)&&activeLayerEffects[layer.id]!=layerEffects[layer.id])"（预设未恢复）" else "")+" · "+layer.bindings.size+" 图元"}.toTypedArray()
-  android.app.AlertDialog.Builder(this).setTitle("模型材质层 · "+layers.size).setItems(labels){_,i->chooseLocalEffect(layers[i])}.setNegativeButton("关闭",null).show()
+  val labels=layers.map{layer->(if(layer.id in hiddenLayers)"[隐藏] " else "[显示] ")+(layer.id+1)+" · "+layer.label+" · "+effectLabel(activeLayerEffects[layer.id]?:"original")+(if(activeLayerEffects.containsKey(layer.id))" "+(layerStrength(layer.id)*100).toInt()+"%" else "")+(if(layerEffects.containsKey(layer.id)&&activeLayerEffects[layer.id]!=layerEffects[layer.id])"（预设未恢复）" else "")}.toTypedArray()
+  android.app.AlertDialog.Builder(this).setTitle("模型材质层 · "+layers.size).setItems(labels){_,i->showLayerActions(layers[i])}.setNegativeButton("关闭",null).show()
+ }
+ private fun showLayerActions(layer:ModelLayer){
+  if(!localLayers.contains(layer)||selected!="imported"||loading||candidateImporting||exportBusy)return
+  val actions=arrayOf(if(layer.id in hiddenLayers)"显示本层" else "隐藏本层","仅显示本层（隔离）","显示所有材质层","选择材质效果","调节效果强度","返回原始材质")
+  android.app.AlertDialog.Builder(this).setTitle(layer.label).setItems(actions){_,i->
+   if(!localLayers.contains(layer)||selected!="imported"||loading||candidateImporting||exportBusy)return@setItems
+   try{
+    when(i){
+     0->{if(!hiddenLayers.remove(layer.id))hiddenLayers.add(layer.id);refreshLayerVisibility(layer)}
+     1->{hiddenLayers.clear();hiddenLayers.addAll(localLayers.filter{it.id!=layer.id}.map{it.id});localLayers.forEach{refreshLayerVisibility(it)}}
+     2->{hiddenLayers.clear();localLayers.forEach{refreshLayerVisibility(it)}}
+     3->{chooseLocalEffect(layer);return@setItems}
+     4->{showLayerStrength(layer);return@setItems}
+     5->{applyLocalLayer(layer,"original");layerEffects.remove(layer.id)}
+    }
+    saveLocalProject();status.text="材质层已更新并保存"
+   }catch(e:Exception){status.text="材质层操作失败："+e.message;Toast.makeText(this,status.text,Toast.LENGTH_LONG).show()}
+  }.setNegativeButton("关闭",null).show()
+ }
+ private fun showLayerStrength(layer:ModelLayer){
+  if(!activeLayerEffects.containsKey(layer.id)){Toast.makeText(this,"请先为本层选择材质效果",Toast.LENGTH_SHORT).show();return}
+  val old=layerStrength(layer.id)
+  val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8)}
+  val label=TextView(this);panel.addView(label);label.text="效果强度 "+(old*100).toInt()+"%"
+  val slider=SeekBar(this).apply{max=100;progress=(old*100).toInt()};panel.addView(slider)
+  slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+   override fun onProgressChanged(s:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser&&localLayers.contains(layer)){layerStrengths[layer.id]=progress/100f;label.text="效果强度 "+progress+"%";updateLayerStrength(layer)}}
+   override fun onStartTrackingTouch(s:SeekBar?){}
+   override fun onStopTrackingTouch(s:SeekBar?){}
+  })
+  fun restore(){if(localLayers.contains(layer)){layerStrengths[layer.id]=old;updateLayerStrength(layer)}}
+  android.app.AlertDialog.Builder(this).setTitle(layer.label+" · 效果强度").setView(panel).setPositiveButton("保存"){_,_->saveLocalProject()}.setNegativeButton("取消"){_,_->restore()}.setOnCancelListener{restore()}.show()
  }
  private fun chooseLocalEffect(layer:ModelLayer){
   val options=listOf("original","skin","hair","cloth","shell","eye","metal")
@@ -2778,7 +2832,10 @@ object ProjectArchive {
     effects.put(key,value)
    }
   }
-  return result.put("effects",effects)
+  val hidden=org.json.JSONArray();val seen=mutableSetOf<Int>()
+  state.optJSONArray("hiddenLayers")?.let{a->require(a.length()<=2048);for(i in 0 until a.length()){val id=a.getInt(i);require(id in 0..2047&&seen.add(id)){"隐藏材质编号非法"};hidden.put(id)}}
+  val strengths=JSONObject();state.optJSONObject("layerStrengths")?.let{o->require(o.length()<=2048);for(key in o.keys()){require(key.toIntOrNull()?.let{it in 0..2047&&it.toString()==key}==true);val v=o.getDouble(key);require(v.isFinite()&&v in 0.0..1.0){"强度超限"};strengths.put(key,v)}}
+  return result.put("effects",effects).put("hiddenLayers",hidden).put("layerStrengths",strengths)
  }
  fun write(snapshot:Snapshot,output:OutputStream){
   val file=snapshot.file;ModelFiles.verify(file)
@@ -3342,5 +3399,24 @@ MAT
  done
  "$matc" -p mobile -a opengl -o app/src/main/res/raw/studio_uv_probe.filamat "$tmp/studio_uv_probe.mat"
  test -s app/src/main/res/raw/studio_uv_probe.filamat
+ cat > "$tmp/studio_hidden.mat" <<'MAT'
+material {
+    name : Studio_hidden,
+    shadingModel : unlit,
+    blending : masked,
+    maskThreshold : 0.5,
+    doubleSided : true,
+    colorWrite : false,
+    depthWrite : false
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(0.0);
+    }
+}
+MAT
+ "$matc" -p mobile -a opengl -o app/src/main/res/raw/studio_hidden.filamat "$tmp/studio_hidden.mat"
+ test -s app/src/main/res/raw/studio_hidden.filamat
  rm -rf "$tmp"
 fi
