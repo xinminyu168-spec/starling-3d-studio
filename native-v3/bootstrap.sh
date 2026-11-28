@@ -917,7 +917,7 @@ class MainActivity : Activity() {
  private val introPrefs by lazy { getSharedPreferences("intro",0) }
  private val debuggable get()=(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0
  private fun startIntro(shards:File?,warm:Boolean){
-  if(intro!=null||shards==null)return
+  if(intro!=null||shards==null||!active)return // startup crossed a pause: skip rather than play on resume
   val am=getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
   val mem=android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mem)
   val scale=android.provider.Settings.Global.getFloat(contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)
@@ -1998,6 +1998,7 @@ class MainActivity : Activity() {
   if(manual)status.text="保真恢复版：资源更新暂缓，程序更新正常"
  }
  override fun onResume() { super.onResume(); active=true; frames.postFrameCallback(ticker); if(initialized){if(!pausedResources)sync();appUpdates.start()} }
+ override fun onDestroy() { intro?.abort(); super.onDestroy() }
  override fun onPause() { intro?.abort(); active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
 }
 EOF
@@ -2438,6 +2439,7 @@ class ShatterIntro(
  private var lastSec=0f
  private var readyAt:Float?=null
  private var lastBloom=-1f
+ private var lastFog=-1f
  private var savedBloom:View.BloomOptions?=null
  private var savedFog:View.FogOptions?=null
  private var buffer:ByteBuffer?=null
@@ -2484,18 +2486,20 @@ class ShatterIntro(
 
  private fun step(t:Long){
   resources?.asyncUpdateLoad()
-  if(firstTick==0L)firstTick=t
+  // The forward timeline starts at the first tick, so its hard cap and void limit include the texture wait.
+  if(firstTick==0L){firstTick=t;clock=t}
   val since=(t-firstTick)/1e9f
   if(!shown){
-   if((resources?.asyncGetLoadProgress()?:0f)<.9999f){
-    // Waiting for shard textures: pose everything at the opening state; shards stay out of the scene.
-    if(since>6f)finish() else applyState(if(reverse)timeline.reversed(0f) else timeline.stateAt(0f,null),since)
+   if((resources?.asyncGetLoadProgress()?:0f)>=.9999f){
+    // Shards join the scene once textured (during VOID); a reverse starts its clock only then.
+    buffer=null
+    viewer.scene.addEntities(shardEntities)
+    if(reverse){viewer.view.setVisibleLayers(0x3,LAYER);clock=t}
+    shown=true
+   }else if(reverse){
+    if(since>6f)finish() else applyState(timeline.reversed(0f),since)
     return
    }
-   buffer=null
-   viewer.scene.addEntities(shardEntities)
-   if(reverse)viewer.view.setVisibleLayers(0x3,LAYER)
-   shown=true;clock=t
   }
   if(reverse){
    val s=timeline.reversed((t-clock)/1e9f)
@@ -2507,6 +2511,8 @@ class ShatterIntro(
   val sec=(t-clock)/1e9f
   lastSec=sec
   val s=timeline.stateAt(sec,readyAt)
+  // Never gather untextured shards: leaving VOID without them ends the intro on the real model.
+  if(!shown&&s.phase!=Phase.VOID){finish();return}
   if(s.swapNow&&!swapped){
    swapped=true
    viewer.scene.removeEntities(shardEntities)
@@ -2555,7 +2561,8 @@ class ShatterIntro(
   }finally{tm.commitLocalTransformTransaction()}
   glowInstance?.setParameter("intensity",(.25f+1.5f*s.characterBlend+3f*s.bloom)*fade)
   nebulaInstance?.setParameter("time",since);nebulaInstance?.setParameter("fade",min(1f,since/.6f)*fade)
-  setBloom(s.bloom)
+  // SETTLE ramps bloom and fog to off, so the DONE restore matches the last SETTLE frame.
+  setLook((.15f+.6f*s.bloom)*fade,.08f*fade)
  }
 
  // rest moved toward its void pose by k (0 = rest): translate by k*offset, rotate by k*spin.
@@ -2580,10 +2587,15 @@ class ShatterIntro(
   Matrix.multiplyMM(out,0,a,0,pose(),0)
   return out
  }
- private fun setBloom(v:Float){
-  if(abs(v-lastBloom)<.002f)return
-  lastBloom=v
-  viewer.view.bloomOptions=View.BloomOptions().apply{enabled=true;strength=.15f+.6f*v}
+ private fun setLook(bloom:Float,fog:Float){
+  if(abs(bloom-lastBloom)>=.002f||bloom==0f&&lastBloom!=0f){
+   lastBloom=bloom
+   viewer.view.bloomOptions=View.BloomOptions().apply{enabled=true;strength=bloom}
+  }
+  if(abs(fog-lastFog)>=.0005f||fog==0f&&lastFog!=0f){
+   lastFog=fog
+   viewer.view.fogOptions=View.FogOptions().apply{enabled=true;density=fog;color=floatArrayOf(.04f,.11f,.23f)}
+  }
  }
 
  private fun build(){
@@ -2616,8 +2628,7 @@ class ShatterIntro(
   for(e in shardEntities){val ri=rm.getInstance(e);if(ri!=0)rm.setLayerMask(ri,0xff,LAYER)}
   buildStage();buildGlow();buildNebula()
   if(!reverse)view.setVisibleLayers(0x3,LAYER)
-  view.fogOptions=View.FogOptions().apply{enabled=true;density=.08f;color=floatArrayOf(.04f,.11f,.23f)}
-  setBloom(0f)
+  setLook(.15f,.08f)
  }
  private fun entity():Int=EntityManager.get().create().also{owned.add(it)}
  private fun child(parent:Int):Int{val e=entity();tm.create(e);tm.setParent(tm.getInstance(e),tm.getInstance(parent));return e}
