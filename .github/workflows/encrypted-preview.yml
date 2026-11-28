@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful native Android build run ID from preview branch
+        description: Successful native Android build run ID from main or preview branch
         required: true
         type: string
       expected_sha:
@@ -67,7 +67,7 @@ jobs:
           set -euo pipefail
           [[ "$RUN_ID" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/build.json"
-          jq -e --arg repo "$GITHUB_REPOSITORY" '.conclusion=="success" and (.head_branch | startswith("preview/")) and .head_repository.full_name==$repo and .path==".github/workflows/starling-native.yml"' "$RUNNER_TEMP/build.json" >/dev/null
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.conclusion=="success" and (.head_branch == "main" or (.head_branch | startswith("preview/"))) and .head_repository.full_name==$repo and .path==".github/workflows/starling-native.yml"' "$RUNNER_TEMP/build.json" >/dev/null
           sha="$(jq -er '.head_sha' "$RUNNER_TEMP/build.json")"
           git fetch origin main
           git cat-file -e "$sha^{commit}" || git fetch origin "$sha"
