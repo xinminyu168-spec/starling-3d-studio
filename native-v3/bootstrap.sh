@@ -921,7 +921,7 @@ class MainActivity : Activity() {
   val am=getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
   val mem=android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mem)
   val scale=android.provider.Settings.Global.getFloat(contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)
-  if(!com.starling.intro.IntroGate.shouldPlay(com.starling.intro.DeviceFacts(introPrefs.getBoolean("enabled",true),true,true,mem.totalMem,am.isLowRamDevice,warm,scale)))return
+  if(!com.starling.intro.IntroGate.shouldPlay(com.starling.intro.DeviceFacts(introPrefs.getBoolean("enabled",true),true,true,mem.totalMem,mem.availMem,am.isLowRamDevice,warm,scale)))return
   beginIntro(shards).start()
  }
  private fun beginIntro(shards:File):ShatterIntro{
@@ -2450,6 +2450,8 @@ class ShatterIntro(
  private var shardEntities=IntArray(0)
  private var shardRest=arrayOf<FloatArray>()
  private var shardOrder=FloatArray(0)
+ // Per-shard local units per unit-cube unit, so the void scatter does not depend on the asset's units (cm vs m).
+ private var shardUnit=FloatArray(0)
  private var root=0
  private var feetY=-1f
  private var slabs=listOf<Slab>()
@@ -2530,7 +2532,7 @@ class ShatterIntro(
    tm.setTransform(tm.getInstance(root),rootMatrix(s.cameraT))
    if(!swapped)for(i in shardEntities.indices){
     val b=ShardMotion.localBlend(s.characterBlend,shardOrder[i])
-    tm.setTransform(tm.getInstance(shardEntities[i]),moved(shardRest[i],1f-b,ShardMotion.voidPose(SEED,i,since,SHARD_DRIFT),0f))
+    tm.setTransform(tm.getInstance(shardEntities[i]),moved(shardRest[i],1f-b,ShardMotion.voidPose(SEED,i,since,SHARD_DRIFT*shardUnit[i]),0f))
    }
    for(i in slabs.indices){
     val sl=slabs[i]
@@ -2622,7 +2624,15 @@ class ShatterIntro(
   shardEntities=shardAsset.renderableEntities
   shardRest=Array(shardEntities.size){tm.getTransform(tm.getInstance(shardEntities[it]),FloatArray(16))}
   // order = normalized rest height (feet first); no reliance on glTF extras.
-  val ys=FloatArray(shardEntities.size){tm.getWorldTransform(tm.getInstance(shardEntities[it]),FloatArray(16))[13]}
+  val worlds=Array(shardEntities.size){tm.getWorldTransform(tm.getInstance(shardEntities[it]),FloatArray(16))}
+  // root is still identity here, so world = unit-cube space; parent scale = |world col0| / |local col0|
+  // (covers the 1/s normalization and any node scale inside the asset).
+  shardUnit=FloatArray(worlds.size){i->
+   val w=worlds[i];val l=shardRest[i]
+   val ws=sqrt(w[0]*w[0]+w[1]*w[1]+w[2]*w[2]);val ls=sqrt(l[0]*l[0]+l[1]*l[1]+l[2]*l[2])
+   (ls/ws.coerceAtLeast(1e-8f)).takeIf{it.isFinite()&&it>0f}?:(1f/s)
+  }
+  val ys=FloatArray(worlds.size){worlds[it][13]}
   val lo=ys.minOrNull()?:0f;val span=((ys.maxOrNull()?:1f)-lo).coerceAtLeast(1e-4f)
   shardOrder=FloatArray(ys.size){((ys[it]-lo)/span).coerceIn(0f,1f)}
   for(e in shardEntities){val ri=rm.getInstance(e);if(ri!=0)rm.setLayerMask(ri,0xff,LAYER)}
