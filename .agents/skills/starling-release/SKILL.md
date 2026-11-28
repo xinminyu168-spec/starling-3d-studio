@@ -17,6 +17,11 @@ description: Use for Starling Android builds, signing, updates, CI failures, mer
 - A successful signed APK is not proof of persistent credentials. Check signing-credentials-check.yml successful result; credentials setup is independent of build/version, must be owner-authorized. If missing, follow scripts/configure-permanent-signing.sh; do not repeatedly run doomed builds. Do not infer that secrets were deleted merely because a workflow could not access them.
 - Never put signing credentials into public workflow files, AGENTS.md, skills, base64 text, handoff or public release.
 
+## 并行开发与版本冲突
+- Before merging, re-read current main HEAD and production versionCode. If a parallel branch already published the intended versionCode, never reuse that version or revert its changes. Reconcile on latest main and allocate a higher build number only when the existing pending work is ready for release.
+- A version number is not a feature identity: inspect the actual merged PR/commit and manifest. Build87 opening intro release is distinct from pending Singularity PR #2.
+- Reusable offline signer scripts/prepare-offline-release.py is a fallback only; it still requires owner-authorized original encrypted key unlock. It does not prove persistent Secrets are configured. Follow current release workflow acceptance policy.
+
 ## 发布闭环
 1. Confirm exact source commit, matching main native build, package/version and artifact provenance.
 2. Verify original certificate, APK structure, signature and hash. Verify device test and user approval required by current production workflow. Preserve old user data and original assets.
