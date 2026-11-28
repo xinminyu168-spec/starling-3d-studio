@@ -1,17 +1,15 @@
 name: Starling permanent signed update
 on:
-  workflow_run:
-    workflows: ["Starling native Android"]
-    types: [completed]
-    branches: [main]
-  push:
-    branches: [main]
-    paths: ['updates/permanent-release-request.json']
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful native Android build run ID
+        description: Successful native Android build run ID from main
         required: true
+        type: string
+      confirmation:
+        description: Type PUBLISH to release to all users
+        required: true
+        type: string
 permissions:
   contents: write
   actions: read
@@ -21,11 +19,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == 'PUBLISH'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+      RUN_ID: ${{ inputs.run_id }}
       EXPECTED_CERT: '065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba'
     steps:
       - uses: actions/checkout@v4
@@ -36,9 +34,6 @@ jobs:
         run: |
           set -euo pipefail
           id="$RUN_ID"
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            id="$(jq -er '.runId | numbers' updates/permanent-release-request.json)"
-          fi
           [[ "$id" =~ ^[0-9]+$ ]]
           echo "RUN_ID=$id" >> "$GITHUB_ENV"
       - name: Check persistent signing credentials
