@@ -30,6 +30,27 @@ class GodotEmbeddingTest {
         }
         fail(message+"\n"+shell("logcat -d -t 100"))
     }
+    private fun captureMemory(output:File, stage:String, requirePreview:Boolean) {
+        val packageName=ctx.packageName
+        val mainPid=shell("pidof $packageName").trim().split(Regex("\\s+")).singleOrNull()?.toIntOrNull()
+            ?: throw AssertionError("$stage: main process PID unavailable")
+        val previewPid=shell("pidof $packageName:godot_preview").trim().split(Regex("\\s+")).singleOrNull()?.toIntOrNull()
+        if(requirePreview)assertNotNull("$stage: preview process PID unavailable",previewPid)
+        else assertNull("$stage: preview process must be absent",previewPid)
+        val main=shell("dumpsys meminfo $mainPid")
+        val preview=previewPid?.let{shell("dumpsys meminfo $it")}
+        fun pss(text:String):Long = Regex("TOTAL PSS:\\s*([0-9]+)").find(text)?.groupValues?.get(1)?.toLong()
+            ?: throw AssertionError("$stage: no PSS in meminfo")
+        val mainPss=pss(main)
+        val previewPss=preview?.let(::pss)?:0L
+        File(output,"$stage.txt").writeText(main)
+        if(preview!=null)File(output,"$stage-godot.txt").writeText(preview)
+        File(output,"$stage-summary.json").writeText(org.json.JSONObject()
+            .put("stage",stage).put("mainPid",mainPid).put("previewPid",previewPid?:org.json.JSONObject.NULL)
+            .put("mainPssKiB",mainPss).put("previewPssKiB",previewPss)
+            .put("twoProcessPssKiB",mainPss+previewPss)
+            .put("scope","Android process PSS; excludes unaccounted GPU and other helper processes").toString(2))
+    }
     private fun captureFrame(label:String): Bitmap {
         val deadline=SystemClock.elapsedRealtime()+20_000L
         while(SystemClock.elapsedRealtime()<deadline) {
@@ -87,7 +108,7 @@ class GodotEmbeddingTest {
                 repeat(rounds) { round ->
                     val prefix=if(large)"large" else "small"
                     assertNull("Memory admission denied",GodotPreviewBudget.rejection(ctx,file))
-                    File(output,"$prefix-before-$round.txt").writeText(shell("dumpsys meminfo com.xs.character.viewer"))
+                    captureMemory(output,"$prefix-before-$round",false)
                     shell("logcat -c")
                     scenario.onActivity { activity ->
                         MainActivity::class.java.getDeclaredMethod("openGodotPreview").apply{isAccessible=true}.invoke(activity)
@@ -103,7 +124,7 @@ class GodotEmbeddingTest {
                     SystemClock.sleep(800)
                     val bitmap=captureFrame("$prefix initial frame")
                     File(output,"$prefix-frame-$round.png").outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
-                    File(output,"$prefix-active-$round.txt").writeText(shell("dumpsys meminfo com.xs.character.viewer"))
+                    captureMemory(output,"$prefix-active-$round",true)
                     assertViewportContrast(bitmap,"$prefix initial frame")
                     bitmap.recycle()
                     assertTrue("Touch swipe injection failed",device.swipe(device.displayWidth/4,device.displayHeight/2,device.displayWidth*3/4,device.displayHeight/2,30))
@@ -123,7 +144,7 @@ class GodotEmbeddingTest {
                     waitFor("Original model did not reload after preview"){loaded()}
                     assertEquals(file.name,projects.getString("lastModel",null))
                     assertEquals("Original GLB changed",hash,ModelFiles.digest(file))
-                    File(output,"$prefix-restored-$round.txt").writeText(shell("dumpsys meminfo com.xs.character.viewer"))
+                    captureMemory(output,"$prefix-restored-$round",false)
                 }
             }
         } finally {
