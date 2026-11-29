@@ -24,7 +24,7 @@ class ModelLodTest {
   val m=b.int;require(b.int==0x004e4942);val bin=ByteArray(m);b.get(bin)
   return JSONObject(String(j,Charsets.UTF_8).trim()) to bin
  }
- private fun fixture():ByteArray{
+ private fun fixture(splitSkin:Boolean=false):ByteArray{
   val grid=40;val vc=(grid+1)*(grid+1);val ic=grid*grid*6
   val bytes=ByteArrayOutputStream();val views=JSONArray()
   fun append(data:ByteArray,target:Int=0){
@@ -36,6 +36,7 @@ class ModelLodTest {
   for(k in 0..2){
    val bm=Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888)
    bm.eraseColor(if(k==0)Color.rgb(125,80,70)else if(k==1)Color.rgb(255,128,0)else Color.rgb(128,128,255))
+   if(splitSkin&&k==0)for(y in 0..7)for(x in 0..3)bm.setPixel(x,y,Color.rgb(195,155,139))
    val image=ByteArrayOutputStream();assertTrue(bm.compress(if(k==2)Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,95,image));bm.recycle()
    append(image.toByteArray())
   }
@@ -84,6 +85,21 @@ class ModelLodTest {
    val bitmap=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)!!
    assertEquals(8,bitmap.width);assertEquals(8,bitmap.height);bitmap.recycle()
   }
+ }
+ @Test fun r6SeparatesSkinWithoutLosingAnyTriangles(){
+  val raw=fixture(true);val original=ModelFiles.install(c,raw.inputStream());val derived=SkinPartition.split(c,original)
+  assertArrayEquals(raw,original.readBytes())
+  val (oldDoc,oldBin)=unpack(raw);val (doc,bin)=unpack(derived.readBytes())
+  val prims=doc.getJSONArray("meshes").getJSONObject(0).getJSONArray("primitives")
+  assertEquals(2,prims.length());assertEquals("R6_Skin_candidate",doc.getJSONArray("materials").getJSONObject(1).getString("name"))
+  fun view(j:JSONObject,b:ByteArray,i:Int):ByteArray{val v=j.getJSONArray("bufferViews").getJSONObject(i);val o=v.optInt("byteOffset",0);return b.copyOfRange(o,o+v.getInt("byteLength"))}
+  for(i in 0..5)assertArrayEquals(view(oldDoc,oldBin,i),view(doc,bin,i))
+  fun triangles(bytes:ByteArray):List<String>{
+   val p=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);val out=mutableListOf<String>()
+   while(p.remaining()>0)out.add(p.int.toString()+","+p.int+","+p.int)
+   return out.sorted()
+  }
+  assertEquals(triangles(view(oldDoc,oldBin,6)),triangles(view(doc,bin,6)+view(doc,bin,7)))
  }
  @Test fun r5RebuildsRoughnessAndPreservesGeometry(){
   val mask=DoubleArray(4)
