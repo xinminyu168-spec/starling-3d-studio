@@ -172,23 +172,38 @@ class GodotEmbeddingTest {
         } finally { path.delete() }
     }
     @Test fun visibilityExchangeAndLegacyArchiveRoundTrip() {
-        val file=ins.context.assets.open("parts-fixture.glb").use{ModelFiles.install(ctx,it)}
+        // Exercise both explicit glTF material IDs and the legacy appended
+        // default ID when a primitive has no material field.
+        visibilityArchiveRoundTrip("parts-fixture.glb",1,2)
+        visibilityArchiveRoundTrip("default-fixture.glb",2,3)
+    }
+
+    private fun visibilityArchiveRoundTrip(asset:String,hiddenLayer:Int,invalidLayer:Int) {
+        val file=ins.context.assets.open(asset).use{ModelFiles.install(ctx,it)}
         val hash=ModelFiles.digest(file)
         val baseline=ProjectArchive.normalize(org.json.JSONObject().put("schema",1).put("exposure",1.2)
             .put("effects",org.json.JSONObject().put("0","metal")).put("hiddenLayers",org.json.JSONArray().put(0)))
         val raw=baseline.toString()
         val token=checkNotNull(GodotPoseExchange.newSession(ctx))
         val result=checkNotNull(GodotPoseExchange.resultFile(ctx,token))
-        val patch=org.json.JSONObject().put("hiddenNodes",org.json.JSONArray().put(0)).put("soloNode",2).put("hiddenLayers",org.json.JSONArray().put(1))
+        val patch=org.json.JSONObject().put("hiddenNodes",org.json.JSONArray().put(0)).put("soloNode",2).put("hiddenLayers",org.json.JSONArray().put(hiddenLayer))
         val envelope=org.json.JSONObject().put("schema",1).put("session",token).put("model",file.name)
             .put("pose",org.json.JSONObject().put("yaw",23).put("pitch",-12).put("zoom",1.25).put("x",0.2).put("y",-0.1))
             .put("visibility",patch)
         try {
+            // The index immediately beyond the real source slots must fail
+            // closed, including when one implicit slot is appended.
+            val invalid=org.json.JSONObject(envelope.toString())
+            invalid.getJSONObject("visibility").put("hiddenLayers",org.json.JSONArray().put(invalidLayer))
+            result.writeText(invalid.toString())
+            assertNull("Out-of-range material ID accepted for $asset",GodotPoseExchange.consume(ctx,token,file.name,raw,raw))
+            assertFalse(result.exists())
+            assertEquals(hash,ModelFiles.digest(file))
             result.writeText(envelope.toString())
             val merged=checkNotNull(GodotPoseExchange.consume(ctx,token,file.name,raw,raw))
             assertEquals(0,merged.getJSONArray("hiddenNodes").getInt(0))
             assertEquals(2,merged.getInt("soloNode"))
-            assertEquals(1,merged.getJSONArray("hiddenLayers").getInt(0))
+            assertEquals(hiddenLayer,merged.getJSONArray("hiddenLayers").getInt(0))
             assertEquals(1.2,merged.getDouble("exposure"),0.00001)
             assertEquals("metal",merged.getJSONObject("effects").getString("0"))
             val archive=java.io.ByteArrayOutputStream()
@@ -199,7 +214,7 @@ class GodotEmbeddingTest {
             val state=restored.state
             assertEquals(0,state.getJSONArray("hiddenNodes").getInt(0))
             assertEquals(2,state.getInt("soloNode"))
-            assertEquals(1,state.getJSONArray("hiddenLayers").getInt(0))
+            assertEquals(hiddenLayer,state.getJSONArray("hiddenLayers").getInt(0))
             assertEquals(23.0,state.getDouble("yaw"),0.00001)
             assertEquals(1.2,state.getDouble("exposure"),0.00001)
             assertEquals("metal",state.getJSONObject("effects").getString("0"))
