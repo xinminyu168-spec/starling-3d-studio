@@ -298,6 +298,95 @@ class GodotEmbeddingTest {
         }
     }
 
+    @Test fun savedVisibilityChangesActualRenderedPixelsWithoutMutatingProject() {
+        val file=ins.context.assets.open("parts-fixture.glb").use{ModelFiles.install(ctx,it)}
+        val hash=ModelFiles.digest(file)
+        val output=File(ctx.getExternalFilesDir(null),"godot-evidence").apply{mkdirs()}
+        val projects=ctx.getSharedPreferences("studio_model_projects",0)
+        val previous=projects.getString("lastModel",null)
+        val projectKey="project-"+file.name
+        val previousState=projects.getString(projectKey,null)
+        fun sample(label:String,hiddenNodes:List<Int>,hiddenLayers:List<Int>):Bitmap {
+            val baseline=ProjectArchive.normalize(org.json.JSONObject().put("schema",1)
+                .put("exposure",1.04).put("ambient",1.0).put("key",1.0)
+                .put("hiddenNodes",org.json.JSONArray(hiddenNodes)).put("soloNode",-1)
+                .put("hiddenLayers",org.json.JSONArray(hiddenLayers))
+                .put("flat",false).put("cinematic",false).put("lightProfile",0))
+            assertTrue(projects.edit().putString("lastModel",file.name).putString(projectKey,baseline.toString()).commit())
+            return ActivityScenario.launch(MainActivity::class.java).use{scenario->
+                fun loaded():Boolean {
+                    var ready=false
+                    if(scenario.state==Lifecycle.State.RESUMED)scenario.onActivity{a->
+                        fun read(n:String)=MainActivity::class.java.getDeclaredField(n).apply{isAccessible=true}.get(a)
+                        ready=read("loadedModelFile")==file && read("loading")==false && read("candidateImporting")==false
+                    }
+                    return ready
+                }
+                waitFor("$label: original model did not load"){loaded()}
+                shell("logcat -c")
+                scenario.onActivity{a->MainActivity::class.java.getDeclaredMethod("openGodotPreview").apply{isAccessible=true}.invoke(a)}
+                val before=org.json.JSONObject(checkNotNull(projects.getString(projectKey,null)))
+                assertEquals(org.json.JSONArray(hiddenNodes).toString(),before.getJSONArray("hiddenNodes").toString())
+                assertEquals(org.json.JSONArray(hiddenLayers).toString(),before.getJSONArray("hiddenLayers").toString())
+                waitFor("$label: Godot did not render"){shell("logcat -d -t 2500").contains("STARLING_GODOT_ANDROID_FRAME_READY")}
+                SystemClock.sleep(800)
+                val frame=captureFrame(label)
+                File(output,"visibility-$label.png").outputStream().use{frame.compress(Bitmap.CompressFormat.PNG,100,it)}
+                device.pressBack()
+                waitFor("$label: original workspace did not resume",30){scenario.state==Lifecycle.State.RESUMED}
+                waitFor("$label: preview process remains",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
+                waitFor("$label: original model did not restore"){loaded()}
+                val after=org.json.JSONObject(checkNotNull(projects.getString(projectKey,null)))
+                for(key in before.keys())assertEquals("$label: changed $key",before.get(key).toString(),after.get(key).toString())
+                assertEquals(hash,ModelFiles.digest(file))
+                frame
+            }
+        }
+        try {
+            // Coplanar fixture surfaces cannot establish isolated single-layer
+            // appearance; test complete removal independently by both mechanisms.
+            val frames=mutableListOf<Bitmap>()
+            try {
+                val visible=sample("visible",emptyList(),emptyList()).also{frames.add(it)}
+                val nodes=sample("nodes-hidden",listOf(0,2),emptyList()).also{frames.add(it)}
+                val materials=sample("materials-hidden",emptyList(),listOf(0,1)).also{frames.add(it)}
+                val restored=sample("restored",emptyList(),emptyList()).also{frames.add(it)}
+                assertViewportContrast(visible,"visible geometry")
+                assertFrameChanged(visible,nodes,"hidden source nodes including child")
+                assertFrameChanged(visible,materials,"hidden source material surfaces")
+                fun backgroundFraction(frame:Bitmap):Double {
+                    val bg=Color.rgb(23,31,43)
+                    var matches=0;var total=0
+                    for(y in frame.height*2/5 until frame.height*3/5 step 4)
+                        for(x in frame.width*2/5 until frame.width*3/5 step 4){
+                            val p=frame.getPixel(x,y)
+                            if(maxOf(kotlin.math.abs(Color.red(p)-Color.red(bg)),kotlin.math.abs(Color.green(p)-Color.green(bg)),kotlin.math.abs(Color.blue(p)-Color.blue(bg)))<=4)matches++
+                            total++
+                        }
+                    return matches.toDouble()/total
+                }
+                val v=backgroundFraction(visible);val n=backgroundFraction(nodes)
+                val m=backgroundFraction(materials);val r=backgroundFraction(restored)
+                File(output,"visibility-response.json").writeText(org.json.JSONObject()
+                    .put("visibleBackgroundFraction",v).put("hiddenNodesBackgroundFraction",n)
+                    .put("hiddenMaterialsBackgroundFraction",m).put("restoredBackgroundFraction",r)
+                    .put("sourceHash",hash).put("scope","central real screenshot; saved-state restore, not editing UI").toString(2))
+                assertTrue("Visible model must occupy central samples: $v",v<0.5)
+                assertTrue("Hiding root nodes must remove child geometry: $n",n>0.95)
+                assertTrue("Hiding both shared materials must remove all surfaces: $m",m>0.95)
+                assertTrue("Restored visible geometry must occupy central samples: $r",r<0.5)
+                assertViewportContrast(restored,"restored geometry")
+                assertFrameChanged(nodes,restored,"restored geometry")
+            }finally{frames.forEach{it.recycle()}}
+        }finally{
+            val edit=projects.edit()
+            if(previous==null)edit.remove("lastModel")else edit.putString("lastModel",previous)
+            if(previousState==null)edit.remove(projectKey)else edit.putString(projectKey,previousState)
+            edit.commit()
+            if(previousState==null && previous!=file.name)file.delete()
+        }
+    }
+
     @Test fun opensFrameAndReturnsWithoutMutatingModel() = exercise("fixture.glb",2,false)
     @Test fun loadsLargeRealGeometryAndRestoresOriginal() = exercise("large-fixture.glb",1,true)
 
