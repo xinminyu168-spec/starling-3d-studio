@@ -1,0 +1,20 @@
+# 星灵：原 APP 的 Godot 迁移（阶段二）
+基线：正式 V9.8.1 / Build101，发布任务 46280730467 成功，main ea084a1add507580866db7cf4a732c4d84fc2eeb。用户已验收该版。AAA 材质优化明确冻结到所有主要功能完成之后。
+## 选择
+采用 Godot 4.5.1 stable（固定版本，用于本次可复现验证，不声称最新）与 Android AAR 官方嵌入方案。保留 applicationId com.xs.character.viewer、原签名、原启动入口和确认式更新。Android 原生层拥有存储、网络、权限、导入导出和模型库；Godot 负责 3D 场景、模型与镜头。第一步仅验证独立 Godot 适配器，不替换生产 renderer。起步使用 Compatibility/GLES3，Vulkan Mobile 作为后续实测选项，不能假设一定更快。
+## 数据不变量
+- 原 GLB 仍由 ModelFiles 校验和管理，filesDir/user-models/<sha256>.glb；回收站 user-models-trash 不可被渲染器打开。Android 解析并验证 modelId 后，将受信任的私有绝对路径交给引擎；用户输入不得直接成为路径。
+- 保留 studio_ui 的 model-name-<id> 和 studio_model_projects 的 project-<id>、lastModel、art-parent-*；旧 schema=1 完整保留。Godot 只读加载原 GLB，不重写文件，不接管删除/恢复。
+- 引擎桥接 v1 输入：model_id、validated_path、pose（yaw/pitch/zoom/x/y）。实际宿主必须先执行 ModelFiles.verifyStored，验证 model_id/路径/哈希一致；独立原型不负责安全边界。返回 success/error；失败保留上一模型。关闭/切换时释放上一场景；不得将完整 GLB 作为 JSON/base64 穿过桥接。
+- 初版适配器只接受镜头字段，不把 Filament 的材质、层 ID、灯光配置假装等效。宿主原样保留未知字段；后续通过节点/材质源索引映射、相机矩阵对照、导出验收再启用。原材质渲染效果暂不要求一致。
+## 阶段三实施门禁
+1. Godot Android AAR/Fragment 与旧 Android 宿主做独立编译验证（同一应用的非默认实验入口，不新建独立用户 APP）。Activity 生命周期、Surface 互斥，不能让两个重型渲染器同时占用前台资源。先验证 ARM64、竖屏、进入退出和内存释放。
+2. 原 Android 模型库提供经过校验的文件与只读工程状态；Godot 从 GLB 生成场景，先覆盖原生测试 GLB，再测试真实私有用户大模型。不上传私有资产。
+3. 对齐旋转、缩放、平移、镜头复位；验证重启恢复、材质/几何层可见性、截图及 GLB/工程导出。未经对照验证不覆盖原工程参数。
+4. 旧 Filament 作为安全回退；Godot 崩溃、加载失败或能力不足时保留/回到旧渲染模式，不删除任何数据。通过测试和用户真机确认后，才将 Godot 设为默认，再移除不再需要的旧依赖。
+5. 后续顺序固定：专业竖屏 UI → 性能专项 → 资产及系统热更新 → 场景整合 → 最后询问是否做 AAA 材质。
+## 官方参考
+https://docs.godotengine.org/en/4.5/tutorials/platform/android/android_library.html
+https://docs.godotengine.org/en/4.5/classes/class_gltfdocument.html
+https://docs.godotengine.org/en/4.5/tutorials/platform/android/javaclasswrapper_and_androidruntimeplugin.html
+本分支新增独立运行时 GLB 加载与姿态兼容原型及 headless 测试。尚未集成 Android AAR，未生成迁移 APK，未在手机上渲染，正式版本保持不变。
