@@ -815,6 +815,36 @@ class MainActivity : Activity() {
  }
  private var builtInReady=false
  private var standaloneBar:LinearLayout?=null
+ private var previewMode=false
+ private var previewExit:Button?=null
+ private fun setPreviewMode(enabled:Boolean){
+  if(enabled&&(modelBusy()||artCheckBusy||viewer.asset==null)){
+   Toast.makeText(this,"请在模型加载完成后进入全屏预览",Toast.LENGTH_SHORT).show();return
+  }
+  previewMode=enabled
+  standaloneBar?.visibility=if(enabled)android.view.View.GONE else android.view.View.VISIBLE
+  if(enabled&&previewExit==null){
+   fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+   val exit=Button(this).apply{
+    text="退出预览";isAllCaps=false;textSize=12f;minHeight=dp(48);minWidth=dp(96)
+    setTextColor(Color.WHITE)
+    backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(36,46,62))
+    contentDescription="退出全屏预览"
+    setOnClickListener{setPreviewMode(false)}
+   }
+   (surface.parent as FrameLayout).addView(exit,FrameLayout.LayoutParams(-2,dp(48),Gravity.TOP or Gravity.END).apply{
+    topMargin=dp(8);rightMargin=dp(8)
+   })
+   previewExit=exit
+  }
+  previewExit?.visibility=if(enabled)android.view.View.VISIBLE else android.view.View.GONE
+  if(enabled)previewExit?.bringToFront()
+  js("window.studioPreview&&studioPreview("+enabled+")")
+ }
+ @Deprecated("Legacy back handling for targetSdk 32")
+ override fun onBackPressed(){
+  if(previewMode)setPreviewMode(false)else super.onBackPressed()
+ }
  private var localDoc:JSONObject?=null
  private var localJsonSize=0
  private data class ModelLayer(val id:Int,val label:String,val definition:JSONObject,val bindings:List<SkinBinding>)
@@ -1016,7 +1046,7 @@ class MainActivity : Activity() {
     target.addView(Button(this).apply{
      text=label;isAllCaps=false;textSize=12f;minWidth=0;minimumWidth=0;minHeight=dp(48);setPadding(dp(2),dp(4),dp(2),dp(4))
      setTextColor(Color.WHITE)
-     if(primary)backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(45,104,191))
+     backgroundTintList=android.content.res.ColorStateList.valueOf(if(primary)Color.rgb(45,104,191) else Color.rgb(36,46,62))
      setOnClickListener{if(!loading&&!candidateImporting&&!exportBusy&&!modelPickerOpen&&!eyePreparing)fn()
      else Toast.makeText(this@MainActivity,"请先完成当前操作",Toast.LENGTH_SHORT).show()}
     },LinearLayout.LayoutParams(0,dp(48),1f).apply{setMargins(dp(2),dp(1),dp(2),dp(1))})
@@ -1024,7 +1054,15 @@ class MainActivity : Activity() {
    status.setTextColor(Color.rgb(190,205,226));status.textSize=11f;status.setPadding(dp(6),dp(2),dp(6),dp(2));status.maxLines=2
    status.ellipsize=android.text.TextUtils.TruncateAt.END
    status.setOnClickListener{android.app.AlertDialog.Builder(this).setTitle("工作台状态").setMessage(status.text).setPositiveButton("关闭",null).show()}
-   panel.addView(status,LinearLayout.LayoutParams(-1,-2))
+   val summary=row()
+   summary.gravity=Gravity.CENTER_VERTICAL
+   summary.addView(status,LinearLayout.LayoutParams(0,-2,1f))
+   summary.addView(Button(this).apply{
+    text="全屏预览";isAllCaps=false;textSize=12f;minWidth=0;minHeight=dp(48);setPadding(dp(5),0,dp(5),0)
+    setTextColor(Color.WHITE)
+    backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(36,46,62))
+    setOnClickListener{setPreviewMode(true)}
+   },LinearLayout.LayoutParams(dp(92),dp(48)))
    val files=row()
    action(files,"模型库"){showModelLibrary()}
    action(files,"导入模型",true){Controls().send("modelImport","{}")}
@@ -1114,7 +1152,8 @@ class MainActivity : Activity() {
   dialog.show()
  }
  private fun hideStandaloneControls(){
-  standaloneBar?.let{panel->panel.removeView(status);(panel.parent as? android.view.ViewGroup)?.removeView(panel)}
+  setPreviewMode(false)
+  standaloneBar?.let{panel->(status.parent as? android.view.ViewGroup)?.removeView(status);(panel.parent as? android.view.ViewGroup)?.removeView(panel)}
   standaloneBar=null
   surface.setOnTouchListener(null)
   web.visibility=android.view.View.VISIBLE
@@ -1189,6 +1228,7 @@ class MainActivity : Activity() {
      val j=JSONObject(data)
      when(command){
       "ready"->{if(selected=="imported")syncLocalUi();syncDetailAA();js("window.studioCandidate&&studioCandidate("+candidateMode+")");js("window.studioSourceBaseline&&studioSourceBaseline("+sourceBaseline+");window.studioLensZoom&&studioLensZoom("+lensZoom+")");js("window.studioLightProfile&&studioLightProfile("+lightProfile+")");js("window.studioIris&&studioIris("+(eyeActive&&!loading)+");window.studioIrisStrength&&studioIrisStrength("+irisStrength+")");js("window.studioPores&&studioPores("+poreStrength+")");js("window.studioSkin&&studioSkin("+skinSoftness+")");js("window.studioRefine&&studioRefine("+refineAtlas+")");js("window.studioLook&&studioLook("+cinematic+")");js("studioStatus("+JSONObject.quote(status.text.toString())+");studioModel("+JSONObject.quote(selected)+")");if(loading)js("window.studioProgress&&studioProgress("+lastLoadPercent.coerceAtLeast(0)+")") else if(viewer.asset!=null)syncLoadedModel()}
+      "previewMode"->setPreviewMode(j.optBoolean("enabled",false))
       "pose"->{yaw=j.optDouble("yaw",0.0).toFloat();pitch=j.optDouble("pitch",0.0).toFloat().coerceIn(-85f,85f);zoom=j.optDouble("zoom",1.0).toFloat().coerceIn(.3f,2.5f);panX=j.optDouble("x",0.0).toFloat().coerceIn(-1.5f,1.5f);panY=j.optDouble("y",0.0).toFloat().coerceIn(-1.5f,1.5f);spinning=j.optBoolean("spin",false);pendingPose=true;pendingProjectSave=true;lastPoseChange=android.os.SystemClock.uptimeMillis()}
       "model"->when(val mode=j.optString("mode")){
        "imported"->showModelLibrary()
@@ -3109,7 +3149,7 @@ class MainActivity : Activity() {
   pendingModelImport?.let{outState.putString("pendingModelImport",it.toString())}
  }
  override fun onResume() { super.onResume(); active=true; lastPreviewFrame=0L; frames.removeFrameCallback(ticker); frames.postFrameCallback(ticker); if(initialized){sync();appUpdates.start()} }
- override fun onPause() { pendingProjectSave=false;saveLocalProject();active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
+ override fun onPause() { if(previewMode)setPreviewMode(false);pendingProjectSave=false;saveLocalProject();active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
 }
 EOF
 cat > app/src/main/java/com/starling/filament/ModelArtUpdates.kt <<'EOF'
@@ -4147,6 +4187,11 @@ function organizeWorkbench(){
  #studioQuick button.primary{background:#285cab;border-color:#6090d9;font-weight:650}
  #studioQuick button:last-child{min-width:42px}
  #studioQuick button:active,#studioBottom button:active{background:#547bb5}
+ #studioSummary{display:flex;align-items:center;gap:8px;min-width:0}
+ #studioSummaryText{flex:1;min-width:0}
+ #studioPreviewButton{flex:0 0 auto;min-height:48px;margin:0!important;padding:4px 8px;font-size:12px;border-radius:9px;pointer-events:auto;touch-action:manipulation;background:#243040;color:#fff}
+ body.studioPreview header,body.studioPreview footer,body.studioPreview #panel,body.studioPreview #studioQuick{display:none!important}
+ body.studioPreview #cv{touch-action:none}
  footer{bottom:8px;left:10px;right:10px;z-index:5}
  #studioBottom{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;pointer-events:none}
  #modelinfo,#status{margin:3px 0;font-size:11px;line-height:1.3;max-height:2.6em;overflow:hidden;text-shadow:0 1px 3px #000;pointer-events:none}
@@ -4234,7 +4279,11 @@ function organizeWorkbench(){
  tool('几何层',()=>{if($('model').value==='imported')send('geometryLayers');else openTab(0)});
  tool('材质层',()=>{if($('model').value==='imported')send('modelLayers');else openTab(2)});
  tool('最高画质',()=>send('maximum'));tool('渲染图片',()=>send('export'));
- footer.replaceChildren(modelinfo,status,bottom);
+ const summary=el('div','studioSummary'),summaryText=el('div','studioSummaryText');
+ const preview=el('button','studioPreviewButton','全屏预览');preview.type='button';preview.onclick=()=>send('previewMode',{enabled:true});
+ summaryText.append(modelinfo,status);summary.append(summaryText,preview);
+ footer.replaceChildren(summary,bottom);
+ window.studioPreview=on=>{document.body.classList.toggle('studioPreview',!!on);if(on)panel.style.display='none';pointers.clear();if(!on)requestAnimationFrame(fitPanel)};
  const portrait=window.matchMedia('(orientation:portrait)');
  function placeQuick(){
   if(portrait.matches){if(quick.parentElement!==footer)footer.appendChild(quick)}
