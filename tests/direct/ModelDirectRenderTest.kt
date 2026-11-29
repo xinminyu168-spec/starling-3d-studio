@@ -285,6 +285,58 @@ class ModelDirectRenderTest {
                         File(evidence,"imported-closeup-proof.txt").writeText("818x1024 PNG\nframing=2x\ncolored_pixels="+colorPixels+"\nsource_sha256="+hash(source)+"\npng_sha256="+hash(png)+"\n")
                     }finally{out.recycle()}
                 }finally{uri?.let{context.contentResolver.delete(it,null,null)}}
+                // Exercise the production R6 split, actual subsurface material binding,
+                // and visible native output on an independent candidate layer.
+                val original=ModelFiles.install(context,ModelLodTest().fixture(true).inputStream())
+                val split=SkinPartition.split(context,original)
+                val expected=split.readBytes()
+                s.onActivity{a->
+                    val state=org.json.JSONObject("""{"effects":{},"layerStrengths":{"1":0.8},"skin":0.7,"pores":0.55,"quality":2.0,"cinematic":true,"lightProfile":4}""")
+                    MainActivity::class.java.getDeclaredMethod("openImportedNow",File::class.java,String::class.java,org.json.JSONObject::class.java)
+                        .apply{isAccessible=true}.invoke(a,split,null,state)
+                }
+                waitFor(s,"R6 partition failed to load"){
+                    field(it,"loading")==false&&field(it,"loadedModelFile")==split&&(field(it,"localLayers") as List<*>).size==2
+                }
+                val before=capture(s)
+                File(evidence,"r6-original-pbr.png").outputStream().use{before.compress(Bitmap.CompressFormat.PNG,100,it)}
+                s.onActivity{a->
+                    val layers=field(a,"localLayers") as List<*>
+                    val layer=layers[1]!!
+                    MainActivity::class.java.getDeclaredMethod("applyLocalLayer",layer.javaClass,String::class.java)
+                        .apply{isAccessible=true}.invoke(a,layer,"skin")
+                    val active=field(a,"activeLayerEffects") as Map<*,*>
+                    assertEquals(mapOf(1 to "skin"),active)
+                    assertNotNull(field(a,"skinSSSShader"))
+                    val shaders=field(a,"activeLayerShaders") as Map<*,*>
+                    assertEquals(setOf(1),shaders.keys)
+                    val viewer=field(a,"viewer") as com.google.android.filament.utils.ModelViewer
+                    val rm=viewer.engine.renderableManager
+                    val bindings=layer.javaClass.getDeclaredField("bindings").apply{isAccessible=true}.get(layer) as List<*>
+                    assertTrue(bindings.isNotEmpty())
+                    for(binding in bindings){
+                        val obj=binding!!
+                        val entity=obj.javaClass.getDeclaredField("entity").apply{isAccessible=true}.getInt(obj)
+                        val primitive=obj.javaClass.getDeclaredField("primitive").apply{isAccessible=true}.getInt(obj)
+                        assertEquals("Studio_project_1",rm.getMaterialInstanceAt(rm.getInstance(entity),primitive).name)
+                    }
+                    assertArrayEquals(expected,split.readBytes())
+                }
+                android.os.SystemClock.sleep(1200)
+                val after=capture(s)
+                try{
+                    assertEquals(before.width,after.width);assertEquals(before.height,after.height)
+                    var litR6=0;var changed=0
+                    for(y in 0 until after.height step 2)for(x in 0 until after.width step 2){
+                        val p=after.getPixel(x,y);val b=before.getPixel(x,y)
+                        if(maxOf(Color.red(p),Color.green(p),Color.blue(p))>35)litR6++
+                        if(kotlin.math.abs(Color.red(p)-Color.red(b))+kotlin.math.abs(Color.green(p)-Color.green(b))+kotlin.math.abs(Color.blue(p)-Color.blue(b))>18)changed++
+                    }
+                    File(evidence,"r6-subsurface.png").outputStream().use{after.compress(Bitmap.CompressFormat.PNG,100,it)}
+                    File(evidence,"r6-shader-proof.txt").writeText("lit="+litR6+"\nchanged="+changed+"\nsource_sha256="+hash(expected)+"\n")
+                    assertTrue("R6 frame empty",litR6>100)
+                    assertTrue("R6 shader produced no measurable change",changed>20)
+                }finally{before.recycle();after.recycle()}
             }
         }finally{
             context.contentResolver.delete(inUri,null,null)
