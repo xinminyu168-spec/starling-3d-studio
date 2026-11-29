@@ -1996,7 +1996,7 @@ class MainActivity : Activity() {
       setSingleLine(true);setText(title.removeSuffix(".glb"));setSelection(text.length)
       filters=arrayOf(android.text.InputFilter.LengthFilter(90))
       isFocusable=true;isFocusableInTouchMode=true;showSoftInputOnFocus=true
-      hint="输入素材名称";contentDescription="素材名称"
+      this.hint="输入素材名称";contentDescription="素材名称"
      }
      libraryRenameEditor=input
      card.addView(input,LinearLayout.LayoutParams(-1,dp(52)))
