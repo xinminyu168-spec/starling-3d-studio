@@ -2,7 +2,15 @@
 
 用户要求：不要每个新版本重复询问密钥或进行多轮无效排查。先交付可覆盖安装的更新，再增加功能。
 
-## 当前已验证基线
+## 固定入口：下一会话发布前必须先读取（V9.7 已验证）
+- 用户明确要求后续发布不反复索取密钥、不重建已通过的安装包。每次先调取既有原签名授权；只使用同一原证书。
+- 私有 Google Drive 目录：星灵渲染工作台，文件夹 ID 1H4U2KcD2KCce_OZTp-Dgy6AXFMZYLOUw。已核验仅所有者权限。
+- 加密原签名备份：Starling-signing-backup.zip，Drive ID 1LxKy8qYTuqrvEux4wEYFkuEkr0PNCnDx；SHA256 da02c9c72a2945dbcdc8dee08f8f571077c6f6d32ca81866bdc28984be5537c9。已从云盘重新下载，ZIP CRC 正常，私钥确认为加密 PEM，证书指纹一致。
+- 恢复索引：Starling-release-recovery.txt，Drive ID 1Gv-7WfuyZVUqYP-iF03OzZLCoIQBhccV。仅在私有授权环境读取；不输出凭据。
+- V9.7 正式 APK：Drive ID 11agplVDj7bQ8KV9cnvsnf7sArsl8UOL-，已重新下载核验 CRC 和 SHA256 与线上一致。构建/测试/发布记录见末节。
+- 持久化 Secrets 尚未配置验证成功。不得将云盘备份或一次签名成功称为免密码永久签名。优先复用原密钥授权及已验证离线流程；若授权无法获取，禁止改证书、卸载旧包或假报发布。严禁把明文密码/私钥保存到仓库或普通记忆。
+
+## 历史已验证基线
 - V8.4 / Build 86 已正式发布：构建 46154780595，发布 46160092452。
 - 应用包名 com.xs.character.viewer；更新清单 app-update-v2.json。
 - 原证书 SHA-256：065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba。
