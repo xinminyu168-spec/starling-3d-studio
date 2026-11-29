@@ -189,6 +189,12 @@ class ModelDirectRenderTest {
                     assertArrayEquals(source,(field(a,"loadedModelFile") as File).readBytes())
                 }
                 s.onActivity{a->
+                    val framing=MainActivity::class.java.getDeclaredMethod("canExportFraming",Int::class.javaPrimitiveType,Boolean::class.javaPrimitiveType).apply{isAccessible=true}
+                    assertEquals(true,framing.invoke(a,0,true))
+                    assertEquals(true,framing.invoke(a,1,false))
+                    assertEquals(true,framing.invoke(a,2,false))
+                    assertEquals(false,framing.invoke(a,2,true))
+                    assertEquals(false,framing.invoke(a,3,false))
                     val look=MainActivity::class.java.getDeclaredMethod("setPortraitR4",Boolean::class.javaPrimitiveType).apply{isAccessible=true}
                     look.invoke(a,true)
                     assertEquals(true,field(a,"portraitR4"))
