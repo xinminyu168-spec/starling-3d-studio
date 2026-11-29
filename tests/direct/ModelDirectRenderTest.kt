@@ -87,6 +87,58 @@ class ModelDirectRenderTest {
     private fun setField(a:MainActivity,name:String,value:Any?){
         MainActivity::class.java.getDeclaredField(name).apply{isAccessible=true}.set(a,value)
     }
+    @Test fun localArtRecipeProtectsSourceAndGeometry(){
+        fun unpack(raw:ByteArray):Pair<org.json.JSONObject,ByteArray>{
+            val b=java.nio.ByteBuffer.wrap(raw).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            assertEquals(0x46546c67,b.int);assertEquals(2,b.int);assertEquals(raw.size,b.int)
+            val n=b.int;assertEquals(0x4e4f534a,b.int);val j=ByteArray(n);b.get(j)
+            val m=b.int;assertEquals(0x004e4942,b.int);val bin=ByteArray(m);b.get(bin)
+            return org.json.JSONObject(String(j,Charsets.UTF_8).trim()) to bin
+        }
+        val (doc,oldBin)=unpack(fixture())
+        val views=doc.getJSONArray("bufferViews")
+        val originalViews=views.length()
+        val bin=java.io.ByteArrayOutputStream();bin.write(oldBin)
+        val images=doc.getJSONArray("images");val textures=doc.getJSONArray("textures")
+        fun jpeg(base:Boolean):Int{
+            val bm=Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888)
+            for(y in 0..15)for(x in 0..15)bm.setPixel(x,y,if(base)Color.rgb(70+x*4,100+y*3,130)else Color.rgb(255,90,0))
+            val out=java.io.ByteArrayOutputStream();assertTrue(bm.compress(Bitmap.CompressFormat.JPEG,90,out));bm.recycle()
+            while(bin.size()%4!=0)bin.write(0)
+            val bytes=out.toByteArray()
+            val id=views.length();views.put(org.json.JSONObject().put("buffer",0).put("byteOffset",bin.size()).put("byteLength",bytes.size));bin.write(bytes)
+            val img=images.length();images.put(org.json.JSONObject().put("bufferView",id).put("mimeType","image/jpeg"))
+            val tex=textures.length();textures.put(org.json.JSONObject().put("source",img));return tex
+        }
+        val base=jpeg(true);val mr=jpeg(false)
+        val material=org.json.JSONObject().put("pbrMetallicRoughness",org.json.JSONObject().put("baseColorTexture",org.json.JSONObject().put("index",base)).put("metallicRoughnessTexture",org.json.JSONObject().put("index",mr)))
+        doc.put("materials",org.json.JSONArray().put(material))
+        val primitives=doc.getJSONArray("meshes").getJSONObject(0).getJSONArray("primitives")
+        for(i in 0 until primitives.length())primitives.getJSONObject(i).put("material",0)
+        doc.getJSONArray("buffers").getJSONObject(0).put("byteLength",bin.size())
+        while(bin.size()%4!=0)bin.write(0)
+        val j=doc.toString().toByteArray(Charsets.UTF_8);val jp=(j.size+3)/4*4
+        val raw=java.nio.ByteBuffer.allocate(28+jp+bin.size()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        raw.putInt(0x46546c67).putInt(2).putInt(raw.capacity()).putInt(jp).putInt(0x4e4f534a).put(j)
+        repeat(jp-j.size){raw.put(32.toByte())}
+        raw.putInt(bin.size()).putInt(0x004e4942).put(bin.toByteArray())
+        val source=raw.array()
+        val file=ModelFiles.install(context,source.inputStream())
+        val update=ModelArtUpdates.Update("TEST-R1",hash(source),"synthetic",.18,.025)
+        assertTrue(runCatching{ModelArtUpdates.apply(context,file,update.copy(sourceHash="0".repeat(64)))}.isFailure)
+        val derived=ModelArtUpdates.apply(context,file,update)
+        assertNotEquals(file.name,derived.name);assertArrayEquals(source,file.readBytes())
+        ModelFiles.verifyStored(derived)
+        val (newDoc,newBin)=unpack(derived.readBytes())
+        assertEquals(doc.getJSONArray("meshes").toString(),newDoc.getJSONArray("meshes").toString())
+        val newViews=newDoc.getJSONArray("bufferViews")
+        for(i in 0 until originalViews){
+            val a=views.getJSONObject(i);val b=newViews.getJSONObject(i)
+            val ao=a.optInt("byteOffset",0);val bo=b.optInt("byteOffset",0);val len=a.getInt("byteLength")
+            assertEquals(len,b.getInt("byteLength"))
+            assertArrayEquals(bin.toByteArray().copyOfRange(ao,ao+len),newBin.copyOfRange(bo,bo+len))
+        }
+    }
     @Test fun directContentProviderRoundtripAndFrame(){
         val source=fixture()
         val suffix=System.currentTimeMillis().toString()
