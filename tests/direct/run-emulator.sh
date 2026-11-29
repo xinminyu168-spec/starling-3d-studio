@@ -18,7 +18,7 @@ apk_dir=native-v3/app/build/outputs/apk
 adb install -r "$apk_dir/debug/app-debug.apk"
 adb install -r -t "$apk_dir/androidTest/debug/app-debug-androidTest.apk"
 runner=com.xs.character.viewer.test/androidx.test.runner.AndroidJUnitRunner
-for test_class in ModelLibraryTest ModelDirectRenderTest; do
+for test_class in ModelLibraryTest ModelDirectRenderTest ModelLodTest; do
   adb shell am instrument -w -e class "com.starling.filament.$test_class" "$runner" | tee "diagnostic/$test_class.txt"
   grep -E '^OK \([1-9][0-9]* tests?\)' "diagnostic/$test_class.txt"
 done
