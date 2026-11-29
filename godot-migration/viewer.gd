@@ -120,7 +120,8 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	var index_extension := SourceIndexExtension.new()
-	index_extension.marker = StringName("starling_source_" + str(index_extension.get_instance_id()))
+	# Instance IDs may be negative signed 64-bit values; metadata keys must be identifiers.
+	index_extension.marker = StringName("starling_source_" + str(index_extension.get_instance_id()).replace("-", "n"))
 	GLTFDocument.register_gltf_document_extension(index_extension, true)
 	last_error = doc.append_from_file(validated_path, state)
 	if last_error != OK:
