@@ -387,6 +387,116 @@ class GodotEmbeddingTest {
         }
     }
 
+    @Test fun actualVisibilityButtonsSaveDiscardAndReopen() {
+        val file=ins.context.assets.open("parts-fixture.glb").use{ModelFiles.install(ctx,it)}
+        val hash=ModelFiles.digest(file)
+        val output=File(ctx.getExternalFilesDir(null),"godot-evidence").apply{mkdirs()}
+        val projects=ctx.getSharedPreferences("studio_model_projects",0)
+        val key="project-"+file.name
+        val previous=projects.getString("lastModel",null)
+        val previousState=projects.getString(key,null)
+        val baseline=ProjectArchive.normalize(org.json.JSONObject().put("schema",1)
+            .put("hiddenNodes",org.json.JSONArray(listOf(0,2))).put("soloNode",-1)
+            .put("hiddenLayers",org.json.JSONArray(listOf(0,1))).put("exposure",1.2)
+            .put("effects",org.json.JSONObject().put("0","metal")))
+        fun state()=org.json.JSONObject(checkNotNull(projects.getString(key,null)))
+        fun logs()=shell("logcat -d -t 2500")
+        fun shot(label:String):Bitmap {
+            val frame=captureFrame(label)
+            File(output,"visibility-ui-$label.png").outputStream().use{frame.compress(Bitmap.CompressFormat.PNG,100,it)}
+            return frame
+        }
+        fun tap(marker:String,label:String) {
+            val pattern=Regex(marker+":[0-9]+,[0-9]+,[0-9]+,[0-9]+")
+            waitFor("$label coordinates missing",15){pattern.containsMatchIn(logs())}
+            val match=pattern.findAll(logs()).last().value.substringAfter(':').split(',').map{it.toInt()}
+            val frame=shot(label)
+            try{
+                val (x,y)=physicalCanvasPoint(frame,match[0],match[1],match[2],match[3])
+                assertTrue("$label tap failed",device.click(x,y))
+            }finally{frame.recycle()}
+        }
+        try{
+            assertTrue(projects.edit().putString("lastModel",file.name).putString(key,baseline.toString()).commit())
+            ActivityScenario.launch(MainActivity::class.java).use{scenario->
+                fun loaded():Boolean {
+                    var ready=false
+                    if(scenario.state==Lifecycle.State.RESUMED)scenario.onActivity{a->
+                        fun read(n:String)=MainActivity::class.java.getDeclaredField(n).apply{isAccessible=true}.get(a)
+                        ready=read("loadedModelFile")==file && read("loading")==false && read("candidateImporting")==false
+                    }
+                    return ready
+                }
+                fun open(){
+                    waitFor("Original workspace not loaded"){loaded()}
+                    shell("logcat -c")
+                    scenario.onActivity{a->MainActivity::class.java.getDeclaredMethod("openGodotPreview").apply{isAccessible=true}.invoke(a)}
+                    waitFor("Godot not rendered"){logs().contains("STARLING_GODOT_ANDROID_FRAME_READY")}
+                    SystemClock.sleep(500)
+                }
+                fun returned(){
+                    waitFor("Host did not resume",30){scenario.state==Lifecycle.State.RESUMED}
+                    waitFor("Preview process remains",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
+                    waitFor("Original model not restored"){loaded()}
+                    assertEquals(hash,ModelFiles.digest(file))
+                }
+                waitFor("Initial model not loaded"){loaded()}
+                val before=state()
+                for(round in 0..1){
+                    open()
+                    val hidden=shot("$round-hidden")
+                    tap("STARLING_GODOT_CONTROL_PARTS","$round-parts-menu")
+                    tap("STARLING_GODOT_CONTROL_PARTS_ALL","$round-parts-dialog")
+                    waitFor("Parts click not rendered",15){logs().contains("STARLING_GODOT_VISIBILITY_FRAME:PARTS_ALL")}
+                    tap("STARLING_GODOT_CONTROL_MATERIALS","$round-material-menu")
+                    tap("STARLING_GODOT_CONTROL_MATERIALS_ALL","$round-material-dialog")
+                    waitFor("Material click not rendered",15){logs().contains("STARLING_GODOT_VISIBILITY_FRAME:MATERIALS_ALL")}
+                    SystemClock.sleep(300)
+                    val restored=shot("$round-restored")
+                    try{
+                        assertViewportContrast(restored,"restored through actual controls")
+                        assertFrameChanged(hidden,restored,"actual visibility edit")
+                    }finally{hidden.recycle();restored.recycle()}
+                    if(round==0){
+                        device.pressBack()
+                        returned()
+                        val discarded=state()
+                        for(k in before.keys())assertEquals("Discard changed $k",before.get(k).toString(),discarded.get(k).toString())
+                    }else{
+                        tap("STARLING_GODOT_SAVE_BUTTON_CANVAS","save")
+                        waitFor("Explicit save not emitted",15){logs().contains("STARLING_GODOT_POSE_EXPLICIT_SAVE")}
+                        returned()
+                        assertTrue("Host did not commit",logs().contains("STARLING_GODOT_POSE_COMMITTED"))
+                        val saved=state()
+                        assertEquals(0,saved.getJSONArray("hiddenNodes").length())
+                        assertEquals(-1,saved.getInt("soloNode"))
+                        assertEquals(0,saved.getJSONArray("hiddenLayers").length())
+                        for(k in before.keys())if(k !in setOf("hiddenNodes","soloNode","hiddenLayers","yaw","pitch","zoom","x","y"))
+                            assertEquals("Save changed unrelated $k",before.get(k).toString(),saved.get(k).toString())
+                    }
+                }
+                scenario.recreate()
+                waitFor("Recreated workspace not loaded"){loaded()}
+                open()
+                val reopened=shot("reopened")
+                try{assertViewportContrast(reopened,"saved visible model after recreation")}finally{reopened.recycle()}
+                device.pressBack()
+                returned()
+                assertEquals(0,state().getJSONArray("hiddenNodes").length())
+                assertEquals(0,state().getJSONArray("hiddenLayers").length())
+                File(output,"visibility-ui-save.json").writeText(org.json.JSONObject()
+                    .put("sourceHash",hash).put("discardVerified",true).put("explicitSaveVerified",true)
+                    .put("activityRecreated",true).put("reopened",true).toString(2))
+            }
+        }finally{
+            val edit=projects.edit()
+            if(previous==null)edit.remove("lastModel")else edit.putString("lastModel",previous)
+            if(previousState==null)edit.remove(key)else edit.putString(key,previousState)
+            edit.commit()
+            if(previousState==null && previous!=file.name)file.delete()
+        }
+    }
+
     @Test fun opensFrameAndReturnsWithoutMutatingModel() = exercise("fixture.glb",2,false)
     @Test fun loadsLargeRealGeometryAndRestoresOriginal() = exercise("large-fixture.glb",1,true)
 

@@ -34,6 +34,8 @@ var invisible_surface: ShaderMaterial
 var pose_result_path: String = ""
 var pose_session: String = ""
 var save_view: Button
+var parts_button: Button
+var materials_button: Button
 var geometry_changed: bool = false
 var materials_changed: bool = false
 var key_light: DirectionalLight3D
@@ -118,6 +120,8 @@ func _ready() -> void:
 			var center := save_view.get_global_transform_with_canvas() * (save_view.size * 0.5)
 			var canvas_size := get_viewport().get_visible_rect().size
 			print("STARLING_GODOT_SAVE_BUTTON_CANVAS:", roundi(center.x), ",", roundi(center.y), ",", roundi(canvas_size.x), ",", roundi(canvas_size.y))
+			_report_control_center("PARTS", parts_button)
+			_report_control_center("MATERIALS", materials_button)
 			print("STARLING_GODOT_ANDROID_FRAME_READY")
 
 # Compatibility renderer uses normalized energy rather than Filament lux/candela.
@@ -246,6 +250,7 @@ func _add_preview_controls() -> void:
 	title.text = "Godot 预览" if last_error == OK else "模型加载失败"
 	bar.add_child(title)
 	var parts := Button.new()
+	parts_button = parts
 	parts.text = "部件"
 	parts.custom_minimum_size = Vector2(80, 56)
 	parts.disabled = not visibility_supported
@@ -255,6 +260,7 @@ func _add_preview_controls() -> void:
 	parts_status.position = Vector2(12, 80)
 	layer.add_child(parts_status)
 	var materials := Button.new()
+	materials_button = materials
 	materials.position = Vector2(12, 114)
 	materials.custom_minimum_size = Vector2(160, 56)
 	materials.text = "材质层" if material_supported else "材质映射未验证"
@@ -277,6 +283,27 @@ func _add_preview_controls() -> void:
 	)
 	layer.add_child(save_view)
 	_update_parts_status()
+
+# Diagnostics only; instrumentation still clicks real controls.
+func _report_control_center(tag: String, control: Control) -> void:
+	if not is_instance_valid(control) or not control.is_visible_in_tree():
+		return
+	var center := control.get_global_transform_with_canvas() * (control.size * 0.5)
+	var window := control.get_window()
+	if window != get_tree().root:
+		if not window.is_embedded():
+			return
+		center += Vector2(window.position)
+	var canvas_size := get_tree().root.get_visible_rect().size
+	print("STARLING_GODOT_CONTROL_", tag, ":", roundi(center.x), ",", roundi(center.y), ",", roundi(canvas_size.x), ",", roundi(canvas_size.y))
+
+func _report_dialog_control(tag: String, control: Control) -> void:
+	await RenderingServer.frame_post_draw
+	_report_control_center(tag, control)
+
+func _report_visibility_frame(tag: String) -> void:
+	await RenderingServer.frame_post_draw
+	print("STARLING_GODOT_VISIBILITY_FRAME:", tag)
 
 # Write a one-use result via same-directory rename. No legacy store access.
 # A normal exit never calls this method.
@@ -511,6 +538,7 @@ func _show_materials() -> void:
 	all.pressed.connect(func():
 		if apply_legacy_materials({}):
 			materials_changed = true
+			_report_visibility_frame("MATERIALS_ALL")
 		dialog.hide()
 	)
 	column.add_child(all)
@@ -541,6 +569,7 @@ func _show_materials() -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
 	dialog.popup_centered()
+	_report_dialog_control("MATERIALS_ALL", all)
 
 func _is_descendant_or_self(id: int, ancestor: int) -> bool:
 	var current := id
@@ -625,6 +654,7 @@ func _show_parts() -> void:
 	all.pressed.connect(func():
 		if apply_legacy_visibility({}):
 			geometry_changed = true
+			_report_visibility_frame("PARTS_ALL")
 		dialog.hide()
 	)
 	column.add_child(all)
@@ -673,6 +703,7 @@ func _show_parts() -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
 	dialog.popup_centered()
+	_report_dialog_control("PARTS_ALL", all)
 
 func _collect_mesh_bounds(node: Node, parent: Transform3D) -> Dictionary:
 	var transform := parent
