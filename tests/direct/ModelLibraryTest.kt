@@ -108,7 +108,7 @@ class ModelLibraryTest {
     }
 
     private fun openLibrary() {
-        val control = device.wait(Until.findObject(By.text("模型库")), 10_000)
+        val control = device.wait(Until.findObject(By.clazz("android.widget.Button").text("模型库")), 10_000)
         assertNotNull("Missing model library button", control)
         control!!.click()
     }
@@ -240,9 +240,15 @@ class ModelLibraryTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 loaded(scenario, secondFile)
-                openLibrary()
-                assertNotNull(modelRow(secondName))
-                assertNotNull(modelRow("原模型"))
+                // Background network polling must never block opening the local library.
+                scenario.onActivity { field(it,"artCheckBusy").setBoolean(it,true) }
+                try {
+                    openLibrary()
+                    assertNotNull("Imported model row missing from visible library",modelRow(secondName))
+                    assertNotNull("Original model row missing",modelRow("原模型"))
+                } finally {
+                    scenario.onActivity { field(it,"artCheckBusy").setBoolean(it,false) }
+                }
                 val firstRow = modelRow(firstName)
                 assertNotNull(firstRow)
                 firstRow!!.click()
