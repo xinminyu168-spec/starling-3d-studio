@@ -1,6 +1,6 @@
 extends Node3D
 ## Read-only Godot runtime adapter. Android host must verify the path and content hash.
-## No writes to the legacy model/project stores.
+## Only an explicit save writes a one-use pose result; Android owns project persistence.
 
 var active_model: Node3D
 var active_id: String = ""
@@ -22,6 +22,8 @@ var material_index: Dictionary = {}
 var hidden_materials: Dictionary = {}
 var material_supported: bool = false
 var invisible_surface: ShaderMaterial
+var pose_result_path: String = ""
+var pose_session: String = ""
 
 # Tag the live importer nodes before Godot replaces ImporterMeshInstance3D.
 # The built-in conversion copies node metadata; the old state's scene_nodes
@@ -64,7 +66,9 @@ func _ready() -> void:
 	env.environment.ambient_light_energy = 0.6
 	add_child(env)
 	var args := OS.get_cmdline_user_args()
-	if args.size() == 4 and args[0] == "starling-preview":
+	if args.size() == 6 and args[0] == "starling-preview":
+		pose_result_path = args[4]
+		pose_session = args[5]
 		var result := open_verified_glb(args[1], args[2])
 		if result == OK:
 			var parsed: Variant = JSON.parse_string(args[3])
@@ -115,7 +119,41 @@ func _add_preview_controls() -> void:
 	materials.disabled = not material_supported
 	materials.pressed.connect(_show_materials)
 	layer.add_child(materials)
+	var save_view := Button.new()
+	save_view.position = Vector2(12, 180)
+	save_view.custom_minimum_size = Vector2(260, 56)
+	save_view.text = "保存视角并返回"
+	save_view.disabled = last_error != OK or pose_result_path.is_empty() or pose_session.is_empty()
+	save_view.pressed.connect(func():
+		if write_pose_result(pose_result_path, pose_session) == OK:
+			print("STARLING_GODOT_POSE_EXPLICIT_SAVE")
+			get_tree().quit()
+		else:
+			save_view.text = "保存失败，请重试"
+	)
+	layer.add_child(save_view)
 	_update_parts_status()
+
+# Write a one-use result via same-directory rename. No legacy store access.
+# A normal exit never calls this method.
+func write_pose_result(path: String, session: String) -> Error:
+	if not is_instance_valid(active_model) or active_id.is_empty() or path.is_empty() or session.is_empty():
+		return ERR_INVALID_PARAMETER
+	var pending := path + ".part"
+	var out := FileAccess.open(pending, FileAccess.WRITE)
+	if out == null:
+		return FileAccess.get_open_error()
+	out.store_string(JSON.stringify({"schema": 1, "session": session, "model": active_id, "pose": pose}))
+	out.flush()
+	var result := out.get_error()
+	out.close()
+	if result != OK:
+		DirAccess.remove_absolute(pending)
+		return result
+	result = DirAccess.rename_absolute(pending, path)
+	if result != OK:
+		DirAccess.remove_absolute(pending)
+	return result
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:

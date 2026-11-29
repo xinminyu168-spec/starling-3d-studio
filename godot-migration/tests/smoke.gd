@@ -107,6 +107,19 @@ func _run() -> void:
 		push_error("material restoration or source preservation failed")
 		quit(1)
 		return
+	var result_path := path.get_base_dir() + "/starling-pose-result.json"
+	DirAccess.remove_absolute(result_path)
+	viewer.apply_pose({"yaw":23.0,"pitch":-12.0,"zoom":1.25,"x":0.2,"y":-0.1})
+	if viewer.write_pose_result(result_path, "test-session") != OK or FileAccess.file_exists(result_path + ".part"):
+		push_error("explicit pose result write failed")
+		quit(1)
+		return
+	var result: Variant = JSON.parse_string(FileAccess.get_file_as_string(result_path))
+	if not result is Dictionary or result.get("model") != viewer.active_id or result.get("session") != "test-session" or result.get("pose", {}).get("yaw") != 23.0 or result.has("hiddenLayers"):
+		push_error("pose-only save envelope invalid")
+		quit(1)
+		return
+	DirAccess.remove_absolute(result_path)
 	viewer.close_model()
 	if viewer.pivot.get_child_count() != 0 or viewer.active_id != "" or FileAccess.get_sha256(path) != before:
 		push_error("close or original asset preservation failed")

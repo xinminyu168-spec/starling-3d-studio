@@ -6,20 +6,22 @@ import org.godotengine.godot.GodotActivity
 import org.json.JSONObject
 
 // Non-exported, dedicated :godot_preview process in the SAME application.
-// Never changes model metadata, source file bytes or original project.
+// Writes only an explicitly saved pose result to a host-owned one-use cache path.
 class GodotPreviewActivity : GodotActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val id = intent.getStringExtra("model_id").orEmpty()
         val file = ModelFiles.find(this, id)
+        val session = intent.getStringExtra("pose_session").orEmpty()
+        val resultFile = GodotPoseExchange.resultFile(this, session)
         val pose = runCatching { JSONObject(intent.getStringExtra("pose") ?: "{}") }.getOrDefault(JSONObject())
         val valid = runCatching {
-            require(file != null && GodotPreviewBudget.rejection(this, file) == null)
+            require(file != null && resultFile != null && GodotPreviewBudget.rejection(this, file) == null)
             ModelFiles.verifyStored(file)
             true
         }.getOrDefault(false)
         // GodotActivity consumes its standard command line extra; no external path accepted.
         intent.removeExtra(EXTRA_COMMAND_LINE_PARAMS)
-        if (valid && file != null) {
+        if (valid && file != null && resultFile != null) {
             val safePose = JSONObject()
             for (key in listOf("yaw","pitch","zoom","x","y")) {
                 if (pose.has(key)) {
@@ -47,7 +49,7 @@ class GodotPreviewActivity : GodotActivity() {
                 }
             }
             safePose.put("hiddenLayers",layers)
-            intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString()))
+            intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString(), resultFile.absolutePath, session))
         }
         super.onCreate(savedInstanceState)
         if (!valid) returnToWorkspace()

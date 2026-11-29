@@ -76,6 +76,38 @@ class GodotEmbeddingTest {
         }
         assertTrue("$label: No visible contrast in model viewport",maxOf(maxR-minR,maxG-minG,maxB-minB)>25)
     }
+    @Test fun poseExchangeRejectsBadSessionsAndPreservesOriginalFields() {
+        val id="a".repeat(64)+".glb"
+        val baseline=org.json.JSONObject().put("schema",1).put("yaw",0).put("exposure",1.2)
+            .put("hiddenLayers",org.json.JSONArray().put(3)).put("effects",org.json.JSONObject().put("3","metal")).toString()
+        val token=checkNotNull(GodotPoseExchange.newSession(ctx))
+        val path=checkNotNull(GodotPoseExchange.resultFile(ctx,token))
+        fun envelope(session:String=token, model:String=id, yaw:Double=35.0)=org.json.JSONObject()
+            .put("schema",1).put("session",session).put("model",model)
+            .put("pose",org.json.JSONObject().put("yaw",yaw).put("pitch",5).put("zoom",1.2).put("x",0.1).put("y",-0.2))
+        try {
+            assertNull(GodotPoseExchange.resultFile(ctx,"../../outside"))
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            path.writeText(envelope(session="other").toString())
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            assertFalse(path.exists())
+            path.writeText(envelope(yaw=999.0).toString())
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            path.writeText(envelope(model="b".repeat(64)+".glb").toString())
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            path.writeText(envelope().toString())
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline+" "))
+            path.writeText(envelope().put("hiddenLayers",org.json.JSONArray()).toString())
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            path.writeText(envelope().toString())
+            val merged=checkNotNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            assertEquals(35.0,merged.getDouble("yaw"),0.00001)
+            assertEquals(1.2,merged.getDouble("exposure"),0.00001)
+            assertEquals(3,merged.getJSONArray("hiddenLayers").getInt(0))
+            assertEquals("metal",merged.getJSONObject("effects").getString("3"))
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+        } finally { path.delete() }
+    }
     @Test fun opensFrameAndReturnsWithoutMutatingModel() = exercise("fixture.glb",2,false)
     @Test fun loadsLargeRealGeometryAndRestoresOriginal() = exercise("large-fixture.glb",1,true)
 
@@ -110,6 +142,7 @@ class GodotEmbeddingTest {
                     assertNull("Memory admission denied",GodotPreviewBudget.rejection(ctx,file))
                     captureMemory(output,"$prefix-before-$round",false)
                     shell("logcat -c")
+                    val baseline=projects.getString("project-"+file.name,null)
                     scenario.onActivity { activity ->
                         MainActivity::class.java.getDeclaredMethod("openGodotPreview").apply{isAccessible=true}.invoke(activity)
                         val current=MainActivity::class.java.getDeclaredField("loadedModelFile").apply{isAccessible=true}.get(activity)
