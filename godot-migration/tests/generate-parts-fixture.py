@@ -16,6 +16,9 @@ primitive["material"]=0
 second=copy.deepcopy(primitive)
 second["material"]=1
 doc["materials"]=[{"name":"重复材质","pbrMetallicRoughness":{"baseColorFactor":[0.9,0.2,0.1,1],"metallicFactor":0,"roughnessFactor":0.7}},{"name":"重复材质","pbrMetallicRoughness":{"baseColorFactor":[0.1,0.4,0.9,1],"metallicFactor":0,"roughnessFactor":0.8}}]
+# Mixed explicit and implicit materials exercise the appended legacy default ID.
+if len(sys.argv)>3 and sys.argv[3]=="--default":
+    second.pop("material")
 doc["meshes"]=[{"primitives":[primitive,second]}]
 doc["nodes"]=[{"name":"重复","mesh":0,"children":[1]},{"name":"重复","mesh":0,"translation":[0.2,0,0]},{"name":"重复","mesh":0,"translation":[-0.2,0,0]}]
 doc["scenes"]=[{"nodes":[0,2]}]

@@ -156,6 +156,23 @@ func _run() -> void:
 		quit(1)
 		return
 	DirAccess.remove_absolute(result_path)
+	var default_path := path.get_base_dir() + "/starling-default.glb"
+	var default_hash := FileAccess.get_sha256(default_path)
+	if viewer.open_verified_glb(default_hash + ".glb",default_path) != OK or not viewer.material_supported or not viewer.material_index.has(2) or viewer.material_index.has(1) or viewer.material_index[2].size() != 3:
+		push_error("default material source mapping failed")
+		quit(1)
+		return
+	var default_mesh: MeshInstance3D = viewer.mesh_index[0].mesh
+	var original_default: Material = default_mesh.get_active_material(1)
+	var original_explicit: Material = default_mesh.get_active_material(0)
+	if not viewer.apply_legacy_materials({"hiddenLayers":[2]}) or default_mesh.get_active_material(1) != viewer.invisible_surface or default_mesh.get_active_material(0) != original_explicit:
+		push_error("default material hide failed")
+		quit(1)
+		return
+	if not viewer.apply_legacy_materials({}) or default_mesh.get_active_material(1) != original_default or FileAccess.get_sha256(default_path) != default_hash:
+		push_error("default material restore failed")
+		quit(1)
+		return
 	viewer.close_model()
 	if viewer.pivot.get_child_count() != 0 or viewer.active_id != "" or FileAccess.get_sha256(path) != before:
 		push_error("close or original asset preservation failed")

@@ -80,7 +80,17 @@ object GodotPoseExchange {
                     input.readFully(bytes)
                     JSONObject(String(bytes,Charsets.UTF_8).trim())
                 }
-                if(!mergeVisibility(merged,result.getJSONObject("visibility"),doc.optJSONArray("nodes")?.length()?:0,doc.optJSONArray("materials")?.length()?:0))return null
+                var materialCount=doc.optJSONArray("materials")?.length()?:0
+                val meshes=doc.getJSONArray("meshes")
+                var defaultSlot=false
+                for(i in 0 until meshes.length()){
+                    val primitives=meshes.getJSONObject(i).getJSONArray("primitives")
+                    for(j in 0 until primitives.length()){
+                        if(!primitives.getJSONObject(j).has("material"))defaultSlot=true
+                    }
+                }
+                if(defaultSlot)materialCount++
+                if(!mergeVisibility(merged,result.getJSONObject("visibility"),doc.optJSONArray("nodes")?.length()?:0,materialCount))return null
             }
             merged
         }catch(_:Exception){null}

@@ -305,6 +305,9 @@ func _index_source_materials(state: GLTFState) -> void:
 	if materials.size() != source_materials.size() or materials.size() > 2048:
 		return
 	var candidate: Dictionary = {}
+	var imported_meshes := state.get_meshes()
+	if imported_meshes.size() != meshes.size():
+		return
 	for id in mesh_index:
 		var mesh: MeshInstance3D = mesh_index[id].mesh
 		if id >= nodes.size() or mesh.material_override != null:
@@ -313,18 +316,30 @@ func _index_source_materials(state: GLTFState) -> void:
 		if mesh_id < 0 or mesh_id >= meshes.size():
 			return
 		var primitives: Array = meshes[mesh_id].get("primitives", [])
-		if mesh.mesh.get_surface_count() != primitives.size():
+		var imported: ImporterMesh = imported_meshes[mesh_id].get_mesh()
+		if imported == null or imported.get_surface_count() != primitives.size() or mesh.mesh.get_surface_count() != primitives.size():
 			return
 		for surface in range(primitives.size()):
 			var material_id: int = primitives[surface].get("material", -1)
-			# Default/unassigned or transformed materials need their own verified mapping.
-			if material_id < 0 or material_id >= materials.size():
-				return
-			if materials[material_id] == null or mesh.get_active_material(surface) != materials[material_id]:
+			var label := ""
+			var active := mesh.get_active_material(surface)
+			if not primitives[surface].has("material"):
+				# Legacy namedLocalBuffer appends ONE shared default slot to source IDs.
+				# Godot 4.5.1 generates a fresh StandardMaterial3D for each such primitive.
+				material_id = source_materials.size()
+				if material_id >= 2048 or not active is StandardMaterial3D or materials.has(active):
+					return
+				label = "默认材质"
+			else:
+				if material_id < 0 or material_id >= materials.size() or materials[material_id] == null or active != materials[material_id]:
+					return
+				label = str(source_materials[material_id].get("name", ""))
+			# Require the exact importer surface resource even for default materials.
+			if active != imported.get_surface_material(surface):
 				return
 			if not candidate.has(material_id):
 				candidate[material_id] = []
-			candidate[material_id].append({"mesh": mesh, "surface": surface, "original": mesh.get_surface_override_material(surface), "label": source_materials[material_id].get("name", "")})
+			candidate[material_id].append({"mesh": mesh, "surface": surface, "original": mesh.get_surface_override_material(surface), "label": label})
 	if candidate.is_empty():
 		return
 	material_index = candidate
