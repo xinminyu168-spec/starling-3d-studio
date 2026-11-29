@@ -147,7 +147,9 @@ export function terrainMaterial() {
       c *= 1. - .1 * gCrack * (1. - gRidge) * smoothstep(.35, .65, vnoise2(vWPos.xz * .4));
       c = mix(c, c * 1.1 + .04, gRidge);
       // 步道：压实的盐，偏暖灰、几乎没有裂纹，中间两道浅浅的踩痕
-      c = mix(c, vec3(.70, .64, .52) * (.95 + .08 * vnoise2(vWPos.xz * 3.)), gPath * .85);
+      c = mix(c, vec3(.6, .55, .45) * (.93 + .1 * vnoise2(vWPos.xz * 3.)), gPath * .9);
+      float rim = inH(hUV(vWPos.xz)) ? 1. - smoothstep(.0, .18, abs(texture2D(tH, hUV(vWPos.xz)).a - uPathHalf - .05)) : 0.;
+      c = mix(c, SALT * 1.08, rim * .6);                                  // 步道边缘一圈被踩碎、翻起的白盐
       // 潮线湿润：变暗并偏向湿矿物色（干湿对比是本题材的核心）
       // 水下：白色钙华透过浅水仍然很亮，只按水深吸收（青色），不按「湿」压暗
       float sub = smoothstep(uTide + .01, uTide - .03, vWPos.y);

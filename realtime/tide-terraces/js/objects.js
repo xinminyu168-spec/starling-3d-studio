@@ -168,7 +168,7 @@ export function crystalColumns(T, mat, maxCount) {
         const hgt = clamp(lerp(C.height[0], C.height[1], Math.pow(rnd(), 0.9) * scale * (m === 0 ? 1.25 : 0.85)) * (1 - md * 0.6), C.height[0], C.height[1]);
         if (!okSpot(x, y, dia / 2)) continue;
         if (hgt < dia * 1.8) continue;                                   // 柱状：高至少是直径的 1.8 倍，不长成「金字塔」
-        const tilt = (m === 0 ? 0.05 : 0.1 + 0.35 * (md / (0.55 * scale + 1e-3))) + rnd() * 0.08;   // 外围的柱子向外放射
+        const tilt = (m === 0 ? 0.04 : 0.06 + 0.22 * (md / (0.55 * scale + 1e-3))) + rnd() * 0.05;   // 外围的柱子向外放射
         items.push({ x, y, dia, hgt, tilt, dir: md > 0 ? ma : rnd() * 6.28, spin: rnd() * 6.28, proto: Math.floor(rnd() * 4) });
         if (items.length >= C.max) break;
       }
