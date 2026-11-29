@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "enabled": true,
+  "revision": "R1",
+  "sourceSha256": "c661f095cc5794bbefc75768f958413913afbcd9c1ea492ed1d67b3a4c529aaa",
+  "recipe": "opaque-jpeg-pbr-v1",
+  "detail": 0.18,
+  "roughnessDelta": 0.025,
+  "note": "原始图集局部微对比精修、粗糙度微调；保留原模型几何、UV、原法线纹理。此版本不含减面网格。"
+}
