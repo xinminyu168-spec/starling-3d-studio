@@ -115,6 +115,33 @@ class ModelLibraryTest {
 
     private fun modelRow(label: String) = device.wait(Until.findObject(By.textStartsWith(label)), 10_000)
 
+    @Test fun libraryNamesAndDependentSourceProtection() {
+        val tag=SystemClock.elapsedRealtime().toString()
+        val bytes=fixture("name-"+tag)
+        val source=ModelFiles.install(context,bytes.inputStream())
+        val child=ModelFiles.install(context,fixture("child-"+tag).inputStream())
+        val projects=context.getSharedPreferences("studio_model_projects",0)
+        try {
+            assertEquals("角色 素材.glb",ModelFiles.rename(context,source.name,"角色 素材"))
+            assertEquals("角色 素材.glb",context.getSharedPreferences("studio_ui",0).getString("model-name-"+source.name,null))
+            assertArrayEquals(bytes,source.readBytes())
+            assertTrue(runCatching{ModelFiles.rename(context,source.name,"  ")}.isFailure)
+            projects.edit().putString("art-parent-"+child.name,source.name).commit()
+            assertTrue(ModelFiles.hasDerived(context,source.name))
+            assertTrue(runCatching{ModelFiles.remove(context,source.name)}.isFailure)
+            assertTrue(source.exists())
+            ModelFiles.remove(context,child.name)
+            assertFalse(ModelFiles.hasDerived(context,source.name))
+            ModelFiles.remove(context,source.name)
+            assertNull(ModelFiles.find(context,source.name))
+            assertNull(context.getSharedPreferences("studio_ui",0).getString("model-name-"+source.name,null))
+            assertTrue(runCatching{ModelFiles.remove(context,"../studio-assets/full.glb")}.isFailure)
+        } finally {
+            projects.edit().remove("art-parent-"+child.name).commit()
+            source.delete();child.delete()
+        }
+    }
+
     @Test fun importsPersistAndSwitchWithOriginalAfterRelaunch() {
         val tag = SystemClock.elapsedRealtime().toString()
         val first = fixture("first-" + tag)
@@ -212,6 +239,40 @@ class ModelLibraryTest {
                 loaded(scenario, firstFile)
                 assertEquals(secondFile, second.inputStream().use { ModelFiles.install(context, it) })
                 assertArrayEquals(second, secondFile.readBytes())
+
+                // UI: upload entry, persistent Chinese name, active-model delete protection.
+                openLibrary()
+                assertNotNull(device.wait(Until.findObject(By.text("上传素材")), 10_000))
+                device.wait(Until.findObject(By.text("管理素材")), 10_000)!!.click()
+                modelRow(firstName)!!.click()
+                device.wait(Until.findObject(By.text("重命名")), 10_000)!!.click()
+                val editor=device.wait(Until.findObject(By.clazz("android.widget.EditText")),10_000)
+                assertNotNull(editor)
+                editor!!.text="Renamed-"+tag
+                device.wait(Until.findObject(By.text("保存")),10_000)!!.click()
+                val newName="Renamed-"+tag+".glb"
+                modelRow(newName)!!.click()
+                device.wait(Until.findObject(By.text("删除素材")),10_000)!!.click()
+                assertNotNull(device.wait(Until.findObject(By.text("素材正在使用")),10_000))
+                assertTrue(firstFile.exists())
+                device.wait(Until.findObject(By.text("确定")),10_000)!!.click()
+                modelRow("原模型")!!.click()
+                loaded(scenario, originalFile)
+                openLibrary()
+                assertNotNull(modelRow(newName))
+                device.wait(Until.findObject(By.text("管理素材")),10_000)!!.click()
+                modelRow(newName)!!.click()
+                device.wait(Until.findObject(By.text("删除素材")),10_000)!!.click()
+                device.wait(Until.findObject(By.text("取消")),10_000)!!.click()
+                assertTrue(firstFile.exists())
+                device.wait(Until.findObject(By.text("删除素材")),10_000)!!.click()
+                device.wait(Until.findObject(By.text("确认删除")),10_000)!!.click()
+                waitUntil(scenario,"Deleted model still exists"){!firstFile.exists()}
+                assertNull(ModelFiles.find(context,firstFile.name))
+                assertNull(projects.getString("project-"+firstFile.name,null))
+                assertArrayEquals(second,secondFile.readBytes())
+                assertArrayEquals(originalBytes,originalFile.readBytes())
+                assertNull(ModelFiles.find(context,originalFile.name))
             }
         } finally {
             for (uri in listOf(firstUri, secondUri, invalidUri)) {
