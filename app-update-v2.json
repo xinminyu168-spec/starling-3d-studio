@@ -2,9 +2,9 @@
   "schema": 1,
   "certificateSha256": "065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba",
   "enabled": true,
-  "versionCode": 99,
-  "versionName": "9.7",
-  "url": "https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/updates/starling-new-v99.apk",
-  "sha256": "2d80537c7065541c3e2693b8a9e093e2a4aa31ced2a6a1713adfec97872e580d",
-  "size": 12175349
+  "versionCode": 101,
+  "versionName": "9.8.1",
+  "url": "https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/updates/starling-new-v101.apk",
+  "sha256": "33dd62d099ced43bfa6e76a69293a78e5fc3c0cc96bc88fef924247887dbad58",
+  "size": 12191733
 }
