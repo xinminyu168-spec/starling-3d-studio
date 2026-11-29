@@ -33,8 +33,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 99
-  versionName '9.7'
+  versionCode 101
+  versionName '9.8.1'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -815,6 +815,36 @@ class MainActivity : Activity() {
  }
  private var builtInReady=false
  private var standaloneBar:LinearLayout?=null
+ private var previewMode=false
+ private var previewExit:Button?=null
+ private fun setPreviewMode(enabled:Boolean){
+  if(enabled&&(modelBusy()||viewer.asset==null)){
+   Toast.makeText(this,"请在模型加载完成后进入全屏预览",Toast.LENGTH_SHORT).show();return
+  }
+  previewMode=enabled
+  standaloneBar?.visibility=if(enabled)android.view.View.GONE else android.view.View.VISIBLE
+  if(enabled&&previewExit==null){
+   fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+   val exit=Button(this).apply{
+    text="退出预览";isAllCaps=false;textSize=12f;minHeight=dp(48);minWidth=dp(96)
+    setTextColor(Color.WHITE)
+    backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(36,46,62))
+    contentDescription="退出全屏预览"
+    setOnClickListener{setPreviewMode(false)}
+   }
+   (surface.parent as FrameLayout).addView(exit,FrameLayout.LayoutParams(-2,dp(48),Gravity.TOP or Gravity.END).apply{
+    topMargin=dp(8);rightMargin=dp(8)
+   })
+   previewExit=exit
+  }
+  previewExit?.visibility=if(enabled)android.view.View.VISIBLE else android.view.View.GONE
+  if(enabled)previewExit?.bringToFront()
+  js("window.studioPreview&&studioPreview("+enabled+")")
+ }
+ @Deprecated("Legacy back handling for targetSdk 32")
+ override fun onBackPressed(){
+  if(previewMode)setPreviewMode(false)else super.onBackPressed()
+ }
  private var localDoc:JSONObject?=null
  private var localJsonSize=0
  private data class ModelLayer(val id:Int,val label:String,val definition:JSONObject,val bindings:List<SkinBinding>)
@@ -888,6 +918,8 @@ class MainActivity : Activity() {
  private var rimLamp=0
  private var pausedResources=false
  private var artCheckBusy=false
+ private var modelLibraryOpen=false
+ private var libraryRenameEditor:EditText?=null
  private var artPrompted=""
  private var artLastCheck=0L
  private var pendingArtAppliedKey:String?=null
@@ -1009,39 +1041,68 @@ class MainActivity : Activity() {
   builtInReady=false;initialized=true;pausedResources=true;regionModel=false;diagnostic=false
   web.visibility=android.view.View.GONE
   if(standaloneBar==null){
-   val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(25,32,43));setPadding(8,8,8,8)}
+   fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+   val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(20,26,36));setPadding(dp(6),dp(3),dp(6),dp(4))}
    fun row():LinearLayout=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;panel.addView(this,LinearLayout.LayoutParams(-1,-2))}
    fun action(target:LinearLayout,label:String,primary:Boolean=false,fn:()->Unit){
     target.addView(Button(this).apply{
-     text=label;isAllCaps=false;textSize=12f;minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0;setPadding(4,9,4,9)
+     text=label;isAllCaps=false;textSize=12f;minWidth=0;minimumWidth=0;minHeight=dp(48);setPadding(dp(2),dp(4),dp(2),dp(4))
      setTextColor(Color.WHITE)
-     if(primary)backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(45,104,191))
+     backgroundTintList=android.content.res.ColorStateList.valueOf(if(primary)Color.rgb(45,104,191) else Color.rgb(36,46,62))
      setOnClickListener{if(!loading&&!candidateImporting&&!exportBusy&&!modelPickerOpen&&!eyePreparing)fn()
      else Toast.makeText(this@MainActivity,"请先完成当前操作",Toast.LENGTH_SHORT).show()}
-    },LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(2,2,2,2)})
+    },LinearLayout.LayoutParams(0,dp(48),1f).apply{setMargins(dp(2),dp(1),dp(2),dp(1))})
    }
+   status.setTextColor(Color.rgb(190,205,226));status.textSize=11f;status.setPadding(dp(6),dp(2),dp(6),dp(2));status.maxLines=2
+   status.ellipsize=android.text.TextUtils.TruncateAt.END
+   status.setOnClickListener{android.app.AlertDialog.Builder(this).setTitle("工作台状态").setMessage(status.text).setPositiveButton("关闭",null).show()}
+   val summary=row()
+   summary.gravity=Gravity.CENTER_VERTICAL
+   summary.addView(status,LinearLayout.LayoutParams(0,-2,1f))
+   summary.addView(Button(this).apply{
+    text="全屏预览";isAllCaps=false;textSize=12f;minWidth=0;minHeight=dp(48);setPadding(dp(5),0,dp(5),0)
+    setTextColor(Color.WHITE)
+    backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(36,46,62))
+    setOnClickListener{setPreviewMode(true)}
+   },LinearLayout.LayoutParams(dp(92),dp(48)))
    val files=row()
-   action(files,"导入模型",true){Controls().send("modelImport","{}")}
-   action(files,"导出模型",true){beginModelExport()}
    action(files,"模型库"){showModelLibrary()}
+   action(files,"导入模型",true){Controls().send("modelImport","{}")}
+   action(files,"导出模型"){beginModelExport()}
    action(files,"设置"){showStandaloneSettings()}
    val tools=row()
    action(tools,"几何层"){showGeometryLayers()}
    action(tools,"材质层"){showLocalLayers()}
    action(tools,"最高画质"){if(viewer.asset!=null)maximumPreset() else status.text="请先导入模型"}
    action(tools,"渲染图片"){chooseExport()}
-   status.setTextColor(Color.WHITE);status.setPadding(8,6,8,8);status.maxLines=3
-   panel.addView(status,LinearLayout.LayoutParams(-1,-2))
    (surface.parent as FrameLayout).addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
    standaloneBar=panel
-   var lastX=0f;var lastY=0f
+   var lastX=0f;var lastY=0f;var lastSpan=0f;var lastCount=0
    surface.setOnTouchListener{_,event->
+    val count=event.pointerCount
+    val two=count>=2
+    val cx=if(two)(event.getX(0)+event.getX(1))*.5f else event.x
+    val cy=if(two)(event.getY(0)+event.getY(1))*.5f else event.y
+    val span=if(two)kotlin.math.hypot(event.getX(0)-event.getX(1),event.getY(0)-event.getY(1)) else 0f
     when(event.actionMasked){
-     MotionEvent.ACTION_DOWN->{lastX=event.x;lastY=event.y;true}
-     MotionEvent.ACTION_MOVE->{if(!loading&&!candidateImporting&&viewer.asset!=null){yaw=(yaw+(event.x-lastX)*.35f)%360f;pitch=(pitch+(event.y-lastY)*.25f).coerceIn(-85f,85f);spinning=false;pendingPose=true};lastX=event.x;lastY=event.y;true}
-     MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->true
-     else->true
+     MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_POINTER_UP->{lastCount=0}
+     MotionEvent.ACTION_MOVE->{
+      if(count==lastCount&&!modelBusy()&&viewer.asset!=null){
+       if(two){
+        if(lastSpan>3f&&span>3f)zoom=(zoom*span/lastSpan).coerceIn(.3f,2.5f)
+        val scale=2.4f/surface.height.coerceAtLeast(1)
+        panX=(panX+(cx-lastX)*scale).coerceIn(-1.5f,1.5f)
+        panY=(panY-(cy-lastY)*scale).coerceIn(-1.5f,1.5f)
+       }else{
+        yaw=(yaw+(cx-lastX)*.35f)%360f;pitch=(pitch+(cy-lastY)*.25f).coerceIn(-85f,85f)
+       }
+       spinning=false;pendingPose=true;pendingProjectSave=true;lastPoseChange=android.os.SystemClock.uptimeMillis()
+      }
+      lastCount=count
+     }
+     MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{lastCount=0}
     }
+    lastX=cx;lastY=cy;lastSpan=span;true
    }
   }
   if(viewer.asset==null){selected="full";importedFile=null;candidateMode=0}
@@ -1051,29 +1112,50 @@ class MainActivity : Activity() {
   if(active)appUpdates.start()
  }
  private fun showStandaloneSettings(){
-  val categories=arrayOf("模型与工程","画质与灯光","几何与材质","视角与构图","输出与备份","系统与更新")
-  android.app.AlertDialog.Builder(this).setTitle("设置").setItems(categories){_,i->
-   if(loading||candidateImporting||exportBusy||modelPickerOpen||eyePreparing)return@setItems
-   when(i){
-    0->standaloneMenu("模型与工程",arrayOf("导入模型 GLB","模型库","导入完整工程 ZIP","保存当前工程","恢复原角色")){n->when(n){0->Controls().send("modelImport","{}");1->showModelLibrary();2->beginProjectImport();3->saveProjectFromMenu();4->showAssetRecovery("原角色素材尚未恢复")}}
-    1->showLocalRenderSettings()
-    2->standaloneMenu("几何与材质",arrayOf("几何部件树","材质层与效果")){n->if(n==0)showGeometryLayers()else showLocalLayers()}
-    3->standaloneMenu("视角与构图",arrayOf("正面","侧面","背面","放大","缩小","自动旋转 / 停止","复位")){n->
-     when(n){0,1,2->{yaw=n*90f;pitch=0f;spinning=false};3->zoom=(zoom*1.15f).coerceAtMost(2.5f);4->zoom=(zoom/1.15f).coerceAtLeast(.3f);5->spinning=!spinning;6->{yaw=0f;pitch=0f;zoom=1f;panX=0f;panY=0f;spinning=false}}
-     applyTransform();saveLocalProject()
-    }
-    4->standaloneMenu("输出与备份",arrayOf("导出模型 GLB","导出完整工程 ZIP","渲染图片")){n->when(n){0->beginModelExport();1->beginProjectExport();2->chooseExport()}}
-    5->standaloneMenu("系统与更新",arrayOf("检查更新","恢复原角色素材")){n->
-     if(n==0){appUpdates.check(true);sync(manual=true)}else showAssetRecovery("原角色素材尚未恢复")
-    }
+  if(modelBusy()){showBusyModelNotice();return}
+  fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+  val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8))}
+  val scroll=ScrollView(this).apply{addView(panel)}
+  val dialog=android.app.AlertDialog.Builder(this).setTitle("工作台设置").setView(scroll).setNegativeButton("关闭",null).create()
+  fun group(title:String,items:List<Pair<String,()->Unit>>){
+   panel.addView(TextView(this).apply{text=title;textSize=15f;setTextColor(Color.rgb(160,192,238));setPadding(dp(4),dp(12),dp(4),dp(4))})
+   for(pair in items.chunked(2)){
+    val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+    panel.addView(row,LinearLayout.LayoutParams(-1,-2))
+    for((label,fn) in pair)row.addView(Button(this).apply{
+     text=label;isAllCaps=false;textSize=13f;minWidth=0;minimumWidth=0;minHeight=dp(48);setPadding(dp(4),dp(4),dp(4),dp(4))
+     setOnClickListener{if(!modelBusy()){dialog.dismiss();fn()}else showBusyModelNotice()}
+    },LinearLayout.LayoutParams(0,dp(52),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
+    if(pair.size==1)row.addView(android.view.View(this),LinearLayout.LayoutParams(0,dp(52),1f))
    }
-  }.setNegativeButton("关闭",null).show()
- }
- private fun standaloneMenu(title:String,items:Array<String>,fn:(Int)->Unit){
-  android.app.AlertDialog.Builder(this).setTitle(title).setItems(items){_,i->if(!loading&&!candidateImporting&&!exportBusy&&!modelPickerOpen&&!eyePreparing)fn(i)}.setNegativeButton("关闭",null).show()
+  }
+  fun poseChange(fn:()->Unit){fn();applyTransform();saveLocalProject()}
+  group("画质与材质",listOf(
+   "最高画质" to {if(viewer.asset!=null)maximumPreset()else status.text="请先导入模型"},
+   "画质与灯光" to {showLocalRenderSettings()},
+   "几何部件树" to {showGeometryLayers()},"材质层与效果" to {showLocalLayers()}))
+  group("视角与构图",listOf(
+   "正面" to {poseChange{yaw=0f;pitch=0f;spinning=false}},
+   "侧面" to {poseChange{yaw=90f;pitch=0f;spinning=false}},
+   "背面" to {poseChange{yaw=180f;pitch=0f;spinning=false}},
+   "复位视角" to {poseChange{yaw=0f;pitch=0f;zoom=1f;panX=0f;panY=0f;spinning=false}},
+   "放大" to {poseChange{zoom=(zoom*1.15f).coerceAtMost(2.5f)}},
+   "缩小" to {poseChange{zoom=(zoom/1.15f).coerceAtLeast(.3f)}},
+   "自动旋转 / 停止" to {poseChange{spinning=!spinning}}))
+  group("工程与输出",listOf(
+   "导入模型 GLB" to {Controls().send("modelImport","{}")},"模型库" to {showModelLibrary()},
+   "导入完整工程 ZIP" to {beginProjectImport()},"保存当前工程" to {saveProjectFromMenu()},
+   "导出模型 GLB" to {beginModelExport()},"导出完整工程 ZIP" to {beginProjectExport()},
+   "渲染图片" to {chooseExport()}))
+  group("系统与更新",listOf(
+   "检查更新" to {appUpdates.check(true);sync(manual=true)},
+   "恢复原角色素材" to {showAssetRecovery("原角色素材尚未恢复")}))
+  dialog.setOnShowListener{dialog.window?.setLayout(-1,(resources.displayMetrics.heightPixels*.82f).toInt())}
+  dialog.show()
  }
  private fun hideStandaloneControls(){
-  standaloneBar?.let{panel->panel.removeView(status);(panel.parent as? android.view.ViewGroup)?.removeView(panel)}
+  setPreviewMode(false)
+  standaloneBar?.let{panel->(status.parent as? android.view.ViewGroup)?.removeView(status);(panel.parent as? android.view.ViewGroup)?.removeView(panel)}
   standaloneBar=null
   surface.setOnTouchListener(null)
   web.visibility=android.view.View.VISIBLE
@@ -1148,6 +1230,7 @@ class MainActivity : Activity() {
      val j=JSONObject(data)
      when(command){
       "ready"->{if(selected=="imported")syncLocalUi();syncDetailAA();js("window.studioCandidate&&studioCandidate("+candidateMode+")");js("window.studioSourceBaseline&&studioSourceBaseline("+sourceBaseline+");window.studioLensZoom&&studioLensZoom("+lensZoom+")");js("window.studioLightProfile&&studioLightProfile("+lightProfile+")");js("window.studioIris&&studioIris("+(eyeActive&&!loading)+");window.studioIrisStrength&&studioIrisStrength("+irisStrength+")");js("window.studioPores&&studioPores("+poreStrength+")");js("window.studioSkin&&studioSkin("+skinSoftness+")");js("window.studioRefine&&studioRefine("+refineAtlas+")");js("window.studioLook&&studioLook("+cinematic+")");js("studioStatus("+JSONObject.quote(status.text.toString())+");studioModel("+JSONObject.quote(selected)+")");if(loading)js("window.studioProgress&&studioProgress("+lastLoadPercent.coerceAtLeast(0)+")") else if(viewer.asset!=null)syncLoadedModel()}
+      "previewMode"->setPreviewMode(j.optBoolean("enabled",false))
       "pose"->{yaw=j.optDouble("yaw",0.0).toFloat();pitch=j.optDouble("pitch",0.0).toFloat().coerceIn(-85f,85f);zoom=j.optDouble("zoom",1.0).toFloat().coerceIn(.3f,2.5f);panX=j.optDouble("x",0.0).toFloat().coerceIn(-1.5f,1.5f);panY=j.optDouble("y",0.0).toFloat().coerceIn(-1.5f,1.5f);spinning=j.optBoolean("spin",false);pendingPose=true;pendingProjectSave=true;lastPoseChange=android.os.SystemClock.uptimeMillis()}
       "model"->when(val mode=j.optString("mode")){
        "imported"->showModelLibrary()
@@ -1810,92 +1893,198 @@ class MainActivity : Activity() {
   }.start()
  }
  private fun showModelLibrary(){
-  if(modelBusy()){showBusyModelNotice();return}
-  val models=ModelFiles.list(this)
-  val names=models.map(::localModelName)
-  val counts=names.groupingBy{it}.eachCount()
-  val original=StudioAssets.originalMode(this,preferredOriginalMode())
-  val originalLabel=when(original){"mobile"->"原模型 · 轻量";"full"->"原模型 · 高精度";else->"原模型 · 恢复素材"}
-  val labels=(listOf(originalLabel)+models.mapIndexed{i,file->
-   val name=names[i]
-   val tag=if(counts.getValue(name)>1)" · "+file.name.take(8) else ""
-   name+tag+" · "+String.format(java.util.Locale.ROOT,"%.1f MB",file.length()/1000000.0)
-  }).toTypedArray()
-  val current=if(selected=="imported"){
-   models.indexOfFirst{it==loadedModelFile}.let{if(it<0)-1 else it+1}
-  }else if(candidateMode==0&&loadedModelFile!=null)0 else -1
-  android.app.AlertDialog.Builder(this).setTitle("模型库").setSingleChoiceItems(labels,current){dialog,index->
-   dialog.dismiss()
-   if(modelBusy()){showBusyModelNotice();return@setSingleChoiceItems}
-   if(index==0)switchToOriginal(preferredOriginalMode())else openLibraryModel(models[index-1])
-  }.setNegativeButton("关闭",null)
-   .setNeutralButton("管理素材"){_,_->showManageModelLibrary()}
-   .setPositiveButton("上传素材"){_,_->beginModelImport()}.show()
- }
- private fun showManageModelLibrary(){
-  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
-  val models=ModelFiles.list(this)
-  if(models.isEmpty()){
-   android.app.AlertDialog.Builder(this).setTitle("管理素材").setMessage("还没有导入素材。原模型不在可删除的素材列表中。")
-    .setNegativeButton("返回"){_,_->showModelLibrary()}
-    .setPositiveButton("上传素材"){_,_->beginModelImport()}.show()
-   return
-  }
-  val rows=models.map{f->localModelName(f)+" · "+f.name.take(8)+(if(f==loadedModelFile)" · 使用中" else "")}.toTypedArray()
-  android.app.AlertDialog.Builder(this).setTitle("选择要管理的素材").setItems(rows){_,index->showModelActions(models[index])}
-   .setNegativeButton("返回"){_,_->showModelLibrary()}.show()
- }
- private fun showModelActions(file:File){
-  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
-  if(ModelFiles.find(this,file.name)==null){showManageModelLibrary();return}
-  android.app.AlertDialog.Builder(this).setTitle(localModelName(file)).setItems(arrayOf("打开素材","重命名","删除素材")){_,index->
-   when(index){0->openLibraryModel(file);1->showRenameModel(file);2->confirmDeleteModel(file)}
-  }.setNegativeButton("返回"){_,_->showManageModelLibrary()}.show()
- }
- private fun showRenameModel(file:File){
-  val input=android.widget.EditText(this).apply{
-   setSingleLine(true);setText(localModelName(file).removeSuffix(".glb"));selectAll()
-   filters=arrayOf(android.text.InputFilter.LengthFilter(90))
-   inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-  }
-  val wrap=android.widget.FrameLayout(this).apply{
-   val p=(20*resources.displayMetrics.density).toInt();setPadding(p,p,p,0);addView(input)
-  }
-  val dialog=android.app.AlertDialog.Builder(this).setTitle("素材名称").setView(wrap)
-   .setNegativeButton("取消"){_,_->showModelActions(file)}.setPositiveButton("保存",null).create()
-  dialog.setOnShowListener{
-   dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-    if(modelBusy()||artCheckBusy){showBusyModelNotice();return@setOnClickListener}
-    val result=runCatching{ModelFiles.rename(this,file.name,input.text.toString())}
-    result.fold(onSuccess={name->
-     if(file==loadedModelFile)syncLoadedModel()
-     status.text="素材已重命名："+name
-     Toast.makeText(this,status.text,Toast.LENGTH_SHORT).show()
-     dialog.dismiss();showManageModelLibrary()
-    },onFailure={input.error=it.message?:"无法保存名称"})
+  if(modelBusy()||modelLibraryOpen){showBusyModelNotice();return}
+  val ctx=this
+  fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+  val panel=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
+  val hint=TextView(ctx).apply{textSize=13f;setPadding(0,0,0,dp(8))}
+  panel.addView(hint)
+  val top=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL}
+  val library=Button(ctx).apply{text="素材库";isAllCaps=false}
+  val trash=Button(ctx).apply{text="回收站";isAllCaps=false}
+  top.addView(library,LinearLayout.LayoutParams(0,dp(48),1f))
+  top.addView(trash,LinearLayout.LayoutParams(0,dp(48),1f))
+  panel.addView(top)
+  val scroll=ScrollView(ctx).apply{isFillViewport=false}
+  val rows=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
+  scroll.addView(rows)
+  // AlertDialog custom content may be measured with wrap-content before window sizing.
+  // A bounded explicit viewport prevents a zero-height weighted ScrollView.
+  val listHeight=(resources.displayMetrics.heightPixels*.43f).toInt().coerceAtLeast(dp(110))
+  panel.addView(scroll,LinearLayout.LayoutParams(-1,listHeight))
+  val notice=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL;visibility=android.view.View.GONE}
+  val noticeText=TextView(ctx).apply{textSize=13f;gravity=Gravity.CENTER_VERTICAL}
+  val undo=Button(ctx).apply{text="撤销";isAllCaps=false;minWidth=0}
+  notice.addView(noticeText,LinearLayout.LayoutParams(0,dp(48),1f));notice.addView(undo)
+  panel.addView(notice)
+  val dialog=android.app.AlertDialog.Builder(ctx).setTitle("模型库").setView(panel)
+   .setNegativeButton("关闭",null).setPositiveButton("导入素材",null).create()
+  var inTrash=false
+  var editing:String?=null
+  var undoId:String?=null
+  fun keyboardWindow(){
+   dialog.window?.apply{
+    // AlertDialog was created without an editor; Android may mark it ALT_FOCUSABLE_IM.
+    clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_FULLSCREEN)
+    setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED)
    }
   }
+  fun hideRenameKeyboard(){
+   libraryRenameEditor?.let{input->
+    (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(input.windowToken,0)
+    input.clearFocus()
+   }
+   libraryRenameEditor=null
+  }
+  fun focusRename(input:EditText){
+   keyboardWindow()
+   input.requestFocus()
+   // PopupMenu dismissal can return focus to the dialog a few frames later.
+   // Bounded retries handle that transition without continuously forcing the IME.
+   fun show(){
+    if(!dialog.isShowing||libraryRenameEditor!==input||!input.isAttachedToWindow||!input.hasWindowFocus())return
+    input.requestFocus()
+    input.requestRectangleOnScreen(android.graphics.Rect(0,0,input.width,input.height),true)
+    if(android.os.Build.VERSION.SDK_INT>=30){
+     if(input.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime())==true)return
+     input.windowInsetsController?.show(android.view.WindowInsets.Type.ime())
+    }
+    (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+   }
+   input.post{show()}
+   for(delay in longArrayOf(100L,300L,650L))input.postDelayed({show()},delay)
+  }
+  fun busy():Boolean{
+   if(modelBusy()){showBusyModelNotice();return true}
+   return false
+  }
+  fun report(message:String){status.text=message;Toast.makeText(ctx,message,Toast.LENGTH_SHORT).show()}
+  fun restore(id:String){
+   if(busy())return
+   runCatching{ModelFiles.restoreTrashed(ctx,id)}.fold(
+    onSuccess={undoId=null;notice.visibility=android.view.View.GONE;report("素材已恢复")},
+    onFailure={report(it.message?:"恢复失败")})
+  }
+  fun refresh(){
+   val previousScroll=scroll.scrollY
+   libraryRenameEditor=null
+   scroll.layoutParams=LinearLayout.LayoutParams(-1,if(editing==null)listHeight else (resources.displayMetrics.heightPixels*.25f).toInt().coerceAtLeast(dp(112)))
+   rows.removeAllViews()
+   library.isEnabled=inTrash;trash.isEnabled=!inTrash
+   hint.text=if(inTrash)"删除的素材保存在这里，可随时恢复。不会释放磁盘空间。" else "轻点打开 · 长按或点击 ⋮ 管理素材"
+   val models=if(inTrash)ModelFiles.trashed(ctx) else ModelFiles.list(ctx)
+   if(!inTrash){
+    val original=StudioAssets.originalMode(ctx,preferredOriginalMode())
+    val label=when(original){"mobile"->"原模型 · 轻量";"full"->"原模型 · 高精度";else->"原模型 · 恢复素材"}
+    rows.addView(Button(ctx).apply{
+     text=label;isAllCaps=false;gravity=Gravity.CENTER_VERTICAL or Gravity.START
+     setOnClickListener{if(!busy()){dialog.dismiss();switchToOriginal(preferredOriginalMode())}}
+    },LinearLayout.LayoutParams(-1,dp(52)))
+   }
+   if(models.isEmpty())rows.addView(TextView(ctx).apply{
+    text=if(inTrash)"回收站为空" else "还没有导入素材";setPadding(0,dp(24),0,dp(24));gravity=Gravity.CENTER
+   })
+   val counts=models.map(::localModelName).groupingBy{it}.eachCount()
+   for(file in models){
+    val id=file.name
+    val card=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(56)}
+    val title=localModelName(file)
+    if(editing==id&&!inTrash){
+     card.orientation=LinearLayout.VERTICAL
+     val input=EditText(ctx).apply{
+      inputType=android.text.InputType.TYPE_CLASS_TEXT
+      setSingleLine(true);setText(title.removeSuffix(".glb"));setSelection(text.length)
+      filters=arrayOf(android.text.InputFilter.LengthFilter(90))
+      isFocusable=true;isFocusableInTouchMode=true;showSoftInputOnFocus=true
+      this.hint="输入素材名称";contentDescription="素材名称"
+     }
+     libraryRenameEditor=input
+     card.addView(input,LinearLayout.LayoutParams(-1,dp(52)))
+     val save=Button(ctx).apply{text="保存";isAllCaps=false;minWidth=0}
+     val cancel=Button(ctx).apply{text="取消";isAllCaps=false;minWidth=0}
+     val actions=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL}
+     actions.addView(save,LinearLayout.LayoutParams(0,dp(48),1f))
+     actions.addView(cancel,LinearLayout.LayoutParams(0,dp(48),1f))
+     card.addView(actions,LinearLayout.LayoutParams(-1,-2))
+     fun commitName(){
+      if(busy())return
+      runCatching{ModelFiles.rename(ctx,id,input.text.toString())}.fold(onSuccess={name->
+       if(file==loadedModelFile)syncLoadedModel()
+       editing=null
+       hideRenameKeyboard()
+       report("素材已重命名："+name);refresh()
+      },onFailure={input.error=it.message?:"无法保存名称"})
+     }
+     save.setOnClickListener{commitName()}
+     input.setOnEditorActionListener{_,action,_->if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){commitName();true}else false}
+     input.imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+     cancel.setOnClickListener{
+      hideRenameKeyboard()
+      editing=null;refresh()
+     }
+     rows.addView(card,LinearLayout.LayoutParams(-1,-2))
+     input.setOnClickListener{focusRename(input)}
+     focusRename(input)
+     continue
+    }
+    val tag=if((counts[title]?:0)>1)" · "+id.take(8) else ""
+    val active=file==loadedModelFile||file==importedFile
+    val label=TextView(ctx).apply{
+     text=title+tag+"\n"+String.format(java.util.Locale.ROOT,"%.1f MB",file.length()/1000000.0)+(if(active)" · 使用中" else "")
+     textSize=15f;maxLines=3;ellipsize=android.text.TextUtils.TruncateAt.END
+     gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(8),dp(8),dp(8))
+    }
+    card.addView(label,LinearLayout.LayoutParams(0,-2,1f))
+    val more=Button(ctx).apply{
+     text=if(inTrash)"恢复" else "⋮";isAllCaps=false;textSize=if(inTrash)13f else 22f
+     minWidth=0;minimumWidth=0;contentDescription=if(inTrash)"恢复 "+title else "管理 "+title
+    }
+    card.addView(more,LinearLayout.LayoutParams(dp(if(inTrash)72 else 48),dp(48)))
+    if(inTrash){
+     more.setOnClickListener{restore(id);refresh()}
+    }else{
+     fun actions(){
+      if(busy())return
+      PopupMenu(ctx,more).apply{
+       menu.add(0,1,0,"重命名")
+       menu.add(0,2,1,if(active)"使用中 · 不可删除" else "移入回收站")
+       setOnMenuItemClickListener{item->
+        if(busy())return@setOnMenuItemClickListener true
+        when(item.itemId){
+         1->{editing=id;refresh()}
+         2->{
+          if(file==loadedModelFile||file==importedFile)report("素材正在使用，请先切换到其他素材")
+          else runCatching{ModelFiles.trash(ctx,id)}.fold(onSuccess={
+           undoId=id;noticeText.text="已移入回收站";notice.visibility=android.view.View.VISIBLE;editing=null;refresh()
+          },onFailure={report(it.message?:"删除失败")})
+         }
+        };true
+       }
+       show()
+      }
+     }
+     label.setOnClickListener{if(!busy()){dialog.dismiss();openLibraryModel(file)}}
+     label.setOnLongClickListener{actions();true}
+     card.setOnLongClickListener{actions();true}
+     more.setOnClickListener{actions()}
+    }
+    rows.addView(card,LinearLayout.LayoutParams(-1,-2))
+    rows.addView(android.view.View(ctx).apply{setBackgroundColor(Color.argb(35,255,255,255))},LinearLayout.LayoutParams(-1,dp(1)))
+   }
+   scroll.post{if(editing==null)scroll.scrollTo(0,previousScroll)}
+  }
+  library.setOnClickListener{hideRenameKeyboard();editing=null;inTrash=false;refresh()}
+  trash.setOnClickListener{hideRenameKeyboard();editing=null;inTrash=true;refresh()}
+  undo.setOnClickListener{undoId?.let{restore(it)};refresh()}
+  dialog.setOnDismissListener{hideRenameKeyboard();modelLibraryOpen=false}
+  dialog.setOnShowListener{
+   modelLibraryOpen=true
+   dialog.window?.setLayout(-1,-2)
+   keyboardWindow()
+   dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{if(!busy()){dialog.dismiss();beginModelImport()}}
+   refresh()
+  }
   dialog.show()
- }
- private fun confirmDeleteModel(file:File){
-  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
-  if(file==loadedModelFile||file==importedFile){
-   android.app.AlertDialog.Builder(this).setTitle("素材正在使用").setMessage("请先打开原模型或其他素材，再删除当前素材。")
-    .setPositiveButton("确定"){_,_->showModelLibrary()}.show();return
-  }
-  if(ModelFiles.hasDerived(this,file.name)){
-   android.app.AlertDialog.Builder(this).setTitle("原素材受到保护").setMessage("此素材还有关联精修版本。请先删除关联的精修副本，避免破坏恢复与升级关系。")
-    .setPositiveButton("确定"){_,_->showManageModelLibrary()}.show();return
-  }
-  android.app.AlertDialog.Builder(this).setTitle("删除素材？")
-   .setMessage(localModelName(file)+"\n删除后将释放该本地模型占用的空间，并移除它的工程设置。手机中的原始导入文件不会被删除。此操作不可撤销。")
-   .setNegativeButton("取消"){_,_->showModelActions(file)}
-   .setPositiveButton("确认删除"){_,_->
-    if(modelBusy()||artCheckBusy||file==loadedModelFile||file==importedFile){showBusyModelNotice();return@setPositiveButton}
-    val result=runCatching{ModelFiles.remove(this,file.name)}
-    status.text=if(result.isSuccess)"素材已删除" else "删除失败："+(result.exceptionOrNull()?.message?:"未知错误")
-    Toast.makeText(this,status.text,Toast.LENGTH_LONG).show();showManageModelLibrary()
-   }.show()
  }
  private fun announceModelSaved(name:String){
   val message="已导入并保存到模型库："+name
@@ -2942,7 +3131,7 @@ class MainActivity : Activity() {
  }
  // Imported model art updates are independent from the paused legacy built-in asset channel.
  private fun sync(approved:String?=null,manual:Boolean=false) {
-  if(!active||!initialized||selected!="imported"||modelBusy()||artCheckBusy)return
+  if(!active||!initialized||selected!="imported"||modelBusy()||artCheckBusy||modelLibraryOpen)return
   val current=loadedModelFile?:return
   // Track verified parent content addresses, including the original R1 transition from V9.0.
   val parent=projectPrefs.getString("art-parent-"+current.name,null)?.let{ModelFiles.find(this,it)}
@@ -2956,14 +3145,14 @@ class MainActivity : Activity() {
    val look=if(projectPrefs.getBoolean("art-applied-"+source.name+":R3",false)&&parent!=null&&localModelName(current).endsWith(" · R3.glb"))runCatching{ModelArtUpdates.checkLook(source)}.getOrNull()else null
    runOnUiThread{
     artCheckBusy=false
-    if(!active||isDestroyed||isFinishing||modelBusy()||loadedModelFile!=current)return@runOnUiThread
+    if(!active||isDestroyed||isFinishing||modelBusy()||modelLibraryOpen||loadedModelFile!=current||!source.isFile)return@runOnUiThread
     val update=result.getOrNull()
     if(look!=null&&(update==null||projectPrefs.getBoolean("art-applied-"+source.name+":"+update.revision,false))){
      val lookKey=current.name+":"+look
      if(!projectPrefs.getBoolean("look-applied-"+lookKey,false)&&(manual||lookPrompted!=lookKey)){
       lookPrompted=lookKey
       android.app.AlertDialog.Builder(this).setTitle("实时渲染更新 · "+look).setMessage("柔光肖像：调整主光、补光、轮廓光、环境光与近景抗锯齿。保留当前模型与参数，不重新生成 GLB；可在画质与灯光中切回。").setNegativeButton("稍后",null).setPositiveButton("确认更新"){_,_->
-       if(!modelBusy()&&loadedModelFile==current&&active){setPortraitR4(true);projectPrefs.edit().putBoolean("look-applied-"+lookKey,true).apply()}
+       if(!modelBusy()&&!modelLibraryOpen&&loadedModelFile==current&&active){setPortraitR4(true);projectPrefs.edit().putBoolean("look-applied-"+lookKey,true).apply()}
       }.show()
       return@runOnUiThread
      }
@@ -2975,7 +3164,7 @@ class MainActivity : Activity() {
     android.app.AlertDialog.Builder(this).setTitle("模型美术更新 · "+update.revision)
       .setMessage(localModelName(source)+"\n"+update.note+"\n保留原模型和工程，下载小型精修指令后在本机生成新模型；不需要重新上传。")
       .setNegativeButton("稍后",null).setPositiveButton("确认更新"){_,_->
-       if(modelBusy()||loadedModelFile!=current||!active)return@setPositiveButton
+       if(modelBusy()||modelLibraryOpen||loadedModelFile!=current||!active||!source.isFile)return@setPositiveButton
        val oldState=localState()
        if(update.skinPartition){
         oldState.put("effects",JSONObject().put("1","skin")).put("layerStrengths",JSONObject().put("1",0.8))
@@ -3010,7 +3199,7 @@ class MainActivity : Activity() {
   pendingModelImport?.let{outState.putString("pendingModelImport",it.toString())}
  }
  override fun onResume() { super.onResume(); active=true; lastPreviewFrame=0L; frames.removeFrameCallback(ticker); frames.postFrameCallback(ticker); if(initialized){sync();appUpdates.start()} }
- override fun onPause() { pendingProjectSave=false;saveLocalProject();active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
+ override fun onPause() { if(previewMode)setPreviewMode(false);pendingProjectSave=false;saveLocalProject();active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
 }
 EOF
 cat > app/src/main/java/com/starling/filament/ModelArtUpdates.kt <<'EOF'
@@ -3438,6 +3627,29 @@ object ModelFiles {
   if(!storedName.matches(name))return null
   return File(dir(c),name).takeIf{it.isFile}
  }
+ private fun trashDir(c:Context)=File(c.filesDir,"user-models-trash")
+ fun trashed(c:Context):List<File> = (trashDir(c).listFiles()?:emptyArray<File>())
+  .filter{it.isFile&&storedName.matches(it.name)}.sortedByDescending{it.lastModified()}
+ @Synchronized fun trash(c:Context,id:String){
+  val f=find(c,id)?:error("素材不存在")
+  val projects=c.getSharedPreferences("studio_model_projects",0)
+  require((list(c)+trashed(c)).none{it.name!=id&&projects.getString("art-parent-"+it.name,null)==id}){"请先处理关联精修副本"}
+  val d=trashDir(c);require(d.isDirectory||d.mkdirs()){"无法创建回收站"}
+  val target=File(d,id);require(!target.exists()){"回收站已有同名素材"}
+  android.system.Os.rename(f.absolutePath,target.absolutePath)
+  // Preserve all model metadata and project settings for recovery.
+ }
+ @Synchronized fun restoreTrashed(c:Context,id:String):File{
+  require(storedName.matches(id)){"素材标识无效"}
+  val f=File(trashDir(c),id);require(f.isFile){"回收站素材不存在"}
+  val projects=c.getSharedPreferences("studio_model_projects",0)
+  val parent=projects.getString("art-parent-"+id,null)
+  require(parent==null||find(c,parent)!=null){"请先恢复原素材"}
+  val d=dir(c);require(d.isDirectory||d.mkdirs()){"无法创建本地模型库"}
+  val dst=File(d,id);require(!dst.exists()){"素材已存在于模型库"}
+  android.system.Os.rename(f.absolutePath,dst.absolutePath)
+  return dst
+ }
  @Synchronized fun rename(c:Context,id:String,label:String):String{
   require(find(c,id)!=null){"素材不存在"}
   val clean=label.trim().removeSuffix(".glb").trim()
@@ -3449,7 +3661,7 @@ object ModelFiles {
  }
  fun hasDerived(c:Context,id:String):Boolean{
   val p=c.getSharedPreferences("studio_model_projects",0)
-  return list(c).any{it.name!=id&&p.getString("art-parent-"+it.name,null)==id}
+  return (list(c)+trashed(c)).any{it.name!=id&&p.getString("art-parent-"+it.name,null)==id}
  }
  @Synchronized fun remove(c:Context,id:String){
   val f=find(c,id)?:error("素材不存在")
@@ -3557,6 +3769,10 @@ object ModelFiles {
    verify(temp)
    val hash=hex(md.digest())
    val stored=File(storage,hash+".glb")
+   val recycled=File(trashDir(c),stored.name)
+   if(!stored.exists()&&recycled.isFile&&runCatching{digest(recycled)}.getOrNull()==hash){
+    android.system.Os.rename(recycled.absolutePath,stored.absolutePath)
+   }
    // A validated copy may repair a damaged file at the same content address.
    if(stored.length()!=total||runCatching{digest(stored)}.getOrNull()!=hash){
     android.system.Os.rename(temp.absolutePath,stored.absolutePath)
@@ -4017,10 +4233,15 @@ function organizeWorkbench(){
  header b{font-size:14px;letter-spacing:.2px}header small{display:none}
  #settings{position:static;margin:0!important}
  #studioQuick{position:absolute;top:32px;left:10px;right:10px;z-index:7;display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:6px;pointer-events:none}
- #studioQuick button,#studioBottom button{margin:0!important;padding:10px 5px;min-height:40px;font-size:12px;white-space:nowrap;border-radius:9px}
+ #studioQuick button,#studioBottom button{margin:0!important;padding:8px 4px;min-height:48px;font-size:12px;white-space:nowrap;border-radius:9px;pointer-events:auto;touch-action:manipulation}
  #studioQuick button.primary{background:#285cab;border-color:#6090d9;font-weight:650}
  #studioQuick button:last-child{min-width:42px}
  #studioQuick button:active,#studioBottom button:active{background:#547bb5}
+ #studioSummary{display:flex;align-items:center;gap:8px;min-width:0}
+ #studioSummaryText{flex:1;min-width:0}
+ #studioPreviewButton{flex:0 0 auto;min-height:48px;margin:0!important;padding:4px 8px;font-size:12px;border-radius:9px;pointer-events:auto;touch-action:manipulation;background:#243040;color:#fff}
+ body.studioPreview header,body.studioPreview footer,body.studioPreview #panel,body.studioPreview #studioQuick{display:none!important}
+ body.studioPreview #cv{touch-action:none}
  footer{bottom:8px;left:10px;right:10px;z-index:5}
  #studioBottom{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;pointer-events:none}
  #modelinfo,#status{margin:3px 0;font-size:11px;line-height:1.3;max-height:2.6em;overflow:hidden;text-shadow:0 1px 3px #000;pointer-events:none}
@@ -4043,6 +4264,18 @@ function organizeWorkbench(){
  #studioSections label:has(select){min-height:40px;line-height:28px}
  #studioSections input[type=range]{margin:7px 0 0}
  #studioSections .studioNote{grid-column:1/-1;color:#9caabd;font-size:11px;line-height:1.5;margin:3px 0 7px}
+ @media(orientation:portrait){
+  header{top:8px;left:12px;right:12px}
+  #studioQuick{position:static;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:4px 0 0}
+  footer{left:6px;right:6px;bottom:5px;padding-bottom:env(safe-area-inset-bottom,0px)}
+  #studioBottom{gap:5px}
+  #studioQuick button,#studioBottom button{min-height:48px}
+  #modelinfo,#status{max-height:1.4em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #panel{top:12px;left:6px;right:6px;width:auto;border-radius:14px 14px 0 0;display:none}
+  #studioTabs button{min-height:44px}
+  #studioSections .studioGroup button{min-height:48px}
+  #studioSections{height:calc(100% - 130px)}
+ }
  @media(orientation:landscape) and (max-height:500px){
   header{left:10px;top:8px;right:auto;max-width:22vw}header b{font-size:12px}
   #studioQuick{top:5px;left:24vw;right:8px;max-width:460px;margin-left:auto}
@@ -4059,8 +4292,8 @@ function organizeWorkbench(){
  const el=(tag,id,txt)=>{let n=document.createElement(tag);if(id)n.id=id;if(txt)n.textContent=txt;return n};
  const quick=el('div','studioQuick');document.body.appendChild(quick);
  modelImportButton.textContent='导入模型';modelExportButton.textContent='导出模型';modelLibraryButton.textContent='模型库';
- modelImportButton.classList.add('primary');modelExportButton.classList.add('primary');
- $('settings').textContent='⚙ 设置';quick.append(modelImportButton,modelExportButton,modelLibraryButton,$('settings'));
+ modelImportButton.classList.add('primary');
+ $('settings').textContent='⚙ 设置';quick.append(modelLibraryButton,modelImportButton,modelExportButton,$('settings'));
  const status=$('status'),modelinfo=$('modelinfo');
  const existing=Array.from(panel.children);
  const heading=el('div','studioSettingHead'),title=el('strong',null,'设置'),close=el('button',null,'关闭');
@@ -4096,7 +4329,17 @@ function organizeWorkbench(){
  tool('几何层',()=>{if($('model').value==='imported')send('geometryLayers');else openTab(0)});
  tool('材质层',()=>{if($('model').value==='imported')send('modelLayers');else openTab(2)});
  tool('最高画质',()=>send('maximum'));tool('渲染图片',()=>send('export'));
- footer.replaceChildren(bottom,modelinfo,status);
+ const summary=el('div','studioSummary'),summaryText=el('div','studioSummaryText');
+ const preview=el('button','studioPreviewButton','全屏预览');preview.type='button';preview.onclick=()=>send('previewMode',{enabled:true});
+ summaryText.append(modelinfo,status);summary.append(summaryText,preview);
+ footer.replaceChildren(summary,bottom);
+ window.studioPreview=on=>{document.body.classList.toggle('studioPreview',!!on);if(on)panel.style.display='none';pointers.clear();if(!on)requestAnimationFrame(fitPanel)};
+ const portrait=window.matchMedia('(orientation:portrait)');
+ function placeQuick(){
+  if(portrait.matches){if(quick.parentElement!==footer)footer.appendChild(quick)}
+  else if(quick.parentElement!==document.body)document.body.appendChild(quick);
+ }
+ placeQuick();portrait.addEventListener('change',placeQuick);
  // Respect the real footer height, including wrapped status and small-screen layouts.
  function fitPanel(){const r=footer.getBoundingClientRect();panel.style.bottom=Math.max(12,Math.ceil(window.innerHeight-r.top+6))+'px'}
  window.addEventListener('resize',fitPanel);
