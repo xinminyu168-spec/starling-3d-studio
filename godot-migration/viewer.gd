@@ -13,6 +13,9 @@ var gesture_changed: bool = false
 # Filament ModelViewer.transformToUnitCube: longest dimension = 2.
 var fit_half_extent: float = 1.0
 var lens_zoom: bool = true
+# Legacy ModelViewer targets (0,0,-4), default OrbitManipulator eye (0,0,1).
+# The Godot normalized wrapper is centered at the origin, hence distance 5.
+const CAMERA_DISTANCE: float = 5.0
 const CAMERA_NEAR: float = 0.05
 const CAMERA_FAR: float = 1000.0
 const SENSOR_HEIGHT_MM: float = 24.0
@@ -57,7 +60,7 @@ func _ready() -> void:
 	pivot = Node3D.new()
 	add_child(pivot)
 	camera = Camera3D.new()
-	camera.position = Vector3(0, 0, 4)
+	camera.position = Vector3(0, 0, CAMERA_DISTANCE)
 	camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	camera.near = CAMERA_NEAR
 	camera.far = CAMERA_FAR

@@ -62,6 +62,10 @@ func _run() -> void:
 		push_error("legacy optical pose matrix mismatch")
 		quit(1)
 		return
+	if viewer.camera.position.distance_to(Vector3(0,0,5))>0.0001:
+		push_error("legacy orbit eye distance mismatch")
+		quit(1)
+		return
 	var p: Projection = viewer.camera.get_camera_projection()
 	if absf(p[1][1] - 3.5) > 0.0001 or absf(p[2][1] - (2.0 * 0.1 * 0.583333333)) > 0.0001:
 		push_error("legacy optical projection mismatch: " + str(p))

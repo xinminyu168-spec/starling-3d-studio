@@ -237,6 +237,23 @@ class GodotEmbeddingTest {
                     return ready
                 }
                 waitFor("Original workspace did not load stored fixture"){loaded()}
+                // Verify actual Filament view against pinned upstream home camera,
+                // not merely the source-code assumption about its eye position.
+                scenario.onActivity { activity ->
+                    val viewer=MainActivity::class.java.getDeclaredField("viewer").apply{isAccessible=true}.get(activity) as com.google.android.filament.utils.ModelViewer
+                    val matrix=viewer.camera.getModelMatrix(FloatArray(16))
+                    assertEquals("Filament camera eye X",0.0,matrix[12].toDouble(),0.0001)
+                    assertEquals("Filament camera eye Y",0.0,matrix[13].toDouble(),0.0001)
+                    assertEquals("Filament camera eye Z",1.0,matrix[14].toDouble(),0.0001)
+                    assertEquals("Filament camera forward basis Z",1.0,matrix[10].toDouble(),0.0001)
+                    val base=MainActivity::class.java.getDeclaredField("baseTransform").apply{isAccessible=true}.get(activity) as FloatArray
+                    // The base transform has normalized scale and center at (0,0,-4).
+                    // Capture the actual matrices for cross-engine inspection.
+                    File(output,if(large)"large-filament-camera.json" else "small-filament-camera.json").writeText(
+                        org.json.JSONObject().put("cameraModel",org.json.JSONArray(matrix.toList()))
+                            .put("modelBase",org.json.JSONArray(base.toList()))
+                            .put("targetZ",-4).put("expectedDistance",5).toString(2))
+                }
                 repeat(rounds) { round ->
                     val prefix=if(large)"large" else "small"
                     assertNull("Memory admission denied",GodotPreviewBudget.rejection(ctx,file))
