@@ -888,6 +888,7 @@ class MainActivity : Activity() {
  private var rimLamp=0
  private var pausedResources=false
  private var artCheckBusy=false
+ private var modelLibraryOpen=false
  private var artPrompted=""
  private var artLastCheck=0L
  private var pendingArtAppliedKey:String?=null
@@ -1047,7 +1048,7 @@ class MainActivity : Activity() {
     when(event.actionMasked){
      MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_POINTER_UP->{lastCount=0}
      MotionEvent.ACTION_MOVE->{
-      if(count==lastCount&&!modelBusy()&&!artCheckBusy&&viewer.asset!=null){
+      if(count==lastCount&&!modelBusy()&&viewer.asset!=null){
        if(two){
         if(lastSpan>3f&&span>3f)zoom=(zoom*span/lastSpan).coerceIn(.3f,2.5f)
         val scale=2.4f/surface.height.coerceAtLeast(1)
@@ -1072,7 +1073,7 @@ class MainActivity : Activity() {
   if(active)appUpdates.start()
  }
  private fun showStandaloneSettings(){
-  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
+  if(modelBusy()){showBusyModelNotice();return}
   fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
   val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8))}
   val scroll=ScrollView(this).apply{addView(panel)}
@@ -1084,7 +1085,7 @@ class MainActivity : Activity() {
     panel.addView(row,LinearLayout.LayoutParams(-1,-2))
     for((label,fn) in pair)row.addView(Button(this).apply{
      text=label;isAllCaps=false;textSize=13f;minWidth=0;minimumWidth=0;minHeight=dp(48);setPadding(dp(4),dp(4),dp(4),dp(4))
-     setOnClickListener{if(!modelBusy()&&!artCheckBusy){dialog.dismiss();fn()}else showBusyModelNotice()}
+     setOnClickListener{if(!modelBusy()){dialog.dismiss();fn()}else showBusyModelNotice()}
     },LinearLayout.LayoutParams(0,dp(52),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
     if(pair.size==1)row.addView(android.view.View(this),LinearLayout.LayoutParams(0,dp(52),1f))
    }
@@ -1851,7 +1852,7 @@ class MainActivity : Activity() {
   }.start()
  }
  private fun showModelLibrary(){
-  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
+  if(modelBusy()||modelLibraryOpen){showBusyModelNotice();return}
   val ctx=this
   fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
   val panel=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
@@ -1866,7 +1867,10 @@ class MainActivity : Activity() {
   val scroll=ScrollView(ctx).apply{isFillViewport=false}
   val rows=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
   scroll.addView(rows)
-  panel.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+  // AlertDialog custom content may be measured with wrap-content before window sizing.
+  // A bounded explicit viewport prevents a zero-height weighted ScrollView.
+  val listHeight=(resources.displayMetrics.heightPixels*.43f).toInt().coerceAtLeast(dp(110))
+  panel.addView(scroll,LinearLayout.LayoutParams(-1,listHeight))
   val notice=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL;visibility=android.view.View.GONE}
   val noticeText=TextView(ctx).apply{textSize=13f;gravity=Gravity.CENTER_VERTICAL}
   val undo=Button(ctx).apply{text="撤销";isAllCaps=false;minWidth=0}
@@ -1878,7 +1882,7 @@ class MainActivity : Activity() {
   var editing:String?=null
   var undoId:String?=null
   fun busy():Boolean{
-   if(modelBusy()||artCheckBusy){showBusyModelNotice();return true}
+   if(modelBusy()){showBusyModelNotice();return true}
    return false
   }
   fun report(message:String){status.text=message;Toast.makeText(ctx,message,Toast.LENGTH_SHORT).show()}
@@ -1889,6 +1893,7 @@ class MainActivity : Activity() {
     onFailure={report(it.message?:"恢复失败")})
   }
   fun refresh(){
+   val previousScroll=scroll.scrollY
    rows.removeAllViews()
    library.isEnabled=inTrash;trash.isEnabled=!inTrash
    hint.text=if(inTrash)"删除的素材保存在这里，可随时恢复。不会释放磁盘空间。" else "轻点打开 · 长按或点击 ⋮ 管理素材"
@@ -1984,12 +1989,15 @@ class MainActivity : Activity() {
     rows.addView(card,LinearLayout.LayoutParams(-1,-2))
     rows.addView(android.view.View(ctx).apply{setBackgroundColor(Color.argb(35,255,255,255))},LinearLayout.LayoutParams(-1,dp(1)))
    }
+   scroll.post{if(editing==null)scroll.scrollTo(0,previousScroll)}
   }
   library.setOnClickListener{editing=null;inTrash=false;refresh()}
   trash.setOnClickListener{editing=null;inTrash=true;refresh()}
   undo.setOnClickListener{undoId?.let{restore(it)};refresh()}
+  dialog.setOnDismissListener{modelLibraryOpen=false}
   dialog.setOnShowListener{
-   dialog.window?.setLayout(-1,(resources.displayMetrics.heightPixels*.78f).toInt())
+   modelLibraryOpen=true
+   dialog.window?.setLayout(-1,-2)
    dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{if(!busy()){dialog.dismiss();beginModelImport()}}
    refresh()
@@ -3041,7 +3049,7 @@ class MainActivity : Activity() {
  }
  // Imported model art updates are independent from the paused legacy built-in asset channel.
  private fun sync(approved:String?=null,manual:Boolean=false) {
-  if(!active||!initialized||selected!="imported"||modelBusy()||artCheckBusy)return
+  if(!active||!initialized||selected!="imported"||modelBusy()||artCheckBusy||modelLibraryOpen)return
   val current=loadedModelFile?:return
   // Track verified parent content addresses, including the original R1 transition from V9.0.
   val parent=projectPrefs.getString("art-parent-"+current.name,null)?.let{ModelFiles.find(this,it)}
@@ -3055,14 +3063,14 @@ class MainActivity : Activity() {
    val look=if(projectPrefs.getBoolean("art-applied-"+source.name+":R3",false)&&parent!=null&&localModelName(current).endsWith(" · R3.glb"))runCatching{ModelArtUpdates.checkLook(source)}.getOrNull()else null
    runOnUiThread{
     artCheckBusy=false
-    if(!active||isDestroyed||isFinishing||modelBusy()||loadedModelFile!=current)return@runOnUiThread
+    if(!active||isDestroyed||isFinishing||modelBusy()||modelLibraryOpen||loadedModelFile!=current||!source.isFile)return@runOnUiThread
     val update=result.getOrNull()
     if(look!=null&&(update==null||projectPrefs.getBoolean("art-applied-"+source.name+":"+update.revision,false))){
      val lookKey=current.name+":"+look
      if(!projectPrefs.getBoolean("look-applied-"+lookKey,false)&&(manual||lookPrompted!=lookKey)){
       lookPrompted=lookKey
       android.app.AlertDialog.Builder(this).setTitle("实时渲染更新 · "+look).setMessage("柔光肖像：调整主光、补光、轮廓光、环境光与近景抗锯齿。保留当前模型与参数，不重新生成 GLB；可在画质与灯光中切回。").setNegativeButton("稍后",null).setPositiveButton("确认更新"){_,_->
-       if(!modelBusy()&&loadedModelFile==current&&active){setPortraitR4(true);projectPrefs.edit().putBoolean("look-applied-"+lookKey,true).apply()}
+       if(!modelBusy()&&!modelLibraryOpen&&loadedModelFile==current&&active){setPortraitR4(true);projectPrefs.edit().putBoolean("look-applied-"+lookKey,true).apply()}
       }.show()
       return@runOnUiThread
      }
@@ -3074,7 +3082,7 @@ class MainActivity : Activity() {
     android.app.AlertDialog.Builder(this).setTitle("模型美术更新 · "+update.revision)
       .setMessage(localModelName(source)+"\n"+update.note+"\n保留原模型和工程，下载小型精修指令后在本机生成新模型；不需要重新上传。")
       .setNegativeButton("稍后",null).setPositiveButton("确认更新"){_,_->
-       if(modelBusy()||loadedModelFile!=current||!active)return@setPositiveButton
+       if(modelBusy()||modelLibraryOpen||loadedModelFile!=current||!active||!source.isFile)return@setPositiveButton
        val oldState=localState()
        if(update.skinPartition){
         oldState.put("effects",JSONObject().put("1","skin")).put("layerStrengths",JSONObject().put("1",0.8))
