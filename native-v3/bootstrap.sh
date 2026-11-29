@@ -30,8 +30,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 91
-  versionName '8.9'
+  versionCode 92
+  versionName '9.0'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -117,7 +117,7 @@ class MainActivity : Activity() {
     pendingProjectSave=false;saveLocalProject()
    }
    if(pendingModelImport!=null)startPendingModelImport()
-   if (t-lastCheck>30_000_000_000L) { lastCheck=t; if(initialized&&!pausedResources)sync() }
+   if (t-lastCheck>30_000_000_000L) { lastCheck=t; if(initialized)sync() }
    frames.postFrameCallback(this)
   }
  }
@@ -790,7 +790,9 @@ class MainActivity : Activity() {
    restoredModelNotice?.let{status.text=it}
    restoredModelNotice=null
    if(savedName!=null)announceModelSaved(savedName)
+   if(pendingArtFile==loadedModelFile&&pendingArtAppliedKey!=null){projectPrefs.edit().putBoolean("art-applied-"+pendingArtAppliedKey,true).apply();pendingArtAppliedKey=null;pendingArtFile=null}
    syncLoadedModel()
+   if(selected=="imported")sync()
   }else if(android.os.SystemClock.elapsedRealtime()-loadStart>60000L){
    if(selected=="imported"||modelSwitch!=null){failModelSwitch("模型纹理加载超时");return}
    discardLoadedModel()
@@ -878,6 +880,11 @@ class MainActivity : Activity() {
  private var fillLamp=0
  private var rimLamp=0
  private var pausedResources=false
+ private var artCheckBusy=false
+ private var artPrompted=""
+ private var artLastCheck=0L
+ private var pendingArtAppliedKey:String?=null
+ private var pendingArtFile:File?=null
  private val prefs by lazy { getSharedPreferences("studio_ui",0) }
  private fun js(code:String){if(builtInReady&&::web.isInitialized&&!isDestroyed&&web.visibility==android.view.View.VISIBLE)web.evaluateJavascript(code,null)}
  override fun onCreate(savedInstanceState: Bundle?) {
@@ -1050,7 +1057,7 @@ class MainActivity : Activity() {
     }
     4->standaloneMenu("输出与备份",arrayOf("导出模型 GLB","导出完整工程 ZIP","渲染图片")){n->when(n){0->beginModelExport();1->beginProjectExport();2->chooseExport()}}
     5->standaloneMenu("系统与更新",arrayOf("检查更新","恢复原角色素材")){n->
-     if(n==0)appUpdates.check(true)else showAssetRecovery("原角色素材尚未恢复")
+     if(n==0){appUpdates.check(true);sync(manual=true)}else showAssetRecovery("原角色素材尚未恢复")
     }
    }
   }.setNegativeButton("关闭",null).show()
@@ -1815,6 +1822,7 @@ class MainActivity : Activity() {
   Toast.makeText(this,message,Toast.LENGTH_SHORT).show()
  }
  private fun failModelSwitch(reason:String,restoring:Boolean=false){
+  pendingArtAppliedKey=null;pendingArtFile=null
   val attempt=modelSwitch
   modelSwitch=null
   val failedMode=selected
@@ -2842,15 +2850,205 @@ class MainActivity : Activity() {
    }
   }.start()
  }
+ // Imported model art updates are independent from the paused legacy built-in asset channel.
  private fun sync(approved:String?=null,manual:Boolean=false) {
-  if(manual)status.text="保真恢复版：资源更新暂缓，程序更新正常"
+  if(!active||!initialized||selected!="imported"||modelBusy()||artCheckBusy)return
+  val source=loadedModelFile?:return
+  val now=android.os.SystemClock.elapsedRealtime()
+  if(!manual&&now-artLastCheck<15000L&&artLastCheck!=0L)return
+  artLastCheck=now;artCheckBusy=true
+  Thread{
+   val result=runCatching{ModelArtUpdates.check(source)}
+   runOnUiThread{
+    artCheckBusy=false
+    if(!active||isDestroyed||isFinishing||modelBusy()||loadedModelFile!=source)return@runOnUiThread
+    val update=result.getOrNull()
+    if(update==null){if(manual)status.text=if(result.isSuccess)"当前模型暂无贴图更新" else "模型更新检查失败；原模型不变";return@runOnUiThread}
+    val key=source.name+":"+update.revision
+    if(projectPrefs.getBoolean("art-applied-"+key,false)||(!manual&&artPrompted==key))return@runOnUiThread
+    artPrompted=key
+    android.app.AlertDialog.Builder(this).setTitle("模型美术更新 · "+update.revision)
+      .setMessage(localModelName(source)+"\n"+update.note+"\n保留原模型和工程，下载小型精修指令后在本机生成新模型；不需要重新上传。")
+      .setNegativeButton("稍后",null).setPositiveButton("确认更新"){_,_->
+       if(modelBusy()||loadedModelFile!=source||!active)return@setPositiveButton
+       val oldState=localState()
+       val label=localModelName(source).removeSuffix(".glb")+" · "+update.revision+".glb"
+       candidateImporting=true;status.text="正在本地生成优化贴图，保留原始模型…"
+       Thread{
+        val derived=runCatching{ModelArtUpdates.apply(this,source,update)}
+        runOnUiThread{
+         candidateImporting=false
+         if(isDestroyed||isFinishing)return@runOnUiThread
+         derived.fold(onSuccess={file->
+          prefs.edit().putString("model-name-"+file.name,label).apply()
+          projectPrefs.edit().putString("project-"+file.name,oldState.toString()).apply()
+          if(active&&loadedModelFile==source){
+           openImportedNow(file,label,oldState)
+           // Mark only after native loading has finished successfully (see loadProgress).
+           pendingArtAppliedKey=key
+           pendingArtFile=file
+          }else status.text="优化模型已保存在模型库："+label
+         },onFailure={status.text="模型升级失败，已保留原模型："+it.message;Toast.makeText(this,status.text,Toast.LENGTH_LONG).show()})
+        }
+       }.start()
+      }.show()
+   }
+  }.start()
  }
  override fun onSaveInstanceState(outState:Bundle){
   super.onSaveInstanceState(outState)
   pendingModelImport?.let{outState.putString("pendingModelImport",it.toString())}
  }
- override fun onResume() { super.onResume(); active=true; lastPreviewFrame=0L; frames.removeFrameCallback(ticker); frames.postFrameCallback(ticker); if(initialized){if(!pausedResources)sync();appUpdates.start()} }
+ override fun onResume() { super.onResume(); active=true; lastPreviewFrame=0L; frames.removeFrameCallback(ticker); frames.postFrameCallback(ticker); if(initialized){sync();appUpdates.start()} }
  override fun onPause() { pendingProjectSave=false;saveLocalProject();active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
+}
+EOF
+cat > app/src/main/java/com/starling/filament/ModelArtUpdates.kt <<'EOF'
+package com.starling.filament
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import org.json.JSONObject
+import java.io.*
+import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import javax.net.ssl.HttpsURLConnection
+
+// Data-only, bounded, opt-in texture recipes. Never download executable code or upload a model.
+object ModelArtUpdates {
+ data class Update(val revision:String,val sourceHash:String,val note:String,val detail:Double,val roughness:Double)
+ private const val ENDPOINT="https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/model-art-update.json"
+ private const val LIMIT=150_000_000L
+ fun check(source:File):Update?{
+  val c=(URL(ENDPOINT+"?t="+System.currentTimeMillis()).openConnection() as HttpsURLConnection).apply{
+   connectTimeout=10000;readTimeout=15000;instanceFollowRedirects=false;useCaches=false
+  }
+  val doc=try{
+   if(c.responseCode!=200)return null
+   c.inputStream.use{input->val out=ByteArrayOutputStream();val b=ByteArray(2048);while(true){val n=input.read(b);if(n<0)break;require(out.size()+n<=16384);out.write(b,0,n)};JSONObject(out.toString("UTF-8"))}
+  }finally{c.disconnect()}
+  require(doc.optInt("schema")==1)
+  if(!doc.optBoolean("enabled"))return null
+  val hash=doc.getString("sourceSha256")
+  require(hash.matches(Regex("[0-9a-f]{64}")))
+  if(source.name!=hash+".glb")return null
+  val rev=doc.getString("revision");require(rev.matches(Regex("[A-Za-z0-9.-]{1,24}")))
+  val detail=doc.getDouble("detail");val rough=doc.getDouble("roughnessDelta")
+  require(detail.isFinite()&&detail in 0.0..0.25&&rough.isFinite()&&rough in -0.12..0.12)
+  require(doc.getString("recipe")=="opaque-jpeg-pbr-v1")
+  return Update(rev,hash,doc.optString("note").take(350),detail,rough)
+ }
+ private fun readLE(r:RandomAccessFile)=Integer.reverseBytes(r.readInt())
+ private fun writeLE(o:DataOutputStream,v:Int)=o.writeInt(Integer.reverseBytes(v))
+ private fun align4(n:Long)=(n+3L) and -4L
+ private fun copyRange(r:RandomAccessFile,out:OutputStream,offset:Long,n:Long){
+  r.seek(offset);var left=n;val b=ByteArray(262144)
+  while(left>0){val count=minOf(left,b.size.toLong()).toInt();r.readFully(b,0,count);out.write(b,0,count);left-=count}
+ }
+ private fun tune(bytes:ByteArray,base:Boolean,u:Update,quality:Int):ByteArray{
+  val opts=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+  BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
+  require(opts.outWidth in 1..4096&&opts.outHeight in 1..4096&&opts.outMimeType=="image/jpeg"){"不支持此贴图格式"}
+  val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inMutable=true;inPreferredConfig=Bitmap.Config.ARGB_8888})?:error("贴图无法解码")
+  try{
+   val w=bitmap.width;val h=bitmap.height
+   var above=IntArray(w);var row=IntArray(w);var below=IntArray(w);val out=IntArray(w)
+   bitmap.getPixels(row,0,w,0,0,w,1);row.copyInto(above)
+   fun chan(p:Int,shift:Int)=(p ushr shift) and 255
+   for(y in 0 until h){
+    if(y+1<h)bitmap.getPixels(below,0,w,0,y+1,w,1)else row.copyInto(below)
+    for(x in 0 until w){
+     val p=row[x]
+     if(base){
+      val l=row[maxOf(0,x-1)];val rr=row[minOf(w-1,x+1)]
+      fun sharp(shift:Int):Int{
+       val v=chan(p,shift);val avg=(chan(l,shift)+chan(rr,shift)+chan(above[x],shift)+chan(below[x],shift))/4.0
+       val delta=(v-avg)*u.detail
+       return (v+delta.coerceIn(-8.0,8.0)).toInt().coerceIn(0,255)
+      }
+      out[x]=(p and 0xff000000.toInt()) or (sharp(16) shl 16) or (sharp(8) shl 8) or sharp(0)
+     }else{
+      // GlTF metallic/roughness: keep R and B, adjust only G before JPEG encoding.
+      val g=chan(p,8);val metal=chan(p,0)
+      val change=u.roughness*255.0*(1.0-metal/255.0)
+      val adjusted=(g+change).toInt().coerceIn(0,255)
+      out[x]=(p and 0xffff00ff.toInt()) or (adjusted shl 8)
+     }
+    }
+    bitmap.setPixels(out,0,w,0,y,w,1)
+    val prev=above;above=row;row=below;below=prev
+   }
+   return ByteArrayOutputStream().use{outStream->require(bitmap.compress(Bitmap.CompressFormat.JPEG,quality,outStream));outStream.toByteArray()}
+  }finally{bitmap.recycle()}
+ }
+ @Synchronized fun apply(c:Context,source:File,u:Update):File{
+  ModelFiles.verifyStored(source);require(source.name==u.sourceHash+".glb")
+  require(c.cacheDir.usableSpace>source.length()*2+30_000_000L){"可用空间不足"}
+  val temp=File.createTempFile("art-refinement-",".glb",c.cacheDir)
+  try{
+   RandomAccessFile(source,"r").use{r->
+    require(readLE(r)==0x46546c67&&readLE(r)==2&&readLE(r).toLong()==source.length())
+    val n=readLE(r);require(n in 2..4_000_000&&n%4==0&&readLE(r)==0x4e4f534a)
+    val json=ByteArray(n);r.readFully(json);val doc=JSONObject(String(json,Charsets.UTF_8).trim())
+    val bin=readLE(r).toLong();require(readLE(r)==0x004e4942);val binStart=r.filePointer
+    require(binStart+bin==source.length())
+    val buffers=doc.getJSONArray("buffers");require(buffers.length()==1)
+    val buffer=buffers.getJSONObject(0);val oldSize=buffer.getLong("byteLength")
+    require(oldSize in 1..bin&&bin-oldSize<=3)
+    val mats=doc.getJSONArray("materials");require(mats.length()==1)
+    val mat=mats.getJSONObject(0);require(mat.optString("alphaMode","OPAQUE")=="OPAQUE")
+    val pbr=mat.getJSONObject("pbrMetallicRoughness")
+    val textures=doc.getJSONArray("textures");val images=doc.getJSONArray("images");val views=doc.getJSONArray("bufferViews")
+    fun imageView(field:String):Int{
+     val tex=textures.getJSONObject(pbr.getJSONObject(field).getInt("index"));require(!tex.has("extensions"))
+     val im=images.getJSONObject(tex.getInt("source"));require(im.getString("mimeType")=="image/jpeg"&&!im.has("uri"))
+     return im.getInt("bufferView")
+    }
+    val base=imageView("baseColorTexture");val mr=imageView("metallicRoughnessTexture");require(base!=mr)
+    // Disjoint, aligned source views only. Geometry, UVs, normal-map bytes and all references stay intact.
+    val ordered=(0 until views.length()).sortedBy{views.getJSONObject(it).optLong("byteOffset",0)}
+    val offsets=LongArray(views.length());val lengths=LongArray(views.length());var last=0L
+    for(i in ordered){
+     val v=views.getJSONObject(i);val off=v.optLong("byteOffset",0);val len=v.getLong("byteLength")
+     require(v.getInt("buffer")==0&&off>=last&&off%4==0L&&len>0&&off+len<=oldSize&&!v.has("extensions"))
+     offsets[i]=off;lengths[i]=len;last=off+len
+    }
+    fun encode(i:Int,quality:Int):ByteArray{
+     require(lengths[i]<=32_000_000L);val data=ByteArray(lengths[i].toInt());r.seek(binStart+offsets[i]);r.readFully(data)
+     return tune(data,i==base,u,quality)
+    }
+    var replacements=mapOf(base to encode(base,89),mr to encode(mr,89))
+    fun updatedSize()=oldSize+replacements.entries.sumOf{(i,b)->align4(b.size.toLong())-align4(lengths[i])}
+    if(updatedSize()+n+8192>LIMIT)replacements=mapOf(base to encode(base,82),mr to encode(mr,82))
+    var newSize=oldSize
+    for(i in ordered){
+     val v=views.getJSONObject(i);v.put("byteOffset",offsets[i]+newSize-oldSize)
+     replacements[i]?.let{b->v.put("byteLength",b.size);newSize+=align4(b.size.toLong())-align4(lengths[i])}
+    }
+    buffer.put("byteLength",newSize)
+    val j=doc.toString().toByteArray(Charsets.UTF_8);val jp=align4(j.size.toLong()).toInt();val bp=align4(newSize)
+    val total=28L+jp+bp;require(total<=LIMIT){"优化副本超出当前模型体积限制"}
+    DataOutputStream(BufferedOutputStream(temp.outputStream())).use{out->
+     writeLE(out,0x46546c67);writeLE(out,2);writeLE(out,total.toInt());writeLE(out,jp);writeLE(out,0x4e4f534a)
+     out.write(j);repeat(jp-j.size){out.writeByte(32)};writeLE(out,bp.toInt());writeLE(out,0x004e4942)
+     var cursor=0L
+     for(i in ordered){
+      val b=replacements[i]?:continue
+      require(align4(offsets[i]+lengths[i])<=oldSize)
+      copyRange(r,out,binStart+cursor,offsets[i]-cursor)
+      out.write(b);repeat((align4(b.size.toLong())-b.size).toInt()){out.writeByte(0)}
+      cursor=align4(offsets[i]+lengths[i])
+     }
+     copyRange(r,out,binStart+cursor,oldSize-cursor);repeat((bp-newSize).toInt()){out.writeByte(0)}
+    }
+    require(temp.length()==total)
+   }
+   ModelFiles.verify(temp)
+   return temp.inputStream().use{ModelFiles.install(c,it)}
+  }finally{temp.delete()}
+ }
 }
 EOF
 mkdir -p app/src/main/res/xml
