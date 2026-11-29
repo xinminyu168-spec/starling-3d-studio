@@ -119,6 +119,24 @@ func _run() -> void:
 		push_error("pose-only save envelope invalid")
 		quit(1)
 		return
+	# A save without visibility edits must not overwrite old visibility.
+	if result.has("visibility"):
+		push_error("untouched visibility unexpectedly saved")
+		quit(1)
+		return
+	viewer.apply_legacy_visibility({"hiddenNodes":[0],"soloNode":2})
+	viewer.geometry_changed = true
+	viewer.apply_legacy_materials({"hiddenLayers":[1]})
+	viewer.materials_changed = true
+	if viewer.write_pose_result(result_path,"test-session") != OK:
+		push_error("project state save failed")
+		quit(1)
+		return
+	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(result_path))
+	if not saved is Dictionary or saved.get("visibility",{}).get("hiddenNodes") != [0] or saved.get("visibility",{}).get("soloNode") != 2 or saved.get("visibility",{}).get("hiddenLayers") != [1]:
+		push_error("visibility patch incorrect")
+		quit(1)
+		return
 	DirAccess.remove_absolute(result_path)
 	viewer.close_model()
 	if viewer.pivot.get_child_count() != 0 or viewer.active_id != "" or FileAccess.get_sha256(path) != before:

@@ -25,6 +25,8 @@ var invisible_surface: ShaderMaterial
 var pose_result_path: String = ""
 var pose_session: String = ""
 var save_view: Button
+var geometry_changed: bool = false
+var materials_changed: bool = false
 
 # Tag the live importer nodes before Godot replaces ImporterMeshInstance3D.
 # The built-in conversion copies node metadata; the old state's scene_nodes
@@ -75,8 +77,13 @@ func _ready() -> void:
 			var parsed: Variant = JSON.parse_string(args[3])
 			if parsed is Dictionary:
 				apply_pose(parsed)
-				apply_legacy_visibility(parsed)
-				apply_legacy_materials(parsed)
+				# If the original state cannot be restored exactly, do not permit
+				# editing that category or overwrite its existing saved values.
+				if not apply_legacy_visibility(parsed):
+					visibility_supported = false
+					visibility_note = "原部件状态无法准确恢复"
+				if not apply_legacy_materials(parsed):
+					material_supported = false
 			print("STARLING_GODOT_ANDROID_MODEL_READY")
 		else:
 			push_error("STARLING_GODOT_ANDROID_MODEL_FAILED:" + str(result))
@@ -128,7 +135,7 @@ func _add_preview_controls() -> void:
 	save_view = Button.new()
 	save_view.position = Vector2(12, 180)
 	save_view.custom_minimum_size = Vector2(260, 56)
-	save_view.text = "保存视角并返回"
+	save_view.text = "保存工程并返回"
 	save_view.disabled = last_error != OK or pose_result_path.is_empty() or pose_session.is_empty()
 	save_view.pressed.connect(func():
 		var result := write_pose_result(pose_result_path, pose_session)
@@ -151,7 +158,20 @@ func write_pose_result(path: String, session: String) -> Error:
 	var out := FileAccess.open(pending, FileAccess.WRITE)
 	if out == null:
 		return FileAccess.get_open_error()
-	out.store_string(JSON.stringify({"schema": 1, "session": session, "model": active_id, "pose": pose}))
+	var envelope := {"schema": 1, "session": session, "model": active_id, "pose": pose}
+	var visibility: Dictionary = {}
+	if geometry_changed and visibility_supported:
+		var ids := hidden_nodes.keys()
+		ids.sort()
+		visibility["hiddenNodes"] = ids
+		visibility["soloNode"] = solo_node
+	if materials_changed and material_supported:
+		var ids := hidden_materials.keys()
+		ids.sort()
+		visibility["hiddenLayers"] = ids
+	if not visibility.is_empty():
+		envelope["visibility"] = visibility
+	out.store_string(JSON.stringify(envelope))
 	out.flush()
 	var result := out.get_error()
 	out.close()
@@ -221,6 +241,8 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 	active_id = model_id
 	_index_source_meshes(state, source, index_extension.marker)
 	_index_source_materials(state)
+	geometry_changed = false
+	materials_changed = false
 	hidden_nodes.clear()
 	solo_node = -1
 	apply_pose(pose)
@@ -341,12 +363,16 @@ func _show_materials() -> void:
 	if not material_supported:
 		return
 	var dialog := AcceptDialog.new()
-	dialog.title = "材质层 · 仅预览"
+	dialog.title = "材质层"
 	var column := VBoxContainer.new()
 	dialog.add_child(column)
 	var all := Button.new()
 	all.text = "显示全部材质"
-	all.pressed.connect(func(): apply_legacy_materials({}); dialog.hide())
+	all.pressed.connect(func():
+		if apply_legacy_materials({}):
+			materials_changed = true
+		dialog.hide()
+	)
 	column.add_child(all)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(300, 340)
@@ -365,7 +391,8 @@ func _show_materials() -> void:
 				next.erase(id)
 			else:
 				next[id] = true
-			apply_legacy_materials({"hiddenLayers":next.keys()})
+			if apply_legacy_materials({"hiddenLayers":next.keys()}):
+				materials_changed = true
 			dialog.hide()
 		)
 		rows.add_child(toggle)
@@ -444,18 +471,22 @@ func _update_parts_status() -> void:
 	for id in mesh_index:
 		if _mesh_allowed(id):
 			count += 1
-	parts_status.text = "几何部件 %d / %d · 仅预览" % [count, mesh_index.size()] if visibility_supported else visibility_note
+	parts_status.text = "几何部件 %d / %d" % [count, mesh_index.size()] if visibility_supported else visibility_note
 
 func _show_parts() -> void:
 	if not visibility_supported:
 		return
 	var dialog := AcceptDialog.new()
-	dialog.title = "几何部件 · 仅预览"
+	dialog.title = "几何部件"
 	var column := VBoxContainer.new()
 	dialog.add_child(column)
 	var all := Button.new()
 	all.text = "显示全部"
-	all.pressed.connect(func(): apply_legacy_visibility({}); dialog.hide())
+	all.pressed.connect(func():
+		if apply_legacy_visibility({}):
+			geometry_changed = true
+		dialog.hide()
+	)
 	column.add_child(all)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(300, 340)
@@ -482,13 +513,20 @@ func _show_parts() -> void:
 						break
 					hidden_nodes.erase(parent)
 					parent = source_parents[parent]
+			geometry_changed = true
 			_refresh_visibility()
 			dialog.hide()
 		)
 		row.add_child(toggle)
 		var isolate := Button.new()
 		isolate.text = "隔离"
-		isolate.pressed.connect(func(): hidden_nodes.clear(); solo_node = id; _refresh_visibility(); dialog.hide())
+		isolate.pressed.connect(func():
+			hidden_nodes.clear()
+			solo_node = id
+			geometry_changed = true
+			_refresh_visibility()
+			dialog.hide()
+		)
 		row.add_child(isolate)
 	add_child(dialog)
 	dialog.confirmed.connect(dialog.queue_free)
