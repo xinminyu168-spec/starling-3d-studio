@@ -92,3 +92,6 @@ V8.8 Build90 (user explicitly requests imported models own textures + universal 
 
 ## V9.1 Build93 R2 发布门禁
 Build92 已实际原签名发布成功（任务 46231486931），线上与真机均为 9.0，R1 真机加载未核验。R2 集成 meshoptimizer v0.22（固定 commit 4affad044571506a5724c9a6f15424f43e86f731），ARM64 构建 46232789610 成功，产物 15298723019，原始 APK SHA256 c0cef3010a749e781e352da0ad7863bfcfa46d27f023bd76bdcd66a20164478f，12,039,356 bytes，已核验 ZIP CRC 与 lib/arm64-v8a/libstarling_lod.so。测试门禁 46232886750，需核对 ModelLodTest 的实际通过结果后再签名。原始 GLB 已本地重新读取：147,292,768 bytes，2,534,202 顶点，4,821,650 三角面，7 个 bufferView，4 个 accessor，3 张图，单静态网格、单 primitive、单材质；符合减面输入格式。R2 目标比例 .4 / maxError .0025，实际本机结果尚未知，不能把 A01 离线减面 1,899,620 面当成本机实测。保留 R1 清单直至 Build93 签名、测试及线上验证完成。禁止公开上传用户模型及贴图。加密原签名备份仍在文件库，但本轮尚未取得解锁授权。
+
+## V9.1 Build93 R2 已发布
+测试 46232886750 成功，实际测试报告 ModelLodTest OK (1 test)、ModelDirectRenderTest OK (2 tests)，均为模拟器合成测试；真实手机模型的 R2 减幅和画面待验收。原签名成功恢复并本地签名，发布任务 46233564801 全部通过；线上清单已验证 versionCode93/versionName9.1，APK SHA256 6adba9637a7a5ae48408ab7d8527920ef0fd2f1c2f9543ef19a136dddb79f40d，12040104 bytes。R2 指令启用提交 b25444f5911bdc31bd6381767a3222ac38311d5b，读取验证成功。仍保留原模型，未上传私有模型。永久 Secrets 未配置。下一步验收手机安装 Build93、R2 实际生成与渲染，不再重复构建。
