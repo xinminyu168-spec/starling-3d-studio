@@ -24,7 +24,7 @@ class ModelLodTest {
   val m=b.int;require(b.int==0x004e4942);val bin=ByteArray(m);b.get(bin)
   return JSONObject(String(j,Charsets.UTF_8).trim()) to bin
  }
- private fun fixture(splitSkin:Boolean=false):ByteArray{
+ internal fun fixture(splitSkin:Boolean=false):ByteArray{
   val grid=40;val vc=(grid+1)*(grid+1);val ic=grid*grid*6
   val bytes=ByteArrayOutputStream();val views=JSONArray()
   fun append(data:ByteArray,target:Int=0){
