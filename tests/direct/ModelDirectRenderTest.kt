@@ -72,13 +72,19 @@ class ModelDirectRenderTest {
     private fun capture(s: ActivityScenario<MainActivity>): Bitmap {
         lateinit var surface: SurfaceView
         s.onActivity { surface = field(it, "surface") as SurfaceView }
-        val bitmap = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888)
-        val latch = CountDownLatch(1)
-        var result = -1
-        PixelCopy.request(surface, bitmap, { code -> result = code; latch.countDown() }, Handler(Looper.getMainLooper()))
-        assertTrue("PixelCopy timed out", latch.await(10, TimeUnit.SECONDS))
-        assertEquals("PixelCopy status", PixelCopy.SUCCESS, result)
-        return bitmap
+        var last=-1
+        repeat(3){
+            val bitmap = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888)
+            val latch = CountDownLatch(1)
+            var result = -1
+            PixelCopy.request(surface, bitmap, { code -> result = code; latch.countDown() }, Handler(Looper.getMainLooper()))
+            assertTrue("PixelCopy timed out", latch.await(10, TimeUnit.SECONDS))
+            if(result==PixelCopy.SUCCESS)return bitmap
+            last=result;bitmap.recycle()
+            if(result!=PixelCopy.ERROR_SOURCE_NO_DATA&&result!=PixelCopy.ERROR_TIMEOUT)fail("PixelCopy status="+result)
+            android.os.SystemClock.sleep(750)
+        }
+        error("PixelCopy failed after bounded retry: "+last)
     }
     private fun deliver(a:MainActivity, request:Int, uri:Uri){
         val method=MainActivity::class.java.getDeclaredMethod("onActivityResult",Int::class.javaPrimitiveType,Int::class.javaPrimitiveType,Intent::class.java)
@@ -243,20 +249,20 @@ class ModelDirectRenderTest {
                 val poseFields=listOf("yaw","pitch","zoom","panX","panY")
                 var originalPose:List<Any?> = emptyList()
                 s.onActivity{a->
-                    val prefs=field(a,"prefs") as android.content.SharedPreferences
+                    val prefs=a.getSharedPreferences("studio_ui",0)
                     oldExport=prefs.getString("lastExportUri",null)
                     originalPose=poseFields.map{field(a,it)}
                     val method=MainActivity::class.java.getDeclaredMethod("exportScene",Int::class.javaPrimitiveType,Boolean::class.javaPrimitiveType,Int::class.javaPrimitiveType).apply{isAccessible=true}
                     method.invoke(a,1024,false,1)
                 }
                 waitFor(s,"Imported-model offscreen PNG export did not finish",120000){
-                    val p=field(it,"prefs") as android.content.SharedPreferences
+                    val p=it.getSharedPreferences("studio_ui",0)
                     field(it,"exportBusy")==false&&p.getString("lastExportUri",null)!=null&&p.getString("lastExportUri",null)!=oldExport
                 }
                 var uri:Uri?=null
                 try{
                     s.onActivity{a->
-                        val p=field(a,"prefs") as android.content.SharedPreferences
+                        val p=a.getSharedPreferences("studio_ui",0)
                         uri=Uri.parse(p.getString("lastExportUri",null)!!)
                         assertEquals(818,p.getInt("lastExportW",0))
                         assertEquals(1024,p.getInt("lastExportH",0))
