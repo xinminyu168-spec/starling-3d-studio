@@ -1,0 +1,37 @@
+; 仙阶 · Blender 仙侠资产库的实时漫游 App（Godot 4.5，Forward+ / Vulkan）
+config_version=5
+
+[application]
+
+config/name="仙阶"
+config/description="云海断阶与浮空太极剑阵：第一人称漫游与全局视角"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.5", "Forward Plus")
+config/icon="res://icon.svg"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=4
+
+[input_devices]
+
+pointing/emulate_mouse_from_touch=true
+
+[physics]
+
+common/physics_ticks_per_second=60
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.mobile="forward_plus"
+rendering_device/driver.android="vulkan"
+textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=1
+environment/volumetric_fog/volume_size=96
+environment/volumetric_fog/volume_depth=96
+lights_and_shadows/directional_shadow/size=4096
