@@ -7,7 +7,7 @@ import { lerp, smoothstep } from "./noise.js";
 
 export function sunColorFor(elevDeg) {
   const t = smoothstep(4, 40, elevDeg);
-  return new THREE.Color().setRGB(1.0, lerp(0.7, 0.9, t), lerp(0.48, 0.76, t));
+  return new THREE.Color().setRGB(1.0, lerp(0.6, 0.88, t), lerp(0.36, 0.72, t));
 }
 
 export class Atmosphere {
@@ -15,7 +15,7 @@ export class Atmosphere {
     this.renderer = renderer; this.scene = scene; this.cfg = cfg;
     this.sky = new Sky(); this.sky.scale.setScalar(4500);
     const u = this.sky.material.uniforms;
-    u.turbidity.value = 3.2; u.rayleigh.value = 1.25; u.mieCoefficient.value = 0.0045; u.mieDirectionalG.value = 0.82;   // 干净的海边天空
+    u.turbidity.value = 2.6; u.rayleigh.value = 1.9; u.mieCoefficient.value = 0.0045; u.mieDirectionalG.value = 0.82;   // 干净的海边天空
     u.uFogColor = shared.uFogColor; u.uFogSun = shared.uFogSun; u.uHaze = { value: 0.55 };
     const fs = this.sky.material.fragmentShader;
     if (!fs.includes("gl_FragColor = vec4( retColor, 1.0 );")) console.warn("Sky.js 结构变了，地平线雾色未注入");
@@ -46,7 +46,7 @@ export class Atmosphere {
     this.sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elevDeg), THREE.MathUtils.degToRad(azimDeg));
     this.sky.material.uniforms.sunPosition.value.copy(this.sunDir);
     const col = sunColorFor(elevDeg);
-    this.sun.color.copy(col); this.sun.intensity = lerp(2.2, 3.6, smoothstep(5, 30, elevDeg));
+    this.sun.color.copy(col); this.sun.intensity = lerp(3.4, 4.2, smoothstep(5, 30, elevDeg));
     shared.uSunDir.value.copy(this.sunDir);
     shared.uSunColor.value.copy(col).multiplyScalar(this.sun.intensity / 3);
     // 雾：海边的灰蓝空气，朝太阳方向偏暖

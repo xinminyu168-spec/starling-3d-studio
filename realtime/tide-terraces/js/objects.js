@@ -88,7 +88,7 @@ export function lipMeshes(T, mat, contours) {
       if (!Number.isFinite(ox)) { const tx = pn[0] - pp[0], ty = pn[1] - pp[1], tl = Math.hypot(tx, ty) || 1; ox = ty / tl; oy = -tx / tl; }
       const nA = 0.5 + 0.5 * noise.n2(arc * 0.18 + c.k * 7, c.k), nB = 0.5 + 0.5 * noise.n2(arc * 0.31 + 40, c.k * 3);
       const w = lerp(LW[0], LW[1], nA), h = lerp(LH[0] + 0.05, LH[1], nB);
-      const lobe = Math.max(0, noise.n2(arc * 1.3, c.k * 5 + 2)) * 0.12;        // 垂帘上的钟乳状起伏
+      const lobe = Math.max(0, noise.n2(arc * 0.45, c.k * 5 + 2)) * 0.09;        // 垂帘上的钟乳状起伏
       const prof = [[w * 0.95, -0.07], [w * 0.85, h * 0.55], [w * 0.6, h * 0.93], [w * 0.3, h], [0.02, h * 0.9], [-0.1, h * 0.6], [-0.15 - lobe * 0.5, h * 0.15],
         [-0.2 - lobe, drop * 0.45], [-0.34 - lobe * 0.6, drop - 0.06]];
       for (const [d, y] of prof) verts.push([p[0] + ox * d, p[1] + oy * d, c.level + y]);
@@ -167,6 +167,7 @@ export function crystalColumns(T, mat, maxCount) {
         const dia = clamp(lerp(C.diameter[0], C.diameter[1], Math.pow(rnd(), 1.4) * scale * (m === 0 ? 1.3 : 1)), C.diameter[0], C.diameter[1]);
         const hgt = clamp(lerp(C.height[0], C.height[1], Math.pow(rnd(), 0.9) * scale * (m === 0 ? 1.25 : 0.85)) * (1 - md * 0.6), C.height[0], C.height[1]);
         if (!okSpot(x, y, dia / 2)) continue;
+        if (hgt < dia * 1.8) continue;                                   // 柱状：高至少是直径的 1.8 倍，不长成「金字塔」
         const tilt = (m === 0 ? 0.05 : 0.1 + 0.35 * (md / (0.55 * scale + 1e-3))) + rnd() * 0.08;   // 外围的柱子向外放射
         items.push({ x, y, dia, hgt, tilt, dir: md > 0 ? ma : rnd() * 6.28, spin: rnd() * 6.28, proto: Math.floor(rnd() * 4) });
         if (items.length >= C.max) break;
@@ -198,9 +199,9 @@ function crustProtos() {
   const plate = new THREE.CylinderGeometry(1, 0.92, 0.12, 7, 1); plate.translate(0, 0.02, 0);
   const pp = plate.attributes.position; for (let i = 0; i < pp.count; i++) { const x = pp.getX(i), z = pp.getZ(i), r = Math.hypot(x, z); if (pp.getY(i) > 0 && r > 0.5) pp.setY(i, pp.getY(i) + 0.08 * r); }   // 边缘上翻
   const chunk = new THREE.BoxGeometry(1, 0.25, 0.7, 1, 1, 1); chunk.rotateZ(0.25); chunk.translate(0, 0.05, 0);
-  const ridge = new THREE.CylinderGeometry(0.0, 1, 1, 3, 1); ridge.rotateZ(Math.PI / 2); ridge.scale(1.6, 0.45, 0.6); ridge.translate(0, 0.12, 0);
+  const ridge = new THREE.CylinderGeometry(1, 1, 1, 3, 1); ridge.rotateZ(Math.PI / 2); ridge.rotateX(-Math.PI / 2); ridge.scale(1.4, 0.28, 0.5); ridge.translate(0, 0.06, 0);   // 低矮的压力脊（三棱，脊线朝上）
   const cubes = []; const r = rngOf(9);
-  for (let i = 0; i < 6; i++) { const s = 0.25 + r() * 0.35, b = new THREE.BoxGeometry(s, s, s); b.rotateY(r() * 1.5); b.rotateX((r() - 0.5) * 0.5); b.translate((r() - 0.5) * 0.8, s * 0.35, (r() - 0.5) * 0.8); cubes.push(b.toNonIndexed()); }
+  for (let i = 0; i < 6; i++) { const s = 0.16 + r() * 0.22, b = new THREE.BoxGeometry(s, s, s); b.rotateY(r() * 1.5); b.rotateX((r() - 0.5) * 0.5); b.translate((r() - 0.5) * 0.8, s * 0.35, (r() - 0.5) * 0.8); cubes.push(b.toNonIndexed()); }
   const merged = mergeNonIndexed(cubes);
   return [plate, chunk, ridge, merged].map(g => { const n = g.index ? g.toNonIndexed() : g; n.deleteAttribute("uv"); n.computeVertexNormals(); return n; });
 }

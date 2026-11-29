@@ -68,7 +68,7 @@
   "crust": { "max": 1200, "size": [0.05, 0.6] },
   "ridges": { "max": 40, "ring": [120, 230] },
   "dust": { "high": 180, "mid": 100, "low": 40, "life": [2, 4], "speed": [0.1, 0.35] },
-  "light": { "sunElevation": 18, "sunAzimuth": 140, "warm": "#EACB99", "fogStart": 35, "fog": 0.0045 },
+  "light": { "sunElevation": 15, "sunAzimuth": 140, "warm": "#EACB99", "fogStart": 35, "fog": 0.0045 },
   "palette": { "salt": "#E9E2C9", "wetMineral": "#78958C", "shallow": "#79B7B3", "deep": "#376F76", "ridge": "#879895", "warm": "#EACB99" },
   "walk": { "eye": 1.65, "radius": 0.35, "speed": 3.0, "hfov": 75, "headroom": 2.1 },
   "camera": {
@@ -76,6 +76,7 @@
     "near": 0.05,
     "far": 600,
     "presets": [
+      { "name": "镜池", "position": [13, 6.2, 3.5], "target": [6, 2.0, -12] },
       { "name": "潮井", "position": [-10.5, 6.0, 9.5], "target": [7, 1.8, -5] },
       { "name": "回望台", "position": [6, 8.6, -31], "target": [-8, 1.8, -2] },
       { "name": "高脊", "position": [45, 8.0, -13], "target": [16, 1.8, -6] },

@@ -102,7 +102,7 @@ const TO_VIEW = "normal = normalize((viewMatrix * vec4(nW, 0.)).xyz);";
 
 // ---------------- 地面：盐壳多边形 + 裂纹、阶地层理、步道、积水、潮线湿润 ----------------
 export function terrainMaterial() {
-  const m = new THREE.MeshStandardMaterial({ name: "Terrain", color: 0xffffff, roughness: 0.78, metalness: 0, envMapIntensity: 0.6 });
+  const m = new THREE.MeshStandardMaterial({ name: "Terrain", color: 0xffffff, roughness: 0.78, metalness: 0, envMapIntensity: 0.45 });
   m.userData.decl = /* glsl */`
     float gWet, gPud, gPath, gRidge, gCrack, gShelf, gH;
     vec3 gN; vec2 gRidgeGrad;
@@ -122,7 +122,7 @@ export function terrainMaterial() {
       // 盐壳多边形（2–5 m 一格）：边缘隆起成脊；细裂纹 0.01–0.04 m；远处淡出防摩尔纹（P13）
       float fade = (1. - smoothstep(18., 45., dist)) * uDetail;
       vec4 v1 = voro(xz / 2.6);
-      float rw = .085, rmask = (1. - smoothstep(-.25, -.08, gShelf)) * fade;
+      float rw = .12, rmask = (1. - smoothstep(-.25, -.08, gShelf)) * fade;
       gRidge = (1. - smoothstep(.0, rw, v1.x)) * rmask;
       // 盐脊高约 6 cm：h = 0.06·(1 − smoothstep(0, w, d))，∂h/∂p = 0.06·s'(d)·en / 2.6
       float sd = clamp(v1.x / rw, 0., 1.), ds = 6. * sd * (1. - sd) / rw;
@@ -144,16 +144,20 @@ export function terrainMaterial() {
       float riser = 1. - smoothstep(.55, .8, gN.y);                      // 立面：露出层理
       float strata = .5 + .5 * sin(vWPos.y * 26. + vnoise2(vWPos.xz * .8) * 4.);
       c = mix(c, mix(vec3(.55, .52, .42), vec3(.36, .42, .38), strata), riser * .75);
-      c *= 1. - .16 * gCrack * (1. - gRidge);
+      c *= 1. - .1 * gCrack * (1. - gRidge) * smoothstep(.35, .65, vnoise2(vWPos.xz * .4));
       c = mix(c, c * 1.1 + .04, gRidge);
       // 步道：压实的盐，偏暖灰、几乎没有裂纹，中间两道浅浅的踩痕
       c = mix(c, vec3(.70, .64, .52) * (.95 + .08 * vnoise2(vWPos.xz * 3.)), gPath * .85);
       // 潮线湿润：变暗并偏向湿矿物色（干湿对比是本题材的核心）
-      c = mix(c, mix(c * .42, WETMIN * .9, .45), gWet);
-      // 积水：退潮后台阶上留下的薄水膜 → 近乎黑色的镜面
+      // 水下：白色钙华透过浅水仍然很亮，只按水深吸收（青色），不按「湿」压暗
+      float sub = smoothstep(uTide + .01, uTide - .03, vWPos.y);
+      float wd = max(uTide - vWPos.y, 0.);
+      c = mix(c, mix(c * .6, WETMIN, .3), gWet * (1. - sub));
+      c = mix(c, c * .9 * exp(-wd * vec3(1.1, .32, .38)), sub);
+      // 积水：退潮后台阶上留下的几厘米清水 —— 透出白色钙华底（略偏青），表面是光滑的镜面高光
       float pud = (gPud > -50. && vWPos.y < gPud) ? smoothstep(0., .015, gPud - vWPos.y) : 0.;
       pud *= step(uTide + .01, gPud);
-      c = mix(c, vec3(.03, .05, .055), pud * .92);
+      c = mix(c, c * vec3(.72, .9, .88), pud);
       diffuseColor.rgb = mix(c, vec3(.5), uGray);
       gPud = pud;`,
     rough: /* glsl */`
@@ -163,22 +167,24 @@ export function terrainMaterial() {
       roughnessFactor = mix(roughnessFactor, .04, gPud);
       roughnessFactor = mix(roughnessFactor, .8, uGray);`,
     normal: /* glsl */`
-      vec3 nW = gN;
+      vec3 nW = gN; float dist = length(vWPos - cameraPosition);
       // 盐脊和裂纹的微法线（法线细纹强度 0.2–0.4，P12）
       float rs = .3 * (1. - gPud) * (1. - uGray);
-      nW = normalize(nW - vec3(gRidgeGrad.x, 0., gRidgeGrad.y) * (1. - gPath) * 3.3 * (1. - gPud) * (1. - uGray));
+      nW = normalize(nW - vec3(gRidgeGrad.x, 0., gRidgeGrad.y) * (1. - gPath) * .55 * (1. - smoothstep(6., 22., dist)) * (1. - gPud) * (1. - uGray));
       nW = normalize(nW + vec3(vnoise2(vWPos.xz * 6.) - .5, 0., vnoise2(vWPos.xz * 6. + 9.) - .5) * .12 * rs * (1. - gWet * .6));
       // 积水：几乎平的水面，带极细的风纹
       vec2 rp = vWPos.xz * 3. + vec2(uTime * .25, -uTime * .18);
       nW = normalize(mix(nW, normalize(vec3((vnoise2(rp) - .5) * .03, 1., (vnoise2(rp + 5.) - .5) * .03)), gPud));
       ${TO_VIEW}`,
   });
+  const ob = m.onBeforeCompile;
+  m.onBeforeCompile = sh => { ob(sh); sh.fragmentShader = sh.fragmentShader.replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n radiance *= 1. + gPud * 1.2;   // 积水是镜面：环境反射用满强度（材质整体 envMapIntensity 0.6 是给干盐的）"); };
   return m;
 }
 
 // ---------------- 唇缘（钙华边）：奶白、顶部更亮，立面有竖向滴流纹 ----------------
 export function lipMaterial() {
-  const m = new THREE.MeshStandardMaterial({ name: "Lip", color: 0xffffff, roughness: 0.6, metalness: 0, envMapIntensity: 1.0 });
+  const m = new THREE.MeshStandardMaterial({ name: "Lip", color: 0xffffff, roughness: 0.6, metalness: 0, envMapIntensity: 0.55 });
   return inject(m, {
     color: /* glsl */`
       float wet = wetness(vWPos.y);
@@ -194,7 +200,7 @@ export function lipMaterial() {
 
 // ---------------- 盐晶柱（A03）：矿物而非玻璃 —— 不透明近似，F0≈0.04，生长纹 + 薄边透光 ----------------
 export function crystalMaterial() {
-  const m = new THREE.MeshStandardMaterial({ name: "Crystal", color: 0xffffff, roughness: 0.3, metalness: 0, envMapIntensity: 1.1 });
+  const m = new THREE.MeshStandardMaterial({ name: "Crystal", color: 0xffffff, roughness: 0.3, metalness: 0, envMapIntensity: 0.75 });
   return inject(m, {
     vertexDecl: "varying float vLY; varying float vSeed;",
     vertexMain: "vLY = position.y; vSeed = 0.;\n#ifdef USE_INSTANCING\n vSeed = fract(instanceMatrix[3].x * 1.37 + instanceMatrix[3].z * 2.11);\n#endif",
@@ -202,7 +208,7 @@ export function crystalMaterial() {
     color: /* glsl */`
       float wet = wetness(vWPos.y);
       float bands = .5 + .5 * sin(vLY * 38. + vSeed * 20.);                // 生长纹（沿柱轴）
-      vec3 c = mix(vec3(.88, .86, .78), vec3(.80, .86, .84), vSeed);        // 乳白到微青
+      vec3 c = mix(vec3(.9, .86, .74), vec3(.84, .86, .8), vSeed);        // 乳白到微青
       c *= .9 + .1 * bands;
       c = mix(c * .8, c, smoothstep(0., .25, vLY));                         // 根部略暗（积尘）
       c = mix(c, mix(c * .5, WETMIN, .35), wet);
@@ -218,7 +224,7 @@ export function crystalMaterial() {
 
 // ---------------- 盐壳碎块（A04）----------------
 export function crustMaterial() {
-  const m = new THREE.MeshStandardMaterial({ name: "Crust", color: 0xffffff, roughness: 0.75, metalness: 0, envMapIntensity: 0.9 });
+  const m = new THREE.MeshStandardMaterial({ name: "Crust", color: 0xffffff, roughness: 0.75, metalness: 0, envMapIntensity: 0.5 });
   return inject(m, {
     color: /* glsl */`
       float wet = wetness(vWPos.y);

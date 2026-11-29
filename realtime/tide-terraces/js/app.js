@@ -80,7 +80,7 @@ async function boot() {
   if (STAGE >= 5 && !params.has("nodust")) { dust = new Dust(T, cfg); dust.points.layers.set(2); scene.add(dust.points); }
 
   const post = usePost ? new Post(renderer, scene, camera) : null;
-  if (post) Object.assign(post.p, { volOn: false, aperture: 0.5, maxBlur: 0.006, bloom: 0.045, exposure: 1.0, vig: 0.22, grain: 0.02, ca: 0.0012 });
+  if (post) Object.assign(post.p, { volOn: false, aperture: 0.5, maxBlur: 0.006, bloom: 0.045, exposure: 1.0, vig: 0.26, grain: 0.012, ca: 0.0008 });
   else camera.layers.enableAll();
 
   // ---------- 相机：上帝视角（轨道）+ 步行 ----------
@@ -141,6 +141,7 @@ async function boot() {
   const toastEl = $("#toast"); let toastTimer = 0;
   function toast(msg) { toastEl.textContent = msg; toastEl.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (toastEl.hidden = true), 2400); }
   const crystalsN = cols.meshes.reduce((s, m) => s + m.userData.full, 0), crustN = crust.meshes.reduce((s, m) => s + m.userData.full, 0);
+  $("#view-name").textContent = presets[params.has("preset") ? clamp(parseInt(params.get("preset"), 10) || 0, 0, presets.length - 1) : 0].name;
   $("#units-c").textContent = crystalsN; $("#units-k").textContent = crustN;
   const panels = { tide: [$("#panel-tide"), $("#btn-tide")], set: [$("#panel-set"), $("#btn-set")] };
   function openPanel(key) { for (const [k, [pn, bt]] of Object.entries(panels)) { const on = k === key && pn.hidden; pn.hidden = !on; bt.setAttribute("aria-expanded", on); } }

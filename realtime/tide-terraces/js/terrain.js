@@ -71,19 +71,20 @@ export class Terrain {
     const T = this.T, br = T.breaks, L = T.levels;
     if (u < -0.15) return { h: B, puddle: -99, shelf: -1 };
     if (u < br[0]) { const k = smoothstep(-0.15, br[0], u); return { h: lerp(B, L[0] + 0.12, k), puddle: -99, shelf: -1 }; }
-    const rise = 0.32 / 8;                                                    // 立面宽约 0.3 m（以 b=8 的池为准，换算成 u）
+    const rise = 0.3 / 8;                                                     // 立面宽约 0.3 m（以 b=8 的池为准，换算成 u）
+    // 立面放在唇缘壳体正下方（等值线外侧 0.3 m 内）：0.5 m 地形网格在立面处的斜三角形会被唇缘几何盖住，不露锯齿
     for (let k = 0; k < 4; k++) {
-      if (u < br[k + 1]) {
-        const f = (u - br[k]) / (br[k + 1] - br[k]);
+      const edge = br[k + 1] - rise;
+      if (u < edge) {
+        const f = (u - br[k]) / (edge - br[k]);
         const n = this.noise.n2(x * 0.35 + k * 11, y * 0.35);
         const dish = (0.03 + 0.06 * (0.5 + 0.5 * n)) * Math.sin(Math.PI * clamp(f * 1.05, 0, 1));
-        const lip = 0.12 * smoothstep(0.82, 1, f);                            // 外沿微微隆起（几何唇缘另做，这里保证积水不漏）
-        return { h: L[k] - dish + lip, puddle: L[k] + 0.012 + 0.03 * n, shelf: k };
+        return { h: L[k] - dish, puddle: L[k] + 0.012 + 0.03 * n, shelf: k };
       }
-      if (u < br[k + 1] + rise) {                                             // 立面：从本层落到下一层
+      if (u < br[k + 1] + 0.004) {                                            // 立面：从本层落到下一层
         const nextL = k < 3 ? L[k + 1] : (deep ? T.wellFloor : T.floor);
-        const f = smoothstep(br[k + 1], br[k + 1] + rise, u);
-        return { h: lerp(L[k] + 0.12, nextL, f), puddle: -99, shelf: -2 };
+        const f = smoothstep(edge, br[k + 1] + 0.004, u);
+        return { h: lerp(L[k], nextL, f), puddle: -99, shelf: -2 };
       }
     }
     const fl = deep ? T.wellFloor : T.floor;

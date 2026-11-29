@@ -23,11 +23,11 @@ export class Water {
         vec2 uvh = hUV(vWPos.xz);
         float Hb = inH(uvh) ? texture2D(tH, uvh).r : -5.;
         gDepth = max(vWPos.y - Hb, 0.);
-        vec3 shallow = vec3(.19, .47, .45), deep = vec3(.04, .16, .18);           // #79B7B3 / #376F76 线性值（偏暗一点，反射才读得出）
-        vec3 c = mix(shallow, deep, smoothstep(0., 1.5, gDepth));
-        diffuseColor.rgb = mix(c * .55, vec3(.5), uGray);
-        // 近岸软边：最浅处透明，看得见湿底；越深越不透明
-        diffuseColor.a = mix(.0, 1., smoothstep(0., .06, gDepth)) * mix(.55, .97, smoothstep(.05, 1.1, gDepth));
+        vec3 shallow = vec3(.19, .47, .45), deep = vec3(.04, .16, .18);           // #79B7B3 / #376F76 的线性值
+        vec3 c = mix(shallow, deep, smoothstep(.2, 1.5, gDepth));
+        diffuseColor.rgb = mix(c * .6, vec3(.5), uGray);
+        // 近岸软边：最浅处几乎透明，透出水下的白色钙华；越深越不透明
+        diffuseColor.a = smoothstep(0., .05, gDepth) * mix(.28, .96, smoothstep(.15, 1.4, gDepth));
         // 两组移动波纹叠加（幅度 0.01–0.04 m 的视觉等效）
         vec2 p1 = vWPos.xz * .9 + vec2(uTime * .05, uTime * .03), p2 = vWPos.xz * 2.7 + vec2(-uTime * .08, uTime * .06);
         float a = vnoise2(p1), b = vnoise2(p1 + vec2(.13, 0.)), c2 = vnoise2(p1 + vec2(0., .13));
