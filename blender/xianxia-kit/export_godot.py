@@ -3,12 +3,12 @@
 为什么不用 glTF：材质要在 Godot 里用移植的程序化着色器还原 Blender 效果，需要原样带出
 xk_wear / xk_h / xk_polar / xk_local / xk_ring 等顶点属性和逐实例随机值，glTF 做不到稳定传递。
 
-输出（--out 目录，默认 godot/xianxia/scene）：
+输出（--out 目录，默认 godot/xianxia/data/xianxia）：
   meshes.bin     所有网格的顶点/索引数据（float32 / uint32，小端）
   scene.json     网格目录（偏移、表面材质）、实例表（Godot 坐标的 3×4 变换 + 随机值）、灯光与参数
 坐标：Blender (x, y, z) → Godot (x, z, -y)。
 
-用法：blender -b --python export_godot.py -- [--kit library/xianxia_kit.blend] [--out ../../godot/xianxia/scene]
+用法：blender -b --python export_godot.py -- [--kit library/xianxia_kit.blend] [--out ../../godot/xianxia/data/xianxia]
 """
 import argparse
 import json
@@ -211,7 +211,7 @@ def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
     ap.add_argument("--kit", default=os.path.join(HERE, "library", "xianxia_kit.blend"))
-    ap.add_argument("--out", default=os.path.join(HERE, "..", "..", "godot", "xianxia", "scene"))
+    ap.add_argument("--out", default=os.path.join(HERE, "..", "..", "godot", "xianxia", "data", "xianxia"))
     a = ap.parse_args(argv)
     export(os.path.abspath(a.kit), os.path.abspath(a.out))
 

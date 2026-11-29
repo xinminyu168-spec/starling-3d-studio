@@ -116,3 +116,5 @@ Build 46245338807 success; artifact 15302759623; ZIP app-debug.apk SHA256 3b2d30
 
 ## 仙阶 Godot 独立 App（与星灵 App 发布无关）
 2026-11-29：用户要求把 Blender 资产库场景做成手机 App（只有第一人称漫游 + 全局视角两种模式，UI 极简，效果尽量与 Blender 一致），用户选定 Godot 4 + 独立新 App。源码 `godot/xianxia/`（包名 com.starling.xianxia，调试签名，绝不使用星灵原证书或更新通道），场景数据由 `blender/xianxia-kit/export_godot.py` 导出。Blender 程序化着色器已移植为 Godot 着色器；云海为 FogVolume；AgX + 辉光。容器内以 lavapipe 软件 Vulkan 截图验证两种模式可渲染（非真机、非帧率验证）。CI：`.github/workflows/xianxia-godot-apk.yml`，首次运行 46258904159（提交 22f57cf），结果以实际运行为准。真机 Vulkan 帧率与触控手感尚未验证。
+
+2026-11-29 补充：用户要求把两个 artifact 场景放进同一 App。现在的结构是 `godot/xianxia/scripts/main.gd`（外壳：两种视角加切换场景）、`scenes/{xianxia,desert,shattered}.gd`，数据在 `data/`。风蚀之境和碎域的几何由 `godot/xianxia/tools/*.mjs` 原样运行原作生成代码导出；着色器移植在 `shaders/desert|shattered`。容器内用 lavapipe 截图，并与 headless Chromium 渲染的原网页在同机位对照：风蚀之境几乎一致，碎域色调接近。仍未做真机帧率验证。
