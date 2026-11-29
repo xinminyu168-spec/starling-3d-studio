@@ -27,6 +27,36 @@ func _ready() -> void:
 	env.environment.ambient_light_color = Color.WHITE
 	env.environment.ambient_light_energy = 0.6
 	add_child(env)
+	var args := OS.get_cmdline_user_args()
+	if args.size() == 4 and args[0] == "starling-preview":
+		var result := open_verified_glb(args[1], args[2])
+		if result == OK:
+			var parsed: Variant = JSON.parse_string(args[3])
+			if parsed is Dictionary:
+				apply_pose(parsed)
+			print("STARLING_GODOT_ANDROID_MODEL_READY")
+		else:
+			push_error("STARLING_GODOT_ANDROID_MODEL_FAILED:" + str(result))
+		_add_preview_controls()
+
+func _add_preview_controls() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var bar := HBoxContainer.new()
+	layer.add_child(bar)
+	bar.position = Vector2(12, 16)
+	var back := Button.new()
+	back.text = "返回工作台"
+	back.custom_minimum_size = Vector2(160, 56)
+	back.pressed.connect(func(): get_tree().quit())
+	bar.add_child(back)
+	var title := Label.new()
+	title.text = "Godot 预览" if last_error == OK else "模型加载失败"
+	bar.add_child(title)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		get_tree().quit()
 
 func open_verified_glb(model_id: String, validated_path: String) -> int:
 	# Only the host can assert trust; this preliminary adapter checks format and existence.

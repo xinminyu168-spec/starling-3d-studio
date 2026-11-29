@@ -1,0 +1,48 @@
+name: Godot Android embedding probe
+on:
+  pull_request:
+    branches: [main]
+    paths: ['godot-migration/**','.github/workflows/godot-android-embedding.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Apply opt-in overlay to original Android application
+        run: |
+          bash native-v3/bootstrap.sh
+          python godot-migration/android/prepare-embedded.py
+      - name: Build same-package ARM64 experiment (debug only, never publish)
+        run: gradle -p native-v3 :app:assembleDebug --no-daemon --stacktrace
+      - name: Verify APK package and Godot engine assets
+        run: |
+          set -euo pipefail
+          apk=native-v3/app/build/outputs/apk/debug/app-debug.apk
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          "$sdk/build-tools/35.0.0/aapt" dump badging "$apk" | head -n1 | grep -F "package: name='com.xs.character.viewer'"
+          python - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.testzip() is None
+              names=z.namelist()
+              assert 'assets/project.godot' in names
+              assert 'assets/viewer.gd' in names
+              assert any(n.startswith('lib/arm64-v8a/') and 'godot' in n and n.endswith('.so') for n in names)
+              assert not any(n.startswith('lib/x86') for n in names)
+          print('GODOT_EMBEDDED_APK_STRUCTURE_OK')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: starling-godot-embedding-debug-only
+          path: native-v3/app/build/outputs/apk/debug/app-debug.apk

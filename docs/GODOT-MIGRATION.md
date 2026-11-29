@@ -18,3 +18,6 @@ https://docs.godotengine.org/en/4.5/tutorials/platform/android/android_library.h
 https://docs.godotengine.org/en/4.5/classes/class_gltfdocument.html
 https://docs.godotengine.org/en/4.5/tutorials/platform/android/javaclasswrapper_and_androidruntimeplugin.html
 本分支新增独立运行时 GLB 加载与姿态兼容原型及 headless 测试。尚未集成 Android AAR，未生成迁移 APK，未在手机上渲染，正式版本保持不变。
+
+## Android 嵌入第一步（实验构建，不发布）
+独立 headless smoke 46281341800 成功。新增官方 GodotActivity 宿主，非导出 :godot_preview 进程，以 model_id 重新解析原素材库并校验 SHA256，传递镜头字段而非整份工程。设置入口仅由实验 overlay 生成，生产 bootstrap 不变。实验限制 32MB，原 Filament onPause 停止绘制但仍可能持有 GPU/内存，因此不宣称完成资源互斥与大模型支持。Godot Activity 退出路径、真实 Android 初始化、帧显示待真机验证；本轮只新增 ARM64 构建/结构验收工作流，不生成正式发布版本。后续需独立 Android runtime 验证、相机归一化、手势、释放与回退、完整模型/工程兼容。不能将 debug APK 覆盖生产安装。
