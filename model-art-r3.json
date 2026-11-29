@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "enabled": false,
+  "revision": "R3",
+  "sourceSha256": "c661f095cc5794bbefc75768f958413913afbcd9c1ea492ed1d67b3a4c529aaa",
+  "recipe": "opaque-regional-lod-v3",
+  "detail": 0.18,
+  "roughnessDelta": 0.025,
+  "note": "R3：共享图集颜色分区精修，保持原始法线和 UV，沿用 R2 减面保真门限。需 V9.2 或以上。此清单仅在测试及同证书发布成功后启用。"
+}
