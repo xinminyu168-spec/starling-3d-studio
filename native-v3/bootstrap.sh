@@ -33,8 +33,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 95
-  versionName '9.3'
+  versionCode 96
+  versionName '9.4'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -2192,23 +2192,28 @@ class MainActivity : Activity() {
   if(reload){maxPresetPending=true;loadMode("full")}
   else{restoreSafeMaterials();status.text="最高画质 · 均衡影视 + 基础分区材质；自定义着色器关闭"}
  }
+ private fun canExportFraming(framing:Int,highDepth:Boolean):Boolean{
+  if(framing==0)return true
+  if(highDepth||!cinematic||qualityLevel<2.0)return false
+  return if(selected=="imported")framing in 1..2 else selected=="full"&&regionModel&&framing in 1..3
+ }
  private fun chooseExport(){
   if(exportBusy||loading||viewer.asset==null||diagnostic){Toast.makeText(this,"请先完成正常模型加载",Toast.LENGTH_SHORT).show();return}
-  val frames=arrayOf("当前构图 · 保留原视口","半身近景 · 中心 2×","面部特写 · 中心 3.5×","机械球特写 · 中心 3×")
+  val frames=if(selected=="imported")arrayOf("当前构图 · 保留原视口","中心近景 · 2×","中心特写 · 3.5×") else arrayOf("当前构图 · 保留原视口","半身近景 · 中心 2×","面部特写 · 中心 3.5×","机械球特写 · 中心 3×")
   android.app.AlertDialog.Builder(this).setTitle("选择渲染构图")
    .setItems(frames){_,framing->
-    if(framing!=0&&(!regionModel||selected!="full"||!cinematic||qualityLevel<2.0)){
+    if(!canExportFraming(framing,false)){
      Toast.makeText(this,"特写需要先开启最高画质，并等待高精度模型加载完成",Toast.LENGTH_LONG).show();return@setItems
     }
     val start={
      val labels=arrayOf("2K · 长边 2560","4K · 长边 3840","8K · 长边 7680（高内存）")
      android.app.AlertDialog.Builder(this).setTitle("超高清模型渲染输出").setItems(labels){_,i->
       val edge=intArrayOf(2560,3840,7680)[i]
-      android.app.AlertDialog.Builder(this).setTitle("选择输出色深").setItems(arrayOf("标准 PNG · 每通道 8-bit · 保持影视后期","高色深 PNG · 每通道 16-bit · 独立色调映射")){_,fmt->exportScene(edge,fmt==1,framing)}.setNegativeButton("取消",null).show()
+      if(framing!=0)exportScene(edge,false,framing) else android.app.AlertDialog.Builder(this).setTitle("选择输出色深").setItems(arrayOf("标准 PNG · 每通道 8-bit · 保持影视后期","高色深 PNG · 每通道 16-bit · 独立色调映射")){_,fmt->exportScene(edge,fmt==1,framing)}.setNegativeButton("取消",null).show()
      }.setNegativeButton("取消",null).show()
     }
     if(framing==0)start() else android.app.AlertDialog.Builder(this).setTitle("独立特写相机 · "+frames[framing])
-     .setMessage("特写以当前画面中心为取景点，使用 4:5 画幅。请先平移或旋转，使需要观察的上半身、脸部或机械球位于屏幕中心。\n相机重新原生渲染，不裁切已有 PNG，也不移动模型。")
+     .setMessage("特写以当前画面中心为取景点，使用 4:5 画幅。请先平移或旋转，使需要观察的部位位于屏幕中心。\n相机重新原生渲染，不裁切已有 PNG，也不移动模型。")
      .setPositiveButton("中心已对准，继续"){_,_->start()}.setNegativeButton("返回调整",null).show()
    }.setNegativeButton("取消",null).show()
  }
@@ -2219,7 +2224,7 @@ class MainActivity : Activity() {
   if(vp.width<=0||vp.height<=0)return
   require(framing in 0..3)
   val crop=floatArrayOf(1f,2f,3.5f,3f)[framing].toDouble()
-  if(framing!=0&&(!regionModel||selected!="full"||!cinematic||qualityLevel<2.0||highDepth)){
+  if(!canExportFraming(framing,highDepth)){
    Toast.makeText(this,"特写验收请使用最高画质与标准 8-bit PNG",Toast.LENGTH_LONG).show();return
   }
   val sourceAspect=vp.width.toDouble()/vp.height
