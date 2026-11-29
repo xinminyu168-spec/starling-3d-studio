@@ -113,3 +113,6 @@ Build 46245338807 success; artifact 15302759623; ZIP app-debug.apk SHA256 3b2d30
 
 ## Blender 仙侠程序化资产库（独立于 App 发布）
 2026-11-29：按用户要求（少量基础资产 + 大量组合 + 程序化 + Blender EEVEE 实时 + 可交给他人复用），用 `blender/xianxia-kit/` 取代此前一次性的 `blender/xianxia-sword-array/`（已删除）。`build_kit.py` 生成资产库 .blend：7 个基础网格、8 个几何节点生成器、7 个着色器组、12+ 材质、1 个世界，全部标记资产并写出 `blender_assets.cats.txt`；另含示范场景 XK_Showcase。bpy 5.0.1 下 `tests/test_kit.py` 8 项通过，ruff F/E9 通过；EEVEE 预览在无 GPU 容器中以 Mesa llvmpipe 软件渲染并目视检查（未在真实 GPU 上测帧率）。审美方案、资产清单与已知限制见该目录 README。未改动 App 源码、清单、签名或发布流程。
+
+## 仙阶 Godot 独立 App（与星灵 App 发布无关）
+2026-11-29：用户要求把 Blender 资产库场景做成手机 App（只有第一人称漫游 + 全局视角两种模式，UI 极简，效果尽量与 Blender 一致），用户选定 Godot 4 + 独立新 App。源码 `godot/xianxia/`（包名 com.starling.xianxia，调试签名，绝不使用星灵原证书或更新通道），场景数据由 `blender/xianxia-kit/export_godot.py` 导出。Blender 程序化着色器已移植为 Godot 着色器；云海为 FogVolume；AgX + 辉光。容器内以 lavapipe 软件 Vulkan 截图验证两种模式可渲染（非真机、非帧率验证）。CI：`.github/workflows/xianxia-godot-apk.yml`，首次运行 46258904159（提交 22f57cf），结果以实际运行为准。真机 Vulkan 帧率与触控手感尚未验证。
