@@ -327,6 +327,7 @@ class ModelLibraryTest {
                 assertEquals(savedProject,projects.getString("project-"+firstFile.name,null))
                 assertTrue(ModelFiles.trashed(context).any{it.name==firstFile.name})
                 device.wait(Until.findObject(By.text("撤销")),10_000)!!.click()
+                waitUntil(scenario,"Undo did not restore file"){ firstFile.isFile && ModelFiles.trashed(context).none{it.name==firstFile.name} }
                 assertArrayEquals(first,firstFile.readBytes())
                 assertNotNull(modelRow(newName))
                 modelRow(newName)!!.longClick()
@@ -334,6 +335,7 @@ class ModelLibraryTest {
                 device.wait(Until.findObject(By.text("回收站")),10_000)!!.click()
                 assertNotNull(modelRow(newName))
                 device.wait(Until.findObject(By.desc("恢复 "+newName)),10_000)!!.click()
+                waitUntil(scenario,"Recycle-bin restore did not complete"){ firstFile.isFile && ModelFiles.trashed(context).none{it.name==firstFile.name} }
                 assertArrayEquals(first,firstFile.readBytes())
                 assertEquals(savedProject,projects.getString("project-"+firstFile.name,null))
                 assertArrayEquals(second,secondFile.readBytes())
