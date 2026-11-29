@@ -1,0 +1,48 @@
+package com.starling.filament
+
+import android.os.Bundle
+import org.godotengine.godot.Godot
+import org.godotengine.godot.GodotActivity
+import org.json.JSONObject
+
+// Non-exported, dedicated :godot_preview process in the SAME application.
+// Never changes model metadata, source file bytes or original project.
+class GodotPreviewActivity : GodotActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val id = intent.getStringExtra("model_id").orEmpty()
+        val file = ModelFiles.find(this, id)
+        val pose = runCatching { JSONObject(intent.getStringExtra("pose") ?: "{}") }.getOrDefault(JSONObject())
+        val valid = runCatching {
+            require(file != null && GodotPreviewBudget.rejection(this, file) == null)
+            ModelFiles.verifyStored(file)
+            true
+        }.getOrDefault(false)
+        // GodotActivity consumes its standard command line extra; no external path accepted.
+        intent.removeExtra(EXTRA_COMMAND_LINE_PARAMS)
+        if (valid && file != null) {
+            val safePose = JSONObject()
+            for (key in listOf("yaw","pitch","zoom","x","y")) {
+                if (pose.has(key)) {
+                    val n = pose.optDouble(key)
+                    if (n.isFinite()) safePose.put(key,n)
+                }
+            }
+            intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString()))
+        }
+        super.onCreate(savedInstanceState)
+        if (!valid) returnToWorkspace()
+    }
+    // Default GodotActivity forceQuit removes the whole task. This is an embedded screen.
+    // Finish only this Activity and terminate only its dedicated preview process.
+    private fun returnToWorkspace() {
+        runOnUiThread {
+            if (!isFinishing) finish()
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }, 750)
+        }
+    }
+    override fun onGodotForceQuit(instance: Godot) = returnToWorkspace()
+    override fun onGodotRestartRequested(instance: Godot) = returnToWorkspace()
+
+}

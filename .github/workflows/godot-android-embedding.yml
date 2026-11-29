@@ -1,0 +1,114 @@
+name: Godot Android embedding probe
+on:
+  pull_request:
+    branches: [main]
+    paths: ['godot-migration/**','.github/workflows/godot-android-embedding.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Apply opt-in overlay to original Android application
+        run: |
+          bash native-v3/bootstrap.sh
+      - name: Build same-package ARM64 V9.9.0 candidate (unsigned for production, never publish debug)
+        run: bash godot-migration/android/build-with-network-retry.sh :app:assembleDebug
+      - name: Verify APK package and Godot engine assets
+        run: |
+          set -euo pipefail
+          apk=native-v3/app/build/outputs/apk/debug/app-debug.apk
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          "$sdk/build-tools/35.0.0/aapt" dump badging "$apk" > /tmp/badging.txt
+          grep -F "package: name='com.xs.character.viewer' versionCode='102' versionName='9.9.0'" /tmp/badging.txt
+          "$sdk/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          sha256sum "$apk"
+          "$sdk/build-tools/35.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml > /tmp/manifest.txt
+          grep -F 'com.xs.character.viewer.updates' /tmp/manifest.txt
+          grep -F 'com.xs.character.viewer.fileprovider' /tmp/manifest.txt
+          grep -F 'com.starling.filament.StarlingUpdateProvider' /tmp/manifest.txt
+          python - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.testzip() is None
+              names=z.namelist()
+              assert 'assets/project.godot' in names
+              assert 'assets/viewer.gd' in names
+              assert any(n.startswith('lib/arm64-v8a/') and 'godot' in n and n.endswith('.so') for n in names)
+              assert not any(n.startswith('lib/x86') for n in names)
+          print('GODOT_EMBEDDED_APK_STRUCTURE_OK')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: starling-godot-v9.9.0-b102-debug-only
+          path: native-v3/app/build/outputs/apk/debug/app-debug.apk
+
+  android-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build x86_64 runtime probe and instrumentation
+        run: |
+          set -euo pipefail
+          bash native-v3/bootstrap.sh
+          sed -i "s/abiFilters 'arm64-v8a'/abiFilters 'x86_64'/; /minSdk 26/a\\  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'" native-v3/app/build.gradle
+          cat >> native-v3/app/build.gradle <<'EOF'
+          dependencies {
+            androidTestImplementation 'androidx.test:runner:1.6.2'
+            androidTestImplementation 'androidx.test:core:1.6.1'
+            androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+            androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+          }
+          EOF
+          mkdir -p native-v3/app/src/androidTest/java/com/starling/filament native-v3/app/src/androidTest/assets
+          cp godot-migration/android/tests/GodotEmbeddingTest.kt native-v3/app/src/androidTest/java/com/starling/filament/
+          python - <<'PY'
+          import base64, hashlib
+          from pathlib import Path
+          a=base64.b64decode(Path('tests/android/pbr-calibration.glb.b64').read_text().strip(),validate=True)
+          assert hashlib.sha256(a).hexdigest()=='83d4438eb0f70154973aab081075cf2fc9a3a3b558c08faa8988a388bb2656e9'
+          Path('native-v3/app/src/androidTest/assets/fixture.glb').write_bytes(a)
+          PY
+          python godot-migration/android/tests/generate-large-fixture.py native-v3/app/src/androidTest/assets/large-fixture.glb
+          bash godot-migration/android/build-with-network-retry.sh :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual embedded Godot startup, rendered pixels and safe return
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          cores: 2
+          ram-size: 4096M
+          heap-size: 512M
+          emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash godot-migration/android/tests/run-runtime.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: starling-godot-android-runtime-evidence
+          path: godot-diagnostic/
+          if-no-files-found: warn

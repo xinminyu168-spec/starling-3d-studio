@@ -33,8 +33,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 101
-  versionName '9.8.1'
+  versionCode 102
+  versionName '9.9.0'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -4668,3 +4668,5 @@ MAT
  test -s app/src/main/res/raw/studio_hidden.filamat
  rm -rf "$tmp"
 fi
+# Integrate the accepted opt-in Godot viewer into every ordinary app build.
+python3 ../godot-migration/android/prepare-embedded.py

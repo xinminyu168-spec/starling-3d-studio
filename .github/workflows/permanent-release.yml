@@ -114,7 +114,9 @@ jobs:
           import sys,zipfile
           with zipfile.ZipFile(sys.argv[1]) as z:
               assert z.testzip() is None
-              assert not any(x.startswith("assets/") and not x.endswith("/") and x not in ("assets/studio-controls.js","assets/studio_ibl.ktx") for x in z.namelist())
+              allowed={"assets/studio-controls.js","assets/studio_ibl.ktx","assets/project.godot","assets/viewer.gd","assets/viewer.tscn"}
+              assert {x for x in z.namelist() if x.startswith("assets/") and not x.endswith("/")} <= allowed
+              assert {"assets/project.godot","assets/viewer.gd","assets/viewer.tscn","lib/arm64-v8a/libgodot_android.so"} <= set(z.namelist())
               assert {'res/raw/studio_skin.filamat','res/raw/studio_hair.filamat','res/raw/studio_cloth.filamat','res/raw/studio_shell.filamat','res/raw/studio_uv_probe.filamat'} <= set(z.namelist())
           PY
       - name: Publish verified APK and manifest atomically
