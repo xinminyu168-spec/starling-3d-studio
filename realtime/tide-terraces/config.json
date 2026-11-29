@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "scene": "TIDE-13",
+  "units": "m",
+  "upAxis": "Y（手册为 Z 向上：世界坐标 = (x, z, -y)）",
+  "seed": 1307,
+  "world": { "x": [-60, 60], "y": [-40, 40], "grid": 0.25, "margin": 6 },
+  "nodes": [
+    { "id": "A", "name": "入口", "p": [-48, -28, 4.2] },
+    { "id": "B", "name": "晶柱林", "p": [-30, -15, 4.2] },
+    { "id": "C", "name": "潮井", "p": [-6, -6, 3.8] },
+    { "id": "D", "name": "低廊", "p": [20, -10, 3.8] },
+    { "id": "E", "name": "高脊", "p": [42, 10, 4.6] },
+    { "id": "F", "name": "回望台", "p": [4, 26, 4.6] },
+    { "id": "G", "name": "盐风原", "p": [-38, 18, 4.6] }
+  ],
+  "edges": [
+    ["A", "B", 1.5],
+    ["B", "C", -2],
+    ["C", "D", 1.5],
+    ["D", "E", -2.5],
+    ["E", "F", -2],
+    ["F", "G", 2],
+    ["G", "A", 2.5],
+    ["C", "F", 0]
+  ],
+  "path": { "width": 3, "clearance": 0.5, "maxSlopeDeg": 12, "maxStep": 0.25, "railing": 1.1 },
+  "pools": [
+    { "id": "P1", "c": [-25, 3], "a": 12, "b": 8, "rot": 0.12 },
+    { "id": "P2", "c": [12, 9], "a": 15, "b": 8, "rot": -0.08 },
+    { "id": "P3", "c": [29, -24], "a": 10, "b": 6, "rot": 0.3 },
+    {
+      "id": "W",
+      "name": "潮井",
+      "c": [3, 0],
+      "a": 3.6,
+      "b": 3.6,
+      "rot": 0,
+      "deep": true
+    }
+  ],
+  "channel": { "from": [-25, 3], "to": [12, 9], "half": 3.4 },
+  "terraces": {
+    "levels": [3.25, 2.7, 2.15, 1.6],
+    "floor": 0.75,
+    "wellFloor": 0.1,
+    "breaks": [0.1, 0.33, 0.52, 0.7, 0.86],
+    "warp": 0.7,
+    "lipWidth": [0.4, 1.2],
+    "lipHeight": [0.2, 0.6]
+  },
+  "tide": { "mean": 2.0, "amp": 0.6, "period": 90, "wetBand": 0.25, "dryRate": 0.012 },
+  "columns": {
+    "max": 600,
+    "diameter": [0.12, 0.55],
+    "height": [0.15, 1.5],
+    "bevel": [0.02, 0.05],
+    "clusters": [
+      { "c": [-30, -12], "r": 7, "groups": 26, "big": 1.0 },
+      { "c": [-2, -1], "r": 6, "groups": 9, "big": 0.8 },
+      { "c": [-25, 3], "r": 10, "groups": 10, "big": 0.6 },
+      { "c": [12, 9], "r": 13, "groups": 11, "big": 0.6 },
+      { "c": [40, 6], "r": 6, "groups": 6, "big": 0.7 },
+      { "c": [-40, 14], "r": 8, "groups": 7, "big": 0.6 },
+      { "c": [29, -24], "r": 8, "groups": 6, "big": 0.6 }
+    ]
+  },
+  "crust": { "max": 1200, "size": [0.05, 0.6] },
+  "ridges": { "max": 40, "ring": [120, 230] },
+  "dust": { "high": 180, "mid": 100, "low": 40, "life": [2, 4], "speed": [0.1, 0.35] },
+  "light": { "sunElevation": 18, "sunAzimuth": 140, "warm": "#EACB99", "fogStart": 35, "fog": 0.0045 },
+  "palette": { "salt": "#E9E2C9", "wetMineral": "#78958C", "shallow": "#79B7B3", "deep": "#376F76", "ridge": "#879895", "warm": "#EACB99" },
+  "walk": { "eye": 1.65, "radius": 0.35, "speed": 3.0, "hfov": 75, "headroom": 2.1 },
+  "camera": {
+    "fov": 48,
+    "near": 0.05,
+    "far": 600,
+    "presets": [
+      { "name": "潮井", "position": [-10.5, 6.0, 9.5], "target": [7, 1.8, -5] },
+      { "name": "回望台", "position": [6, 8.6, -31], "target": [-8, 1.8, -2] },
+      { "name": "高脊", "position": [45, 8.0, -13], "target": [16, 1.8, -6] },
+      { "name": "入口", "position": [-52, 6.8, 30], "target": [-26, 3.0, 4] },
+      { "name": "全景", "position": [-50, 40, 52], "target": [-2, 0, -2] }
+    ]
+  }
+}
