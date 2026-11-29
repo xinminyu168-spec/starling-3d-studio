@@ -127,6 +127,14 @@ class ModelDirectRenderTest {
                     assertEquals(.8f,field(a,"rough") as Float,.001f)
                     assertEquals(.7f,field(a,"normal") as Float,.001f)
                     assertArrayEquals(source,(field(a,"loadedModelFile") as File).readBytes())
+                    assertEquals("Default preview mode",true,field(a,"smoothPreview"))
+                    val preview=MainActivity::class.java.getDeclaredMethod("setSmoothPreview",Boolean::class.javaPrimitiveType).apply{isAccessible=true}
+                    preview.invoke(a,false)
+                    assertEquals(false,field(a,"smoothPreview"))
+                    preview.invoke(a,true)
+                    assertEquals(true,field(a,"smoothPreview"))
+                    assertEquals(.8f,field(a,"rough") as Float,.001f)
+                    assertArrayEquals(source,(field(a,"loadedModelFile") as File).readBytes())
                 }
                 android.os.SystemClock.sleep(1500)
                 val bitmap=capture(s)
