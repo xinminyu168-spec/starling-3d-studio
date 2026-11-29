@@ -6,20 +6,22 @@ import org.godotengine.godot.GodotActivity
 import org.json.JSONObject
 
 // Non-exported, dedicated :godot_preview process in the SAME application.
-// Never changes model metadata, source file bytes or original project.
+// Writes only an explicitly saved pose result to a host-owned one-use cache path.
 class GodotPreviewActivity : GodotActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val id = intent.getStringExtra("model_id").orEmpty()
         val file = ModelFiles.find(this, id)
+        val session = intent.getStringExtra("pose_session").orEmpty()
+        val resultFile = GodotPoseExchange.resultFile(this, session)
         val pose = runCatching { JSONObject(intent.getStringExtra("pose") ?: "{}") }.getOrDefault(JSONObject())
         val valid = runCatching {
-            require(file != null && GodotPreviewBudget.rejection(this, file) == null)
+            require(file != null && resultFile != null && GodotPreviewBudget.rejection(this, file) == null)
             ModelFiles.verifyStored(file)
             true
         }.getOrDefault(false)
         // GodotActivity consumes its standard command line extra; no external path accepted.
         intent.removeExtra(EXTRA_COMMAND_LINE_PARAMS)
-        if (valid && file != null) {
+        if (valid && file != null && resultFile != null) {
             val safePose = JSONObject()
             for (key in listOf("yaw","pitch","zoom","x","y")) {
                 if (pose.has(key)) {
@@ -27,7 +29,27 @@ class GodotPreviewActivity : GodotActivity() {
                     if (n.isFinite()) safePose.put(key,n)
                 }
             }
-            intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString()))
+            // Copy only bounded legacy geometry indices; never rewrite original project.
+            val hidden=org.json.JSONArray()
+            val input=pose.optJSONArray("hiddenNodes")
+            if(input!=null && input.length()<=16384){
+                for(i in 0 until input.length()){
+                    val index=input.optInt(i,-1)
+                    if(index in 0..16383)hidden.put(index)
+                }
+            }
+            safePose.put("hiddenNodes",hidden)
+            safePose.put("soloNode",pose.optInt("soloNode",-1).coerceIn(-1,16383))
+            val layers=org.json.JSONArray()
+            val inputLayers=pose.optJSONArray("hiddenLayers")
+            if(inputLayers!=null && inputLayers.length()<=2048){
+                for(i in 0 until inputLayers.length()){
+                    val index=inputLayers.optInt(i,-1)
+                    if(index in 0..2047)layers.put(index)
+                }
+            }
+            safePose.put("hiddenLayers",layers)
+            intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString(), resultFile.absolutePath, session))
         }
         super.onCreate(savedInstanceState)
         if (!valid) returnToWorkspace()

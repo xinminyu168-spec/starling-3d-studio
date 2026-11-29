@@ -76,6 +76,64 @@ class GodotEmbeddingTest {
         }
         assertTrue("$label: No visible contrast in model viewport",maxOf(maxR-minR,maxG-minG,maxB-minB)>25)
     }
+    // Synthetic test scene has a known flat RGB(23,31,43) background.
+    // Derive the actual rendered viewport from its unoccluded lower/right
+    // margins, not guessed status-bar height or physical screen aspect.
+    private fun physicalCanvasPoint(bitmap:Bitmap,cx:Int,cy:Int,cw:Int,ch:Int):Pair<Int,Int> {
+        assertTrue("Invalid logical canvas",cw>0 && ch>0 && cx in 0 until cw && cy in 0 until ch)
+        assertEquals(device.displayWidth,bitmap.width)
+        assertEquals(device.displayHeight,bitmap.height)
+        val bg=Color.rgb(23,31,43)
+        val row=bitmap.height*9/10
+        val left=(0 until bitmap.width).firstOrNull{bitmap.getPixel(it,row)==bg}
+            ?: throw AssertionError("Cannot locate viewport background")
+        val right=(bitmap.width-1 downTo left).first{bitmap.getPixel(it,row)==bg}+1
+        val probeX=right-3
+        val top=(0 until bitmap.height).firstOrNull{bitmap.getPixel(probeX,it)==bg}
+            ?: throw AssertionError("Cannot locate viewport top")
+        val bottom=(bitmap.height-1 downTo top).first{bitmap.getPixel(probeX,it)==bg}+1
+        val sx=(right-left).toDouble()/cw
+        val sy=(bottom-top).toDouble()/ch
+        assertTrue("Unexpected viewport mapping: $left,$top,$right,$bottom / $cw,$ch",sx>0 && sy>0 && kotlin.math.abs(sx-sy)<0.02)
+        val x=(left+cx*sx).toInt()
+        val y=(top+cy*sy).toInt()
+        assertTrue("Mapped save point is still background",bitmap.getPixel(x,y)!=bg)
+        android.util.Log.i("StarlingTest","SAVE_TAP canvas=$cx,$cy/$cw,$ch viewport=$left,$top,$right,$bottom physical=$x,$y")
+        return x to y
+    }
+
+    @Test fun poseExchangeRejectsBadSessionsAndPreservesOriginalFields() {
+        val id="a".repeat(64)+".glb"
+        val baseline=org.json.JSONObject().put("schema",1).put("yaw",0).put("exposure",1.2)
+            .put("hiddenLayers",org.json.JSONArray().put(3)).put("effects",org.json.JSONObject().put("3","metal")).toString()
+        val token=checkNotNull(GodotPoseExchange.newSession(ctx))
+        val path=checkNotNull(GodotPoseExchange.resultFile(ctx,token))
+        fun envelope(session:String=token, model:String=id, yaw:Double=35.0)=org.json.JSONObject()
+            .put("schema",1).put("session",session).put("model",model)
+            .put("pose",org.json.JSONObject().put("yaw",yaw).put("pitch",5).put("zoom",1.2).put("x",0.1).put("y",-0.2))
+        try {
+            assertNull(GodotPoseExchange.resultFile(ctx,"../../outside"))
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            path.writeText(envelope(session="other").toString())
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            assertFalse(path.exists())
+            path.writeText(envelope(yaw=999.0).toString())
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            path.writeText(envelope(model="b".repeat(64)+".glb").toString())
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            path.writeText(envelope().toString())
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline+" "))
+            path.writeText(envelope().put("hiddenLayers",org.json.JSONArray()).toString())
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            path.writeText(envelope().toString())
+            val merged=checkNotNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+            assertEquals(35.0,merged.getDouble("yaw"),0.00001)
+            assertEquals(1.2,merged.getDouble("exposure"),0.00001)
+            assertEquals(3,merged.getJSONArray("hiddenLayers").getInt(0))
+            assertEquals("metal",merged.getJSONObject("effects").getString("3"))
+            assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
+        } finally { path.delete() }
+    }
     @Test fun opensFrameAndReturnsWithoutMutatingModel() = exercise("fixture.glb",2,false)
     @Test fun loadsLargeRealGeometryAndRestoresOriginal() = exercise("large-fixture.glb",1,true)
 
@@ -115,6 +173,7 @@ class GodotEmbeddingTest {
                         val current=MainActivity::class.java.getDeclaredField("loadedModelFile").apply{isAccessible=true}.get(activity)
                         assertNull("Old model must be released before Godot loads",current)
                     }
+                    val baseline=org.json.JSONObject(checkNotNull(projects.getString("project-"+file.name,null)))
                     waitFor("Old engine did not release model",10){
                         shell("logcat -d -t 2500").contains("STARLING_FILAMENT_MODEL_RELEASED")
                     }
@@ -137,14 +196,43 @@ class GodotEmbeddingTest {
                     val after=captureFrame("$prefix rotated frame")
                     assertViewportContrast(after,"$prefix rotated frame")
                     File(output,"$prefix-rotated-$round.png").outputStream().use{after.compress(Bitmap.CompressFormat.PNG,100,it)}
+                    // First small cycle and large cycle exercise discard. Second small
+                    // cycle taps the actual on-screen save button, not a test-only method.
+                    val save=!large && round==1
+                    if(save){
+                        val log=shell("logcat -d -t 2500")
+                        val center=Regex("STARLING_GODOT_SAVE_BUTTON_CANVAS:([0-9]+),([0-9]+),([0-9]+),([0-9]+)").findAll(log).lastOrNull()
+                            ?: throw AssertionError("Actual save button canvas center unavailable")
+                        val (x,y)=physicalCanvasPoint(after,center.groupValues[1].toInt(),center.groupValues[2].toInt(),center.groupValues[3].toInt(),center.groupValues[4].toInt())
+                        assertTrue("Save button outside screen",x in 0 until device.displayWidth && y in 0 until device.displayHeight)
+                        assertTrue("Save tap failed",device.click(x,y))
+                        waitFor("Save button did not write result",15){shell("logcat -d -t 2500").contains("STARLING_GODOT_POSE_EXPLICIT_SAVE")}
+                    }else device.pressBack()
                     after.recycle()
-                    device.pressBack()
                     waitFor("Original activity did not resume",30){scenario.state==Lifecycle.State.RESUMED}
                     waitFor("Preview process did not terminate",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
                     waitFor("Original model did not reload after preview"){loaded()}
                     assertEquals(file.name,projects.getString("lastModel",null))
                     assertEquals("Original GLB changed",hash,ModelFiles.digest(file))
                     captureMemory(output,"$prefix-restored-$round",false)
+                    val state=org.json.JSONObject(checkNotNull(projects.getString("project-"+file.name,null)))
+                    val poseKeys=setOf("yaw","pitch","zoom","x","y")
+                    for(key in baseline.keys()){
+                        if(key !in poseKeys)assertEquals("Non-pose field changed: $key",baseline.get(key).toString(),state.get(key).toString())
+                        else if(!save)assertEquals("Discard changed $key",baseline.getDouble(key),state.getDouble(key),0.0001)
+                    }
+                    if(save){
+                        assertTrue("Save must commit to original workspace",shell("logcat -d -t 2500").contains("STARLING_GODOT_POSE_COMMITTED"))
+                        assertTrue("Rotation was not persisted",kotlin.math.abs(state.getDouble("yaw")-baseline.getDouble("yaw"))>1.0)
+                        scenario.recreate()
+                        waitFor("Original workspace did not reload after recreation"){loaded()}
+                        scenario.onActivity { activity ->
+                            val yaw=MainActivity::class.java.getDeclaredField("yaw").apply{isAccessible=true}.getFloat(activity)
+                            assertEquals("Saved yaw not restored",state.getDouble("yaw"),yaw.toDouble(),0.0001)
+                        }
+                        assertEquals(hash,ModelFiles.digest(file))
+                        File(output,"pose-save-verification.json").writeText(org.json.JSONObject().put("before",baseline.getDouble("yaw")).put("saved",state.getDouble("yaw")).put("activityRecreated",true).put("originalHash",hash).toString(2))
+                    }
                 }
             }
         } finally {

@@ -32,11 +32,18 @@ jobs:
         run: |
           set -euo pipefail
           python3 updates/verify-accepted-godot.py
-          if [ "$(jq -r '.artifactName // ""' updates/publish-v2.json)" = "starling-godot-v9.9.0-b102-debug-only" ]; then
+          artifact="$(jq -r '.artifactName // ""' updates/publish-v2.json)"
+          if [ "$artifact" = "starling-godot-v9.9.0-b102-debug-only" ] || [ "$artifact" = "starling-godot-debug-only" ]; then
             run="$(jq -er '.runId' updates/publish-v2.json)"
             source="$(jq -er '.sourceSha' updates/publish-v2.json)"
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$source" '.head_repository.full_name==$repo and .head_sha==$sha and .path==".github/workflows/godot-android-embedding.yml" and .conclusion=="success"' >/dev/null
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '([.jobs[] | select(.name=="android" and .conclusion=="success")]|length)==1 and ([.jobs[] | select(.name=="android-runtime" and .conclusion=="success")]|length)==1' >/dev/null
+            if [ "$artifact" = "starling-godot-debug-only" ]; then
+              for test_run in 46308482492 46308482486 46308482479 46308482504 46308482517 46308482501; do
+                gh api "repos/$GITHUB_REPOSITORY/actions/runs/$test_run" | jq -e --arg sha "$source" --arg repo "$GITHUB_REPOSITORY" '.head_sha==$sha and .head_repository.full_name==$repo and .conclusion=="success"' >/dev/null
+              done
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/46310377906" | jq -e --arg repo "$GITHUB_REPOSITORY" '.head_sha=="f5c4d844fcb4a18763b9da0ab1d50bbd15f21ae7" and .head_repository.full_name==$repo and .path==".github/workflows/verify-signed-b103.yml" and .conclusion=="success"' >/dev/null
+            fi
             for i in $(seq 1 55); do
               git fetch origin main --quiet
               test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
@@ -61,13 +68,18 @@ jobs:
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
+          set -euo pipefail
           python updates/publish-v2.py /tmp/starling/app-debug.apk
           sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           signer="$sdk/build-tools/35.0.0/apksigner"
           aapt="$sdk/build-tools/35.0.0/aapt"
           apk="updates/starling-new-v$VERSION.apk"
           "$signer" verify --verbose --print-certs "$apk" | tee /tmp/cert.txt
-          grep -F 'Signer #1 certificate SHA-256 digest: 065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba' /tmp/cert.txt
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' /tmp/cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba' /tmp/cert.txt
+          if [ "$VERSION" = 103 ]; then
+            test "$(stat -c%s "$apk")" = 84163117
+          fi
           "$sdk/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
           "$aapt" dump badging "$apk" > /tmp/badging.txt
           name="$(jq -er '.versionName' updates/publish-v2.json)"
@@ -76,21 +88,15 @@ jobs:
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
+          set -euo pipefail
+          git fetch origin main --quiet
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add "updates/starling-new-v$VERSION.apk" app-update-v2.json
           git commit -m "Publish signed program update $VERSION"
-          for attempt in 1 2 3; do
-            git fetch origin main
-            remote_version=$(git show origin/main:app-update-v2.json | jq -er '.versionCode | numbers')
-            if [ "$remote_version" -ge "$VERSION" ]; then
-              echo "Remote manifest already has this version or newer; refusing overwrite"
-              exit 1
-            fi
-            git rebase origin/main
-            if git push origin HEAD:main; then exit 0; fi
-          done
-          exit 1
+          # Never rebase a verified APK onto an unverified concurrent main.
+          git push origin HEAD:main
       - name: Report result
         if: always()
         env:

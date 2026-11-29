@@ -33,8 +33,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 102
-  versionName '9.9.0'
+  versionCode 103
+  versionName '9.9.1'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -1938,21 +1938,38 @@ class MainActivity : Activity() {
   }
   fun focusRename(input:EditText){
    keyboardWindow()
+   val imm=getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+   var observedIme=false
    input.requestFocus()
-   // PopupMenu dismissal can return focus to the dialog a few frames later.
-   // Bounded retries handle that transition without continuously forcing the IME.
    fun show(){
-    if(!dialog.isShowing||libraryRenameEditor!==input||!input.isAttachedToWindow||!input.hasWindowFocus())return
+    if(!dialog.isShowing||libraryRenameEditor!==input||!input.isAttachedToWindow||observedIme)return
+    val windowFocus=input.hasWindowFocus()
+    android.util.Log.d("StarlingRename","windowFocus="+windowFocus+" editorFocus="+input.hasFocus()+" served="+imm.isActive(input))
+    if(!windowFocus)return
     input.requestFocus()
     input.requestRectangleOnScreen(android.graphics.Rect(0,0,input.width,input.height),true)
     if(android.os.Build.VERSION.SDK_INT>=30){
-     if(input.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime())==true)return
+     if(input.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime())==true){observedIme=true;android.util.Log.d("StarlingRename","IME visible");return}
      input.windowInsetsController?.show(android.view.WindowInsets.Type.ime())
     }
-    (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+    val requested=imm.showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+    android.util.Log.d("StarlingRename","showSoftInput accepted="+requested)
    }
+   // A view can be focused before its dialog window regains focus. Observe the
+   // actual transition rather than relying only on short fixed retry delays.
+   val observer=input.viewTreeObserver
+   val listener=android.view.ViewTreeObserver.OnWindowFocusChangeListener{focused->if(focused)input.post{show()}}
+   observer.addOnWindowFocusChangeListener(listener)
+   input.addOnAttachStateChangeListener(object:android.view.View.OnAttachStateChangeListener{
+    override fun onViewAttachedToWindow(v:android.view.View){}
+    override fun onViewDetachedFromWindow(v:android.view.View){
+     if(observer.isAlive)observer.removeOnWindowFocusChangeListener(listener)
+     input.removeOnAttachStateChangeListener(this)
+    }
+   })
    input.post{show()}
-   for(delay in longArrayOf(100L,300L,650L))input.postDelayed({show()},delay)
+   for(delay in longArrayOf(100L,300L,650L,1200L,2500L,5000L))input.postDelayed({show()},delay)
+   input.postDelayed({if(observer.isAlive)observer.removeOnWindowFocusChangeListener(listener)},6000L)
   }
   fun busy():Boolean{
    if(modelBusy()){showBusyModelNotice();return true}
@@ -2046,12 +2063,18 @@ class MainActivity : Activity() {
      fun actions(){
       if(busy())return
       PopupMenu(ctx,more).apply{
+       var renameRequested=false
+       setOnDismissListener{
+        if(renameRequested)panel.post{
+         if(dialog.isShowing&&!busy()){editing=id;refresh()}
+        }
+       }
        menu.add(0,1,0,"重命名")
        menu.add(0,2,1,if(active)"使用中 · 不可删除" else "移入回收站")
        setOnMenuItemClickListener{item->
         if(busy())return@setOnMenuItemClickListener true
         when(item.itemId){
-         1->{editing=id;refresh()}
+         1->{renameRequested=true}
          2->{
           if(file==loadedModelFile||file==importedFile)report("素材正在使用，请先切换到其他素材")
           else runCatching{ModelFiles.trash(ctx,id)}.fold(onSuccess={

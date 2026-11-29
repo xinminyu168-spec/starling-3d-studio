@@ -54,6 +54,72 @@ func _run() -> void:
 		push_error("scene replacement failed")
 		quit(1)
 		return
+	var parts_path := path.get_base_dir() + "/starling-parts.glb"
+	var parts_hash := FileAccess.get_sha256(parts_path)
+	if viewer.open_verified_glb(parts_hash + ".glb", parts_path) != OK or not viewer.visibility_supported or viewer.mesh_index.size() != 3:
+		push_error("source node identity mapping failed")
+		quit(1)
+		return
+	if not viewer.apply_legacy_visibility({"hiddenNodes":[0]}) or viewer._mesh_allowed(0) or viewer._mesh_allowed(1) or not viewer._mesh_allowed(2):
+		push_error("legacy ancestor visibility mismatch")
+		quit(1)
+		return
+	if not viewer.apply_legacy_visibility({"soloNode":1}) or viewer._mesh_allowed(0) or not viewer._mesh_allowed(1) or viewer._mesh_allowed(2):
+		push_error("isolation mismatch")
+		quit(1)
+		return
+	var parent_mesh: MeshInstance3D = viewer.mesh_index[0].mesh
+	var child_mesh: MeshInstance3D = viewer.mesh_index[1].mesh
+	if parent_mesh.layers != 0 or child_mesh.layers == 0 or not child_mesh.is_visible_in_tree():
+		push_error("parent mesh suppression incorrectly hides child")
+		quit(1)
+		return
+	if viewer.apply_legacy_visibility({"hiddenNodes":[99999]}) or viewer.solo_node != 1:
+		push_error("invalid geometry state mutated preview")
+		quit(1)
+		return
+	viewer.apply_legacy_visibility({})
+	if parent_mesh.layers == 0 or child_mesh.layers == 0 or FileAccess.get_sha256(parts_path) != parts_hash:
+		push_error("visibility reset or source preservation failed")
+		quit(1)
+		return
+	if not viewer.material_supported or viewer.material_index.size() != 2 or viewer.material_index[0].size() != 3 or viewer.material_index[1].size() != 3:
+		push_error("source material mapping failed")
+		quit(1)
+		return
+	var original_material: Material = parent_mesh.get_active_material(0)
+	var other_material: Material = parent_mesh.get_active_material(1)
+	if not viewer.apply_legacy_materials({"hiddenLayers":[0]}) or parent_mesh.get_active_material(0) != viewer.invisible_surface or child_mesh.get_active_material(0) != viewer.invisible_surface or parent_mesh.get_active_material(1) != other_material:
+		push_error("shared material suppression failed")
+		quit(1)
+		return
+	if viewer.apply_legacy_materials({"hiddenLayers":[2049]}) or not viewer.hidden_materials.has(0):
+		push_error("invalid material state mutated preview")
+		quit(1)
+		return
+	viewer.apply_legacy_visibility({"soloNode":1})
+	if child_mesh.layers == 0 or child_mesh.get_active_material(0) != viewer.invisible_surface:
+		push_error("geometry and material visibility are not independent")
+		quit(1)
+		return
+	viewer.apply_legacy_materials({})
+	if parent_mesh.get_active_material(0) != original_material or parent_mesh.get_active_material(1) != other_material or FileAccess.get_sha256(parts_path) != parts_hash:
+		push_error("material restoration or source preservation failed")
+		quit(1)
+		return
+	var result_path := path.get_base_dir() + "/starling-pose-result.json"
+	DirAccess.remove_absolute(result_path)
+	viewer.apply_pose({"yaw":23.0,"pitch":-12.0,"zoom":1.25,"x":0.2,"y":-0.1})
+	if viewer.write_pose_result(result_path, "test-session") != OK or FileAccess.file_exists(result_path + ".part"):
+		push_error("explicit pose result write failed")
+		quit(1)
+		return
+	var result: Variant = JSON.parse_string(FileAccess.get_file_as_string(result_path))
+	if not result is Dictionary or result.get("model") != viewer.active_id or result.get("session") != "test-session" or result.get("pose", {}).get("yaw") != 23.0 or result.has("hiddenLayers"):
+		push_error("pose-only save envelope invalid")
+		quit(1)
+		return
+	DirAccess.remove_absolute(result_path)
 	viewer.close_model()
 	if viewer.pivot.get_child_count() != 0 or viewer.active_id != "" or FileAccess.get_sha256(path) != before:
 		push_error("close or original asset preservation failed")
