@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>磁暴之域</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;500&display=swap">
+<style>
+/* 布局：全屏液态金属画面；界面像实验室仪器面板——极细字、钛灰与铬银，磁场蓝做状态色，暖金只用在当前值上 */
+:root {
+  color-scheme: dark;
+  --ground: #07080a;            /* 液态黑 */
+  --glass: rgba(12, 14, 18, 0.56);
+  --glass-strong: rgba(12, 14, 18, 0.88);
+  --paper: #e6e9ee;             /* 铬银：主文字 */
+  --muted: #9aa1ab;             /* 钛灰：次要文字 */
+  --faint: rgba(230, 233, 238, 0.13);
+  --amber: #d9a45c;             /* 暖金：当前值 */
+  --moss: #6d9bd6;              /* 磁场蓝：开关打开 */
+  --danger: #f0a08a;
+  --font-display: "Noto Sans SC", "PingFang SC", system-ui, sans-serif;
+  --font-body: system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-data: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --r: 12px;
+}
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--ground); color: var(--paper); font: 14px/1.5 var(--font-body); overflow: hidden;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  -webkit-tap-highlight-color: transparent;
+}
+[hidden] { display: none !important; }
+#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: calc(env(safe-area-inset-top, 0px) + 130px); z-index: 0; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(8, 10, 7, 0.55), rgba(8, 10, 7, 0));
+}
+.brand, #stats, .dock, #toast, #card, #af { z-index: 1; }
+#loading, #err { z-index: 3; }
+
+.brand {
+  position: fixed; top: calc(env(safe-area-inset-top, 0px) + 14px); left: max(16px, env(safe-area-inset-left, 0px));
+  display: grid; gap: 2px; pointer-events: none; text-shadow: 0 1px 14px rgba(0,0,0,.5);
+}
+.brand h1 { margin: 0; font: 300 clamp(24px, 5vw, 34px)/1.05 var(--font-display); letter-spacing: .32em; }
+.brand p { margin: 0; color: var(--paper); opacity: .85; font-size: 12px; letter-spacing: .08em; }
+.brand .units { font: 11px/1.4 var(--font-data); color: var(--paper); opacity: .62; font-variant-numeric: tabular-nums; }
+
+#stats {
+  position: fixed; top: calc(env(safe-area-inset-top, 0px) + 14px); right: max(16px, env(safe-area-inset-right, 0px));
+  max-width: min(62vw, 440px); padding: 6px 10px; border-radius: 8px; background: var(--glass);
+  font: 11px/1.4 var(--font-data); font-variant-numeric: tabular-nums; text-align: right;
+}
+
+/* 点按磁源出现的信息卡 */
+#card {
+  position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 70px); transform: translateX(-50%);
+  min-width: 200px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 10px 16px 11px; border-radius: var(--r);
+  background: var(--glass-strong); border: 1px solid var(--faint); display: grid; gap: 2px; text-align: center; pointer-events: none;
+}
+#card .nm { font: 400 20px/1.2 var(--font-display); letter-spacing: .1em; }
+#card .lt { font-size: 11px; color: var(--muted); font-style: italic; }
+#card .meta { font: 12px var(--font-data); color: var(--paper); font-variant-numeric: tabular-nums; }
+#card .bar { height: 3px; background: var(--faint); border-radius: 2px; overflow: hidden; margin-top: 4px; }
+#card .bar i { display: block; height: 100%; background: var(--amber); }
+
+/* 微距对焦框 */
+#af { position: fixed; width: 44px; height: 44px; margin: -22px 0 0 -22px; pointer-events: none; opacity: 0; transition: opacity .5s ease; }
+#af::before, #af::after { content: ""; position: absolute; inset: 0; border: 1.5px solid var(--amber); border-radius: 3px;
+  clip-path: polygon(0 0, 30% 0, 30% 8%, 8% 8%, 8% 30%, 0 30%, 0 70%, 8% 70%, 8% 92%, 30% 92%, 30% 100%, 0 100%, 0 0, 100% 0, 100% 30%, 92% 30%, 92% 8%, 70% 8%, 70% 0, 100% 0, 100% 100%, 70% 100%, 70% 92%, 92% 92%, 92% 70%, 100% 70%, 100% 100%); }
+#af.on { opacity: 1; animation: af .6s ease-out; }
+@keyframes af { from { transform: scale(1.5); } to { transform: scale(1); } }
+
+.dock {
+  position: fixed; left: 0; right: 0; bottom: 0; display: grid; justify-items: center; gap: 10px; pointer-events: none;
+  padding: 0 max(16px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 14px) max(16px, env(safe-area-inset-left, 0px));
+}
+.bar {
+  pointer-events: auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 6px; max-width: 100%; box-sizing: border-box;
+  border-radius: calc(var(--r) + 6px); background: var(--glass); border: 1px solid var(--faint);
+  backdrop-filter: blur(10px) saturate(1.1); -webkit-backdrop-filter: blur(10px) saturate(1.1);
+}
+.bar button, .seg button, .tog {
+  appearance: none; border: 0; border-radius: var(--r); min-height: 40px; padding: 0 13px; background: transparent; color: var(--paper);
+  font: 500 13px/1 var(--font-body); letter-spacing: .04em; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap;
+}
+button:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.bar button[aria-pressed="true"], .bar button[aria-expanded="true"] { background: var(--faint); color: var(--amber); }
+.val { color: var(--amber); font-variant-numeric: tabular-nums; }
+
+.panel {
+  pointer-events: auto; width: min(440px, 100%); box-sizing: border-box; padding: 14px 16px; border-radius: calc(var(--r) + 6px);
+  background: var(--glass-strong); border: 1px solid var(--faint); display: grid; gap: 12px;
+}
+.panel h3 { margin: 0; font: 400 15px/1.2 var(--font-display); letter-spacing: .12em; color: var(--muted); }
+.row { display: grid; grid-template-columns: 4.5em 1fr; align-items: center; gap: 10px; }
+.row > label, .row > span { color: var(--muted); font-size: 13px; }
+input[type="range"] { width: 100%; accent-color: var(--amber); min-width: 0; }
+.ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding: 0 2px; }
+.seg { display: flex; gap: 4px; flex-wrap: wrap; }
+.seg button { min-height: 34px; padding: 0 12px; border: 1px solid var(--faint); }
+.seg button[aria-pressed="true"] { color: var(--ground); background: var(--amber); border-color: var(--amber); }
+.tog { min-height: 34px; border: 1px solid var(--faint); justify-self: start; }
+.tog[aria-pressed="true"] { color: var(--ground); background: var(--moss); border-color: var(--moss); }
+.hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+
+#toast {
+  position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); transform: translateX(-50%);
+  padding: 8px 14px; border-radius: 999px; background: var(--glass-strong); border: 1px solid var(--faint);
+  font-size: 13px; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis;
+}
+
+#loading {
+  position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center;
+  background: radial-gradient(110% 80% at 45% 40%, #1a1f28 0%, var(--ground) 68%);
+}
+#loading h2 { margin: 0; font: 300 clamp(36px, 10vw, 56px)/1.1 var(--font-display); letter-spacing: .4em; }
+#loading .sub { margin: 0; color: var(--muted); letter-spacing: .14em; }
+.track { width: min(280px, 70vw); height: 2px; background: var(--faint); border-radius: 2px; overflow: hidden; }
+#load-bar { height: 100%; width: 0; background: var(--amber); transition: width .3s ease; }
+#load-step { font: 12px var(--font-data); color: var(--muted); min-height: 1.4em; }
+
+#err { position: fixed; inset: 0; display: grid; place-content: center; padding: 0 24px; background: rgba(11, 13, 9, 0.93); text-align: center; gap: 10px; }
+#err h2 { margin: 0; font: 400 24px var(--font-display); color: var(--danger); }
+#err p { margin: 0; max-width: 32em; }
+
+/* 动效（按「极致画质与动效」：只动 transform 和 opacity，出现用 ease-out ≤ 250 ms，按下缩到 0.97） */
+:root { --ease-out: cubic-bezier(0.23, 1, 0.32, 1); }
+.bar button, .seg button, .tog { transition: transform 160ms var(--ease-out), background-color 160ms ease, color 160ms ease; }
+.bar button:active, .seg button:active, .tog:active { transform: scale(0.97); }
+.panel:not([hidden]) { animation: rise 220ms var(--ease-out); transform-origin: 50% 100%; }
+#card.in { animation: pop 200ms var(--ease-out); }
+#toast:not([hidden]) { animation: fade 180ms var(--ease-out); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes pop { from { opacity: 0; transform: translateX(-50%) scale(0.96); } to { opacity: 1; transform: translateX(-50%) scale(1); } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@media (hover: hover) and (pointer: fine) { .bar button:hover, .seg button:hover, .tog:hover { background: var(--faint); } }
+
+@media (max-width: 560px) {
+  .bar { gap: 2px; flex-wrap: nowrap; }
+  .bar button { padding: 0 9px; font-size: 12px; }
+  .bar .lbl { display: none; }
+  .brand .units { display: none; }
+}
+/* 减少动效：保留透明度变化，去掉位移和缩放 */
+@media (prefers-reduced-motion: reduce) { #load-bar { transition: none; } #af, .panel:not([hidden]), #card.in { animation: fade 160ms ease; } .bar button:active, .seg button:active, .tog:active { transform: none; } }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="液态金属磁流体实时三维场景：拖动旋转，双指缩放；打开磁铁后按住液面拖动"></canvas>
+
+<header class="brand">
+  <h1>磁暴之域</h1>
+  <p>液态金属 · 实时程序化场景</p>
+  <span class="units">种子 20261130 · 120×120 m · 3 个磁源 · <span id="units-spikes">—</span> 个尖峰</span>
+</header>
+
+<div id="stats" hidden>统计中…</div>
+<div id="card" hidden aria-live="polite">
+  <span class="nm" id="card-name"></span>
+  <span class="lt" id="card-latin"></span>
+  <span class="meta" id="card-meta"></span>
+  <span class="bar"><i id="card-grow"></i></span>
+</div>
+<div id="af"></div>
+<div id="toast" role="status" hidden></div>
+
+<div class="dock">
+  <section class="panel" id="panel-field" hidden aria-label="磁场">
+    <h3>磁场</h3>
+    <div class="row"><label for="gain">强度</label><input id="gain" type="range" min="0" max="1.6" step="0.01" value="1"></div>
+    <div class="row"><span>模式</span><div class="seg"><button type="button" class="tog" id="tog-pulse" aria-pressed="false">脉冲</button><button type="button" class="tog" id="tog-lines" aria-pressed="false">场线</button></div></div>
+    <p class="hint">强度改变三个磁源的磁矩；尖峰高度、液面隆起、液滴和颗粒链都从同一个场函数取值，会一起变化。</p>
+  </section>
+  <section class="panel" id="panel-set" hidden aria-label="设置">
+    <h3>设置</h3>
+    <div class="row"><span>画质</span><div class="seg" id="seg-tier"><button type="button" data-t="high">最高</button><button type="button" data-t="mid">中</button><button type="button" data-t="low">流畅</button></div></div>
+    <div class="row"><span>速度</span><div class="seg" id="seg-speed"><button type="button" data-s="0.25">0.25×</button><button type="button" data-s="1">1×</button><button type="button" data-s="2">2×</button></div></div>
+    <div class="row"><span>效果</span><div class="seg"><button type="button" class="tog" id="tog-dof" aria-pressed="true">景深</button><button type="button" class="tog" id="tog-sound" aria-pressed="false">环境声</button><button type="button" class="tog" id="tog-stats" aria-pressed="false">读数</button></div></div>
+    <p class="hint">打开「磁铁」后，按住液面拖动就是一块磁铁；松手后尖峰带着回弹落下。点按磁源会显示它的强度。</p>
+  </section>
+  <nav class="bar" aria-label="场景控制">
+    <button id="btn-view" type="button"><span class="lbl">视角</span> <span class="val" id="view-name">主镜头</span></button>
+    <button id="btn-reset" type="button">复位</button>
+    <button id="btn-pause" type="button" aria-pressed="false"><span id="pause-label">暂停</span></button>
+    <button id="btn-magnet" type="button" aria-pressed="false">磁铁</button>
+    <button id="btn-field" type="button" aria-expanded="false" aria-controls="panel-field">磁场 <span class="val" id="gain-val">100%</span></button>
+    <button id="btn-set" type="button" aria-expanded="false" aria-controls="panel-set">设置</button>
+  </nav>
+</div>
+
+<div id="loading">
+  <h2>磁暴之域</h2>
+  <p class="sub">液态金属</p>
+  <div class="track"><div id="load-bar"></div></div>
+  <div id="load-step">准备中</div>
+</div>
+<div id="err" hidden><h2>没能启动</h2><p id="err-msg"></p></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
