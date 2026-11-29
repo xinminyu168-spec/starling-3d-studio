@@ -83,10 +83,11 @@ func _ready() -> void:
 		_add_preview_controls()
 		if result == OK:
 			await RenderingServer.frame_post_draw
-			# Report the actual button center in screen coordinates for UI automation.
-			# No project/model data in this diagnostic marker.
-			var center := save_view.get_screen_transform() * (save_view.size * 0.5)
-			print("STARLING_GODOT_SAVE_BUTTON_CENTER:", roundi(center.x), ",", roundi(center.y))
+			# Canvas coordinates are logical, not Android physical pixels. The
+			# test maps them into the actual screenshot's letterboxed viewport.
+			var center := save_view.get_global_transform_with_canvas() * (save_view.size * 0.5)
+			var canvas_size := get_viewport().get_visible_rect().size
+			print("STARLING_GODOT_SAVE_BUTTON_CANVAS:", roundi(center.x), ",", roundi(center.y), ",", roundi(canvas_size.x), ",", roundi(canvas_size.y))
 			print("STARLING_GODOT_ANDROID_FRAME_READY")
 
 func _add_preview_controls() -> void:
@@ -130,7 +131,9 @@ func _add_preview_controls() -> void:
 	save_view.text = "保存视角并返回"
 	save_view.disabled = last_error != OK or pose_result_path.is_empty() or pose_session.is_empty()
 	save_view.pressed.connect(func():
-		if write_pose_result(pose_result_path, pose_session) == OK:
+		var result := write_pose_result(pose_result_path, pose_session)
+		print("STARLING_GODOT_POSE_SAVE_RESULT:", result)
+		if result == OK:
 			print("STARLING_GODOT_POSE_EXPLICIT_SAVE")
 			get_tree().quit()
 		else:
