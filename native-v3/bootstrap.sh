@@ -1826,7 +1826,7 @@ class MainActivity : Activity() {
   val rows=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
   scroll.addView(rows)
   panel.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-  val notice=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL;visibility=View.GONE}
+  val notice=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL;visibility=android.view.View.GONE}
   val noticeText=TextView(ctx).apply{textSize=13f;gravity=Gravity.CENTER_VERTICAL}
   val undo=Button(ctx).apply{text="撤销";isAllCaps=false;minWidth=0}
   notice.addView(noticeText,LinearLayout.LayoutParams(0,dp(48),1f));notice.addView(undo)
@@ -1844,7 +1844,7 @@ class MainActivity : Activity() {
   fun restore(id:String){
    if(busy())return
    runCatching{ModelFiles.restoreTrashed(ctx,id)}.fold(
-    onSuccess={undoId=null;notice.visibility=View.GONE;report("素材已恢复")},
+    onSuccess={undoId=null;notice.visibility=android.view.View.GONE;report("素材已恢复")},
     onFailure={report(it.message?:"恢复失败")})
   }
   fun refresh(){
@@ -1927,7 +1927,7 @@ class MainActivity : Activity() {
          2->{
           if(file==loadedModelFile||file==importedFile)report("请先切换到其他素材")
           else runCatching{ModelFiles.trash(ctx,id)}.fold(onSuccess={
-           undoId=id;noticeText.text="已移入回收站";notice.visibility=View.VISIBLE;editing=null;refresh()
+           undoId=id;noticeText.text="已移入回收站";notice.visibility=android.view.View.VISIBLE;editing=null;refresh()
           },onFailure={report(it.message?:"删除失败")})
          }
         };true
@@ -1941,7 +1941,7 @@ class MainActivity : Activity() {
      more.setOnClickListener{actions()}
     }
     rows.addView(card,LinearLayout.LayoutParams(-1,-2))
-    rows.addView(View(ctx).apply{setBackgroundColor(Color.argb(35,255,255,255))},LinearLayout.LayoutParams(-1,dp(1)))
+    rows.addView(android.view.View(ctx).apply{setBackgroundColor(Color.argb(35,255,255,255))},LinearLayout.LayoutParams(-1,dp(1)))
    }
   }
   library.setOnClickListener{editing=null;inTrash=false;refresh()}
@@ -3530,7 +3530,7 @@ object ModelFiles {
  }
  fun hasDerived(c:Context,id:String):Boolean{
   val p=c.getSharedPreferences("studio_model_projects",0)
-  return list(c).any{it.name!=id&&p.getString("art-parent-"+it.name,null)==id}
+  return (list(c)+trashed(c)).any{it.name!=id&&p.getString("art-parent-"+it.name,null)==id}
  }
  @Synchronized fun remove(c:Context,id:String){
   val f=find(c,id)?:error("素材不存在")
