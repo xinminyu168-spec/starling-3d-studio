@@ -33,8 +33,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 94
-  versionName '9.2'
+  versionCode 95
+  versionName '9.3'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -137,6 +137,9 @@ class MainActivity : Activity() {
  private val irisMaterials=mutableListOf<MaterialInstance>()
  private var irisLastResult="尚未启用"
  private var lightProfile=4
+ private var portraitR4=false
+ private var lookPrompted=""
+ private val installedVersionName by lazy{packageManager.getPackageInfo(packageName,0).versionName?:"?"}
  private var advancedMask=0
  private var loadStart=0L
  private var lastLoadPercent=-1
@@ -956,7 +959,7 @@ class MainActivity : Activity() {
      if(name=="reference.png")android.webkit.WebResourceResponse("image/png",null,StudioAssets.file(this@MainActivity,name).inputStream())
      else {
       val original=StudioAssets.file(this@MainActivity,"viewer.html").readText()
-      val ui=original.substringBefore("<script").replace("V2.3","V8.8").replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
+      val ui=original.substringBefore("<script").replace("V2.3","V"+installedVersionName).replace("前台每30秒检查资源；回退后暂停，手动同步可恢复。不更新 APP 程序。","自动检测版本，确认后才下载更新。").replace("检查并同步","检查更新")
       val script=assets.open("studio-controls.js").bufferedReader().use{it.readText()}
       val html=ui+"<style>html,body,canvas{background:transparent!important}body.compare canvas{margin-left:43%;width:57%}</style><script>"+script+"</script></body></html>"
       android.webkit.WebResourceResponse("text/html","UTF-8",java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
@@ -1321,7 +1324,7 @@ class MainActivity : Activity() {
  private fun localState():JSONObject=JSONObject()
   .put("schema",1).put("exposure",exp.toDouble()).put("key",keyPower.toDouble()).put("ambient",ambientPower.toDouble())
   .put("rough",rough.toDouble()).put("normal",normal.toDouble()).put("reflect",reflectPower.toDouble()).put("skin",skinSoftness.toDouble()).put("pores",poreStrength.toDouble())
-  .put("flat",flat).put("cinematic",cinematic).put("quality",qualityLevel).put("lightProfile",lightProfile).put("detailAA",detailAA).put("lensZoom",lensZoom)
+  .put("portraitR4",portraitR4).put("flat",flat).put("cinematic",cinematic).put("quality",qualityLevel).put("lightProfile",lightProfile).put("detailAA",detailAA).put("lensZoom",lensZoom)
   .put("yaw",(yaw%360f).toDouble()).put("pitch",pitch.toDouble()).put("zoom",zoom.toDouble()).put("x",panX.toDouble()).put("y",panY.toDouble())
   .put("effects",JSONObject().also{j->for((id,effect) in layerEffects)j.put(id.toString(),effect)})
   .put("hiddenLayers",org.json.JSONArray(hiddenLayers.sorted()))
@@ -1351,6 +1354,7 @@ class MainActivity : Activity() {
   exp=number("exposure",1.04f,.55f,1.7f);keyPower=number("key",1f,0f,2f);ambientPower=number("ambient",1f,0f,2f)
   rough=number("rough",1.13f,.65f,1.6f);normal=number("normal",.38f,0f,1f);reflectPower=number("reflect",.85f,0f,2f);skinSoftness=number("skin",.55f,0f,1f);poreStrength=number("pores",.35f,0f,1f)
   flat=j.optBoolean("flat",false);cinematic=j.optBoolean("cinematic",true);qualityLevel=j.optDouble("quality",2.0).let{if(it.isFinite())it.coerceIn(0.0,2.0)else 2.0}
+  portraitR4=j.optBoolean("portraitR4",false)
   lightProfile=j.optInt("lightProfile",4).coerceIn(0,5);detailAA=j.optBoolean("detailAA",false);lensZoom=j.optBoolean("lensZoom",true)
   yaw=number("yaw",0f,-360f,360f);pitch=number("pitch",0f,-85f,85f);zoom=number("zoom",1f,.3f,2.5f);panX=number("x",0f,-1.5f,1.5f);panY=number("y",0f,-1.5f,1.5f)
  }
@@ -1697,12 +1701,18 @@ class MainActivity : Activity() {
  }
  private fun showLocalRenderSettings(){
   if(selected!="imported"||loading||candidateImporting||exportBusy||viewer.asset==null){Toast.makeText(this,"请先加载本地模型",Toast.LENGTH_SHORT).show();return}
-  val labels=arrayOf("最高画质","布光方案","影视/保真切换","近景抗锯齿","渲染参数","保存当前工程",if(smoothPreview)"当前：流畅预览 · 切换全画质预览" else "当前：全画质预览 · 切换流畅预览")
+  val labels=arrayOf("最高画质","布光方案","影视/保真切换","近景抗锯齿","渲染参数","保存当前工程",if(smoothPreview)"当前：流畅预览 · 切换全画质预览" else "当前：全画质预览 · 切换流畅预览",if(portraitR4)"R4 柔光肖像 · 切回原布光" else "R4 柔光肖像 · 开启")
   android.app.AlertDialog.Builder(this).setTitle("模型渲染设置").setItems(labels){_,i->
    if(loading||candidateImporting||exportBusy)return@setItems
-   when(i){0->maximumPreset();1->chooseLightProfile();2->{cinematic=!cinematic;applyStudioLook()};3->toggleDetailAA();4->showLocalSliders();5->status.text="当前工程已保存";6->setSmoothPreview(!smoothPreview)}
+   when(i){0->maximumPreset();1->chooseLightProfile();2->{cinematic=!cinematic;applyStudioLook()};3->toggleDetailAA();4->showLocalSliders();5->status.text="当前工程已保存";6->setSmoothPreview(!smoothPreview);7->setPortraitR4(!portraitR4)}
    syncLocalUi();saveLocalProject()
   }.setNegativeButton("关闭",null).show()
+ }
+ private fun setPortraitR4(enabled:Boolean){
+  if(selected!="imported"||modelBusy()||viewer.asset==null)return
+  portraitR4=enabled
+  applyStudioLook();syncLocalUi();saveLocalProject()
+  status.text=if(enabled)"R4 柔光肖像 · 原模型、纹理和渲染参数保留" else "已切回原布光"
  }
  private fun setSmoothPreview(enabled:Boolean){
   smoothPreview=enabled;lastPreviewFrame=0L
@@ -2003,7 +2013,7 @@ class MainActivity : Activity() {
   val labels=arrayOf("标准 · 原始主光与 IBL","柔和棚拍 · 独立正面补光","轮廓造型 · 独立背侧轮廓光","角色肖像 · 原始肖像主光","均衡影视 · 肖像主光与独立补光及轮廓","轮廓增强 · 肖像主光与增强背光")
   android.app.AlertDialog.Builder(this).setTitle("灯光校准").setSingleChoiceItems(labels,lightProfile){dialog,i->
    if(loading||exportBusy||eyePreparing){dialog.dismiss();return@setSingleChoiceItems}
-   lightProfile=i;dialog.dismiss()
+   lightProfile=i;portraitR4=false;dialog.dismiss()
    if(selected!="imported")prefs.edit().putInt("lightProfile",i).apply()
    lighting(exp,if(flat)0f else keyPower,if(flat)2f else ambientPower)
    saveLocalProject()
@@ -2156,10 +2166,10 @@ class MainActivity : Activity() {
    "旧皮肤 Subsurface 已移除，替换为保真 lit PBR；四套候选材质仍须逐项真机验证。虹膜候选面仅 69 个，眼球尚未独立重建。\n"+
    "标准 PNG 共用实时光影配置；离屏抗锯齿与超大尺寸 AO 仍有区别。\n"+
    "16-bit PNG 使用独立线性浮点回读及色调映射，实际精度依赖 GPU。\n\n"+modelAudit
-  android.app.AlertDialog.Builder(this).setTitle("渲染诊断 · V8.8").setMessage(report)
+  android.app.AlertDialog.Builder(this).setTitle("渲染诊断 · V"+installedVersionName).setMessage(report)
    .setNegativeButton("关闭",null).setPositiveButton("复制报告"){_,_->
     val cm=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-    cm.setPrimaryClip(android.content.ClipData.newPlainText("Starling V8.8",report))
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("Starling V"+installedVersionName,report))
     Toast.makeText(this,"诊断报告已复制",Toast.LENGTH_SHORT).show()
    }.show()
  }
@@ -2524,6 +2534,7 @@ class MainActivity : Activity() {
  }
  private fun configureLook(v:com.google.android.filament.View,quality:Boolean,export:Boolean=false,longEdge:Int=0,highDepth:Boolean=false,detailOverride:Boolean=detailAA){
   val fastPreview=smoothPreview&&!export
+  val portrait=selected=="imported"&&portraitR4&&quality&&!highDepth
   val msaa=!fastPreview&&!highDepth&&qualityLevel>1&&(!export||longEdge<=3840)
   val clarity=detailOverride&&quality&&qualityLevel>=2&&msaa
   v.setPostProcessingEnabled(!highDepth)
@@ -2534,15 +2545,15 @@ class MainActivity : Activity() {
   v.setSoftShadowOptions(com.google.android.filament.View.SoftShadowOptions().apply{penumbraScale=1.2f;penumbraRatioScale=1f})
   v.setAmbientOcclusionOptions(com.google.android.filament.View.AmbientOcclusionOptions().apply{
    enabled=quality&&!highDepth&&qualityLevel>=1.0
-   radius=.035f;intensity=.35f;power=1f
+   radius=if(portrait).025f else .035f;intensity=if(portrait).26f else .35f;power=1f
    resolution=if(!fastPreview&&qualityLevel>=2&&(!export||longEdge<=3840))1f else .5f
    this.quality=if(fastPreview)com.google.android.filament.View.QualityLevel.MEDIUM else com.google.android.filament.View.QualityLevel.HIGH
    lowPassFilter=com.google.android.filament.View.QualityLevel.HIGH
    upsampling=com.google.android.filament.View.QualityLevel.HIGH
   })
   v.setTemporalAntiAliasingOptions(com.google.android.filament.View.TemporalAntiAliasingOptions().apply{
-   enabled=quality&&!export&&!highDepth&&!clarity;feedback=.18f;filterWidth=.9f;lodBias=-.5f
-   sharpness=.18f;upscaling=false;preventFlickering=true
+   enabled=quality&&!export&&!highDepth&&!clarity;feedback=.18f;filterWidth=.9f;lodBias=if(portrait)-.25f else -.5f
+   sharpness=if(portrait).12f else .18f;upscaling=false;preventFlickering=true
   })
   v.antiAliasing=if(highDepth||clarity||quality&&!export)com.google.android.filament.View.AntiAliasing.NONE else com.google.android.filament.View.AntiAliasing.FXAA
   v.setRenderQuality(com.google.android.filament.View.RenderQuality().apply{hdrColorBuffer=if(fastPreview)com.google.android.filament.View.QualityLevel.HIGH else com.google.android.filament.View.QualityLevel.ULTRA})
@@ -2566,23 +2577,24 @@ class MainActivity : Activity() {
  }
 
  private fun lighting(e:Float,k:Float,a:Float) {
+  val r4=selected=="imported"&&portraitR4&&!flat&&!diagnostic&&cinematic
   viewer.camera.setExposure(16f,1f/100f,100f*e)
   val lm=viewer.engine.lightManager
   // Portrait: redistribute light rather than raising global exposure.
   if(mainLamp!=0){
    val mi=lm.getInstance(mainLamp)
    val portrait=lightProfile in 3..5&&!flat
-   if(portrait)lm.setDirection(mi,.38f,-.43f,-.82f)else lm.setDirection(mi,.58f,-.58f,-.58f)
-   lm.setIntensity(mi,(if(cinematic)46000f else 38000f)*k*(if(portrait).84f else 1f))
+   if(r4)lm.setDirection(mi,.32f,-.39f,-.86f)else if(portrait)lm.setDirection(mi,.38f,-.43f,-.82f)else lm.setDirection(mi,.58f,-.58f,-.58f)
+   lm.setIntensity(mi,(if(cinematic)46000f else 38000f)*k*(if(r4).78f else if(portrait).84f else 1f))
   }
   // A and D retain the V6.5 effective single-key + IBL baseline.
   // B and C exercise distinct true positional lights; intensities are candela, not lux.
-  val fillCd=when(lightProfile){1->130000f;2->20000f;4->130000f;5->80000f;else->0f}
-  val rimCd=when(lightProfile){1->25000f;2->160000f;4->240000f;5->400000f;else->0f}
+  val fillCd=if(r4)155000f else when(lightProfile){1->130000f;2->20000f;4->130000f;5->80000f;else->0f}
+  val rimCd=if(r4)165000f else when(lightProfile){1->25000f;2->160000f;4->240000f;5->400000f;else->0f}
   positionStudioSpots()
   if(fillLamp!=0)lm.setIntensityCandela(lm.getInstance(fillLamp),if(flat||diagnostic)0f else fillCd*k)
   if(rimLamp!=0)lm.setIntensityCandela(lm.getInstance(rimLamp),if(flat||diagnostic)0f else rimCd*k)
-  setEnvironment(a)
+  setEnvironment(if(r4)a*1.12f else a)
  }
  private fun discardLoadedModel(){
   loading=false
@@ -2866,10 +2878,21 @@ class MainActivity : Activity() {
   artLastCheck=now;artCheckBusy=true
   Thread{
    val result=runCatching{ModelArtUpdates.check(source)}
+   val look=if(projectPrefs.getBoolean("art-applied-"+source.name+":R3",false)&&parent!=null&&localModelName(current).endsWith(" · R3.glb"))runCatching{ModelArtUpdates.checkLook(source)}.getOrNull()else null
    runOnUiThread{
     artCheckBusy=false
     if(!active||isDestroyed||isFinishing||modelBusy()||loadedModelFile!=current)return@runOnUiThread
     val update=result.getOrNull()
+    if(look!=null&&(update==null||projectPrefs.getBoolean("art-applied-"+source.name+":"+update.revision,false))){
+     val lookKey=current.name+":"+look
+     if(!projectPrefs.getBoolean("look-applied-"+lookKey,false)&&(manual||lookPrompted!=lookKey)){
+      lookPrompted=lookKey
+      android.app.AlertDialog.Builder(this).setTitle("实时渲染更新 · "+look).setMessage("柔光肖像：调整主光、补光、轮廓光、环境光与近景抗锯齿。保留当前模型与参数，不重新生成 GLB；可在画质与灯光中切回。").setNegativeButton("稍后",null).setPositiveButton("确认更新"){_,_->
+       if(!modelBusy()&&loadedModelFile==current&&active){setPortraitR4(true);projectPrefs.edit().putBoolean("look-applied-"+lookKey,true).apply()}
+      }.show()
+      return@runOnUiThread
+     }
+    }
     if(update==null){if(manual)status.text=if(result.isSuccess)"当前模型暂无贴图更新" else "模型更新检查失败；原模型不变";return@runOnUiThread}
     val key=source.name+":"+update.revision
     if(projectPrefs.getBoolean("art-applied-"+key,false)||(!manual&&artPrompted==key))return@runOnUiThread
@@ -2928,6 +2951,13 @@ object ModelArtUpdates {
  data class Update(val revision:String,val sourceHash:String,val note:String,val detail:Double,val roughness:Double,val lod:Boolean=false,val regional:Boolean=false)
  private const val ENDPOINT="https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/model-art-update.json"
  private const val REGIONAL_ENDPOINT="https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/model-art-r3.json"
+ private const val LOOK_ENDPOINT="https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/model-look-r4.json"
+ fun checkLook(source:File):String?{
+  val c=(URL(LOOK_ENDPOINT+"?t="+System.currentTimeMillis()).openConnection() as HttpsURLConnection).apply{connectTimeout=10000;readTimeout=15000;instanceFollowRedirects=false;useCaches=false}
+  val j=try{if(c.responseCode!=200)return null;c.inputStream.use{input->val out=ByteArrayOutputStream();val b=ByteArray(2048);while(true){val n=input.read(b);if(n<0)break;require(out.size()+n<=4096);out.write(b,0,n)};JSONObject(out.toString("UTF-8"))}}finally{c.disconnect()}
+  if(j.optInt("schema")!=1||!j.optBoolean("enabled")||j.optString("sourceSha256")+".glb"!=source.name||j.optString("revision")!="R4"||j.optString("preset")!="soft-portrait-v1")return null
+  return "R4"
+ }
  private const val LIMIT=150_000_000L
  fun check(source:File):Update?=checkAt(source,REGIONAL_ENDPOINT)?:checkAt(source,ENDPOINT)
  private fun checkAt(source:File,endpoint:String):Update?{
