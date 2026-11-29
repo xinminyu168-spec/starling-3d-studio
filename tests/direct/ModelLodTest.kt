@@ -63,6 +63,28 @@ class ModelLodTest {
   repeat(jp-json.size){b.put(32.toByte())};b.putInt(bytes.size()).putInt(0x004e4942).put(bytes.toByteArray())
   return b.array()
  }
+ @Test fun regionalRoughnessPreservesOtherChannelsAndUsesBoundedWeights(){
+  val mask=DoubleArray(4)
+  val skin=Color.rgb(195,155,139);val cloth=Color.rgb(65,33,70);val dark=Color.rgb(18,19,20)
+  RegionalArt.weights(skin,mask);assertTrue(mask[0]>.9)
+  RegionalArt.weights(cloth,mask);assertTrue(mask[1]>.9)
+  RegionalArt.weights(dark,mask);assertTrue(mask[3]>.9)
+  val mr=Color.rgb(255,190,0)
+  val a=RegionalArt.roughness(mr,skin,mask)
+  val b=RegionalArt.roughness(mr,cloth,mask)
+  val d=RegionalArt.roughness(mr,dark,mask)
+  for(p in listOf(a,b,d)){assertEquals(255,Color.red(p));assertEquals(0,Color.blue(p));assertTrue(Color.green(p) in 160..200)}
+  assertTrue(Color.green(a)<190);assertTrue(Color.green(b)>190);assertTrue(Color.green(d)<190)
+  val metallic=Color.rgb(255,190,255)
+  assertEquals(metallic,RegionalArt.roughness(metallic,skin,mask))
+  val (doc,bin)=unpack(fixture())
+  fun image(i:Int):ByteArray{val v=doc.getJSONArray("bufferViews").getJSONObject(i);val start=v.optInt("byteOffset",0);return bin.copyOfRange(start,start+v.getInt("byteLength"))}
+  val pair=RegionalArt.tune(image(0),image(1),93)
+  for(bytes in listOf(pair.first,pair.second)){
+   val bitmap=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)!!
+   assertEquals(8,bitmap.width);assertEquals(8,bitmap.height);bitmap.recycle()
+  }
+ }
  @Test fun lodPreservesTextureBytesAndSource(){
   val src=File.createTempFile("lod-test-",".glb",c.cacheDir)
   val dst=File(c.cacheDir,src.nameWithoutExtension+"-reduced.glb")
