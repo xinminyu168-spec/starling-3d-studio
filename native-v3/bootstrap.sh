@@ -1341,7 +1341,7 @@ class MainActivity : Activity() {
  }
  private fun restoreLocalProject(f:File,backup:JSONObject?=null){
   val saved=projectPrefs.getString("project-"+f.name,null)
-  val j=backup?:runCatching{JSONObject(saved?:localState().put("effects",JSONObject()).put("hiddenLayers",org.json.JSONArray()).put("hiddenNodes",org.json.JSONArray()).put("soloNode",-1).put("layerStrengths",JSONObject()).toString())}.getOrDefault(JSONObject())
+  val j=backup?:runCatching{JSONObject(saved?:localState().put("portraitR4",false).put("effects",JSONObject()).put("hiddenLayers",org.json.JSONArray()).put("hiddenNodes",org.json.JSONArray()).put("soloNode",-1).put("layerStrengths",JSONObject()).toString())}.getOrDefault(JSONObject())
   restoreLook(j)
   soloNode=j.optInt("soloNode",-1).coerceIn(-1,16383)
   hiddenNodes.clear();j.optJSONArray("hiddenNodes")?.let{a->for(i in 0 until a.length()){val id=a.optInt(i,-1);if(id in 0..16383)hiddenNodes.add(id)}}
@@ -3547,7 +3547,7 @@ object ProjectArchive {
   number("skin",.55,0.0,1.0);number("pores",.35,0.0,1.0);number("quality",2.0,0.0,2.0)
   number("lightProfile",4.0,0.0,5.0);number("yaw",0.0,-360.0,360.0);number("pitch",0.0,-85.0,85.0)
   number("zoom",1.0,.3,2.5);number("x",0.0,-1.5,1.5);number("y",0.0,-1.5,1.5)
-  for(key in listOf("flat","cinematic","detailAA","lensZoom"))result.put(key,state.optBoolean(key,key=="cinematic"||key=="lensZoom"))
+  for(key in listOf("flat","cinematic","detailAA","lensZoom","portraitR4"))result.put(key,state.optBoolean(key,key=="cinematic"||key=="lensZoom"))
   val effects=JSONObject()
   state.optJSONObject("effects")?.let{e->
    require(e.length()<=2048)
