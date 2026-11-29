@@ -30,13 +30,19 @@ class GodotEmbeddingTest {
         }
         fail(message+"\n"+shell("logcat -d -t 100"))
     }
-    @Test fun opensFrameAndReturnsWithoutMutatingModel() {
-        val bytes=ins.context.assets.open("fixture.glb").use{it.readBytes()}
-        val hash=java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}
+    @Test fun opensFrameAndReturnsWithoutMutatingModel() = exercise("fixture.glb",2,false)
+    @Test fun loadsLargeRealGeometryAndRestoresOriginal() = exercise("large-fixture.glb",1,true)
+
+    private fun exercise(asset:String, rounds:Int, large:Boolean) {
         val dir=File(ctx.filesDir,"user-models").apply{mkdirs()}
+        val temp=File.createTempFile("godot-test-", ".tmp", dir)
+        ins.context.assets.open(asset).use{source->temp.outputStream().use{source.copyTo(it,65536)}}
+        val hash=ModelFiles.digest(temp)
         val file=File(dir,hash+".glb")
         check(!file.exists())
-        file.writeBytes(bytes)
+        check(temp.renameTo(file))
+        if(large)assertTrue("Fixture must exceed old 32 MB gate",file.length()>32_000_000L)
+        assertTrue(file.length()<=GodotPreviewBudget.MAX_BYTES)
         val output=File(ctx.getExternalFilesDir(null),"godot-evidence").apply{mkdirs()}
         val projects=ctx.getSharedPreferences("studio_model_projects",0)
         val previous=projects.getString("lastModel",null)
@@ -53,7 +59,10 @@ class GodotEmbeddingTest {
                     return ready
                 }
                 waitFor("Original workspace did not load stored fixture"){loaded()}
-                repeat(2) { round ->
+                repeat(rounds) { round ->
+                    val prefix=if(large)"large" else "small"
+                    assertNull("Memory admission denied",GodotPreviewBudget.rejection(ctx,file))
+                    File(output,"$prefix-before-$round.txt").writeText(shell("dumpsys meminfo com.xs.character.viewer"))
                     shell("logcat -c")
                     scenario.onActivity { activity ->
                         MainActivity::class.java.getDeclaredMethod("openGodotPreview").apply{isAccessible=true}.invoke(activity)
@@ -63,12 +72,13 @@ class GodotEmbeddingTest {
                     waitFor("Old engine did not release model",10){
                         shell("logcat -d -t 2500").contains("STARLING_FILAMENT_MODEL_RELEASED")
                     }
-                    waitFor("Godot did not complete rendered frame") {
+                    waitFor("Godot did not complete rendered frame",if(large)180 else 90) {
                         shell("logcat -d -t 2500").contains("STARLING_GODOT_ANDROID_FRAME_READY")
                     }
                     SystemClock.sleep(800)
                     val bitmap=checkNotNull(ins.uiAutomation.takeScreenshot())
-                    File(output,"godot-frame-$round.png").outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
+                    File(output,"$prefix-frame-$round.png").outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
+                    File(output,"$prefix-active-$round.txt").writeText(shell("dumpsys meminfo com.xs.character.viewer"))
                     // Exclude title/navigation bars; demand a visibly nonuniform viewport.
                     var minR=255;var maxR=0;var minG=255;var maxG=0;var minB=255;var maxB=0
                     for(y in bitmap.height/4 until bitmap.height*3/4 step 4) {
@@ -86,14 +96,15 @@ class GodotEmbeddingTest {
                         shell("logcat -d -t 2500").contains("STARLING_GODOT_GESTURE_APPLIED")
                     }
                     val after=checkNotNull(ins.uiAutomation.takeScreenshot())
-                    File(output,"godot-rotated-$round.png").outputStream().use{after.compress(Bitmap.CompressFormat.PNG,100,it)}
+                    File(output,"$prefix-rotated-$round.png").outputStream().use{after.compress(Bitmap.CompressFormat.PNG,100,it)}
                     after.recycle()
                     device.pressBack()
                     waitFor("Original activity did not resume",30){scenario.state==Lifecycle.State.RESUMED}
                     waitFor("Preview process did not terminate",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
                     waitFor("Original model did not reload after preview"){loaded()}
                     assertEquals(file.name,projects.getString("lastModel",null))
-                    assertArrayEquals(bytes,file.readBytes())
+                    assertEquals("Original GLB changed",hash,ModelFiles.digest(file))
+                    File(output,"$prefix-restored-$round.txt").writeText(shell("dumpsys meminfo com.xs.character.viewer"))
                 }
             }
         } finally {

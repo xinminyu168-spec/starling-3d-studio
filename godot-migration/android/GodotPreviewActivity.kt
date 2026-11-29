@@ -13,7 +13,7 @@ class GodotPreviewActivity : GodotActivity() {
         val file = ModelFiles.find(this, id)
         val pose = runCatching { JSONObject(intent.getStringExtra("pose") ?: "{}") }.getOrDefault(JSONObject())
         val valid = runCatching {
-            require(file != null && file.length() <= 32_000_000L)
+            require(file != null && GodotPreviewBudget.rejection(this, file) == null)
             ModelFiles.verifyStored(file)
             true
         }.getOrDefault(false)

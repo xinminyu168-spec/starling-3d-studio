@@ -86,6 +86,7 @@ jobs:
           assert hashlib.sha256(a).hexdigest()=='83d4438eb0f70154973aab081075cf2fc9a3a3b558c08faa8988a388bb2656e9'
           Path('native-v3/app/src/androidTest/assets/fixture.glb').write_bytes(a)
           PY
+          python godot-migration/android/tests/generate-large-fixture.py native-v3/app/src/androidTest/assets/large-fixture.glb
           gradle -p native-v3 :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
       - name: Enable emulator acceleration
         run: |

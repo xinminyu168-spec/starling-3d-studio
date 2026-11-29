@@ -35,8 +35,8 @@ replace(java/'MainActivity.kt', ' private fun showStandaloneSettings(){', ''' pr
   if(file==null||selected!="imported"||loadedModelFile!=file||modelBusy()){
    Toast.makeText(this,"请先打开本地素材",Toast.LENGTH_SHORT).show();return
   }
-  if(file.length()>32_000_000L){
-   Toast.makeText(this,"实验阶段仅支持 32 MB 以下素材",Toast.LENGTH_LONG).show();return
+  GodotPreviewBudget.rejection(this,file)?.let{reason->
+   Toast.makeText(this,reason,Toast.LENGTH_LONG).show();return
   }
   if(godotResumeFile!=null)return
   if(!saveLocalProject()){
@@ -58,7 +58,8 @@ replace(java/'MainActivity.kt', ' private fun showStandaloneSettings(){', ''' pr
  }
  private fun showStandaloneSettings(){''')
 replace(java/'MainActivity.kt', 'override fun onResume() { super.onResume(); active=true; lastPreviewFrame=0L;', 'override fun onResume() { super.onResume(); active=true; restoreAfterGodot(); lastPreviewFrame=0L;')
-shutil.copyfile(root/'godot-migration/android/GodotPreviewActivity.kt',java/'GodotPreviewActivity.kt')
+for name in ['GodotPreviewActivity.kt','GodotPreviewBudget.kt']:
+    shutil.copyfile(root/'godot-migration/android'/name,java/name)
 assets=app/'src/main/assets'
 for name in ['project.godot','viewer.gd','viewer.tscn']:
     shutil.copyfile(root/'godot-migration'/name,assets/name)
