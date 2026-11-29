@@ -54,6 +54,35 @@ func _run() -> void:
 		push_error("scene replacement failed")
 		quit(1)
 		return
+	var parts_path := path.get_base_dir() + "/starling-parts.glb"
+	var parts_hash := FileAccess.get_sha256(parts_path)
+	if viewer.open_verified_glb(parts_hash + ".glb", parts_path) != OK or not viewer.visibility_supported or viewer.mesh_index.size() != 3:
+		push_error("source node identity mapping failed")
+		quit(1)
+		return
+	if not viewer.apply_legacy_visibility({"hiddenNodes":[0]}) or viewer._mesh_allowed(0) or viewer._mesh_allowed(1) or not viewer._mesh_allowed(2):
+		push_error("legacy ancestor visibility mismatch")
+		quit(1)
+		return
+	if not viewer.apply_legacy_visibility({"soloNode":1}) or viewer._mesh_allowed(0) or not viewer._mesh_allowed(1) or viewer._mesh_allowed(2):
+		push_error("isolation mismatch")
+		quit(1)
+		return
+	var parent_mesh: MeshInstance3D = viewer.mesh_index[0].mesh
+	var child_mesh: MeshInstance3D = viewer.mesh_index[1].mesh
+	if parent_mesh.layers != 0 or child_mesh.layers == 0 or not child_mesh.is_visible_in_tree():
+		push_error("parent mesh suppression incorrectly hides child")
+		quit(1)
+		return
+	if viewer.apply_legacy_visibility({"hiddenNodes":[99999]}) or viewer.solo_node != 1:
+		push_error("invalid geometry state mutated preview")
+		quit(1)
+		return
+	viewer.apply_legacy_visibility({})
+	if parent_mesh.layers == 0 or child_mesh.layers == 0 or FileAccess.get_sha256(parts_path) != parts_hash:
+		push_error("visibility reset or source preservation failed")
+		quit(1)
+		return
 	viewer.close_model()
 	if viewer.pivot.get_child_count() != 0 or viewer.active_id != "" or FileAccess.get_sha256(path) != before:
 		push_error("close or original asset preservation failed")

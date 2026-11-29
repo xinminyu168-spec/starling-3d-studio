@@ -27,6 +27,17 @@ class GodotPreviewActivity : GodotActivity() {
                     if (n.isFinite()) safePose.put(key,n)
                 }
             }
+            // Copy only bounded legacy geometry indices; never rewrite original project.
+            val hidden=org.json.JSONArray()
+            val input=pose.optJSONArray("hiddenNodes")
+            if(input!=null && input.length()<=16384){
+                for(i in 0 until input.length()){
+                    val index=input.optInt(i,-1)
+                    if(index in 0..16383)hidden.put(index)
+                }
+            }
+            safePose.put("hiddenNodes",hidden)
+            safePose.put("soloNode",pose.optInt("soloNode",-1).coerceIn(-1,16383))
             intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString()))
         }
         super.onCreate(savedInstanceState)

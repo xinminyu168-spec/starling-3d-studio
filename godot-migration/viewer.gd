@@ -11,6 +11,13 @@ var camera: Camera3D
 var touches: Dictionary = {}
 var gesture_changed: bool = false
 var fit_radius: float = 0.8
+var mesh_index: Dictionary = {}
+var source_parents: Array[int] = []
+var visibility_supported: bool = false
+var hidden_nodes: Dictionary = {}
+var solo_node: int = -1
+var visibility_note: String = ""
+var parts_status: Label
 
 func _ready() -> void:
 	pivot = Node3D.new()
@@ -40,6 +47,7 @@ func _ready() -> void:
 			var parsed: Variant = JSON.parse_string(args[3])
 			if parsed is Dictionary:
 				apply_pose(parsed)
+				apply_legacy_visibility(parsed)
 			print("STARLING_GODOT_ANDROID_MODEL_READY")
 		else:
 			push_error("STARLING_GODOT_ANDROID_MODEL_FAILED:" + str(result))
@@ -67,6 +75,16 @@ func _add_preview_controls() -> void:
 	var title := Label.new()
 	title.text = "Godot 预览" if last_error == OK else "模型加载失败"
 	bar.add_child(title)
+	var parts := Button.new()
+	parts.text = "部件"
+	parts.custom_minimum_size = Vector2(80, 56)
+	parts.disabled = not visibility_supported
+	parts.pressed.connect(_show_parts)
+	bar.add_child(parts)
+	parts_status = Label.new()
+	parts_status.position = Vector2(12, 80)
+	layer.add_child(parts_status)
+	_update_parts_status()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -118,9 +136,165 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 		active_model.queue_free()
 	active_model = next_model
 	active_id = model_id
+	_index_source_meshes(state, source)
+	hidden_nodes.clear()
+	solo_node = -1
 	apply_pose(pose)
 	last_error = OK
 	return OK
+
+# Use the official source glTF node index mapping, not generated names.
+# If a conversion changes the mesh mapping (e.g. some skin hierarchies), refuse
+# visibility edits rather than hiding the wrong part.
+func _index_source_meshes(state: GLTFState, source: Node3D) -> void:
+	mesh_index.clear()
+	source_parents.clear()
+	visibility_supported = false
+	visibility_note = "当前模型的部件映射未验证"
+	var nodes := state.get_nodes()
+	if nodes.size() > 16384:
+		return
+	for node in nodes:
+		source_parents.append(node.parent)
+	var seen: Dictionary = {}
+	for i in range(nodes.size()):
+		if nodes[i].mesh < 0:
+			continue
+		var mapped := state.get_scene_node(i)
+		if not mapped is MeshInstance3D or (mapped != source and not source.is_ancestor_of(mapped)) or seen.has(mapped):
+			mesh_index.clear()
+			return
+		var mesh := mapped as MeshInstance3D
+		if mesh.mesh == null:
+			mesh_index.clear()
+			return
+		seen[mapped] = true
+		mesh_index[i] = {"mesh": mesh, "layers": mesh.layers, "shadow": mesh.cast_shadow, "label": nodes[i].original_name}
+	if mesh_index.is_empty():
+		return
+	visibility_supported = true
+	visibility_note = ""
+
+func _is_descendant_or_self(id: int, ancestor: int) -> bool:
+	var current := id
+	for step in range(source_parents.size()):
+		if current == ancestor:
+			return true
+		if current < 0 or current >= source_parents.size():
+			return false
+		current = source_parents[current]
+	return false
+
+func apply_legacy_visibility(values: Dictionary) -> bool:
+	if not visibility_supported:
+		_update_parts_status()
+		return false
+	var next_hidden: Dictionary = {}
+	var raw: Variant = values.get("hiddenNodes", [])
+	if not raw is Array or raw.size() > 16384:
+		return false
+	for v in raw:
+		if not (v is int or v is float):
+			return false
+		if not is_finite(float(v)) or float(v) != floorf(float(v)):
+			return false
+		var id := int(v)
+		if id < 0 or id >= source_parents.size():
+			return false
+		next_hidden[id] = true
+	var raw_solo: Variant = values.get("soloNode", -1)
+	if not (raw_solo is int or raw_solo is float):
+		return false
+	if not is_finite(float(raw_solo)) or float(raw_solo) != floorf(float(raw_solo)):
+		return false
+	var next_solo := int(raw_solo)
+	if next_solo < -1 or next_solo >= source_parents.size():
+		return false
+	hidden_nodes = next_hidden
+	solo_node = next_solo
+	_refresh_visibility()
+	return true
+
+func _mesh_allowed(id: int) -> bool:
+	if solo_node >= 0 and not _is_descendant_or_self(id, solo_node):
+		return false
+	var current := id
+	for step in range(source_parents.size()):
+		if current < 0 or current >= source_parents.size():
+			return true
+		if hidden_nodes.has(current):
+			return false
+		current = source_parents[current]
+	return current < 0
+
+func _refresh_visibility() -> void:
+	for id in mesh_index:
+		var entry: Dictionary = mesh_index[id]
+		var mesh: MeshInstance3D = entry.mesh
+		var allowed := _mesh_allowed(id)
+		# Do not hide a parent Node3D: its renderable child may be isolated.
+		mesh.layers = int(entry.layers) if allowed else 0
+		mesh.cast_shadow = int(entry.shadow) if allowed else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_update_parts_status()
+
+func _update_parts_status() -> void:
+	if not is_instance_valid(parts_status):
+		return
+	var count := 0
+	for id in mesh_index:
+		if _mesh_allowed(id):
+			count += 1
+	parts_status.text = "几何部件 %d / %d · 仅预览" % [count, mesh_index.size()] if visibility_supported else visibility_note
+
+func _show_parts() -> void:
+	if not visibility_supported:
+		return
+	var dialog := AcceptDialog.new()
+	dialog.title = "几何部件 · 仅预览"
+	var column := VBoxContainer.new()
+	dialog.add_child(column)
+	var all := Button.new()
+	all.text = "显示全部"
+	all.pressed.connect(func(): apply_legacy_visibility({}); dialog.hide())
+	column.add_child(all)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(300, 340)
+	column.add_child(scroll)
+	var rows := VBoxContainer.new()
+	scroll.add_child(rows)
+	for id in mesh_index:
+		var entry: Dictionary = mesh_index[id]
+		var label := str(entry.label)
+		if label.is_empty():
+			label = "部件"
+		var row := HBoxContainer.new()
+		rows.add_child(row)
+		var toggle := Button.new()
+		toggle.text = ("%s #%d · %s" % ["显示" if not _mesh_allowed(id) else "隐藏", id + 1, label]).left(48)
+		toggle.pressed.connect(func():
+			if _mesh_allowed(id):
+				hidden_nodes[id] = true
+			else:
+				solo_node = -1
+				var parent: int = id
+				for step in range(source_parents.size()):
+					if parent < 0 or parent >= source_parents.size():
+						break
+					hidden_nodes.erase(parent)
+					parent = source_parents[parent]
+			_refresh_visibility()
+			dialog.hide()
+		)
+		row.add_child(toggle)
+		var isolate := Button.new()
+		isolate.text = "隔离"
+		isolate.pressed.connect(func(): hidden_nodes.clear(); solo_node = id; _refresh_visibility(); dialog.hide())
+		row.add_child(isolate)
+	add_child(dialog)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
+	dialog.popup_centered()
 
 func _collect_mesh_bounds(node: Node, parent: Transform3D) -> Dictionary:
 	var transform := parent
@@ -217,6 +391,11 @@ func close_model() -> void:
 		pivot.remove_child(active_model)
 		active_model.queue_free()
 	active_model = null
+	mesh_index.clear()
+	source_parents.clear()
+	hidden_nodes.clear()
+	solo_node = -1
+	visibility_supported = false
 	touches.clear()
 	gesture_changed = false
 	active_id = ""
