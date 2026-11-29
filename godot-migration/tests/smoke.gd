@@ -20,6 +20,27 @@ func _run() -> void:
 		quit(1)
 		return
 	var old: Node3D = viewer.active_model
+	var fit: Dictionary = viewer._collect_mesh_bounds(old, Transform3D.IDENTITY)
+	var box: AABB = fit["box"]
+	if box.get_center().length() > 0.0001 or absf(box.size.length() * 0.5 - viewer.fit_radius) > 0.0001:
+		push_error("normalized wrapper bounds mismatch")
+		quit(1)
+		return
+	viewer.rotate_by(Vector2(100, 20))
+	if not is_equal_approx(viewer.pose.yaw, 35.0) or not is_equal_approx(viewer.pose.pitch, 7.0):
+		push_error("rotation failed")
+		quit(1)
+		return
+	viewer.pinch_pan(Vector2(100,100),Vector2(200,100),Vector2(70,120),Vector2(270,120))
+	if not is_equal_approx(viewer.pose.zoom, 2.0) or viewer.pose.x <= 0.0 or viewer.pose.y >= 0.0:
+		push_error("pinch and pan failed")
+		quit(1)
+		return
+	viewer.apply_pose({})
+	if viewer.pose.zoom != 1.0 or viewer.pose.yaw != 0.0 or viewer.pose.x != 0.0:
+		push_error("reset failed")
+		quit(1)
+		return
 	if viewer.open_verified_glb(id, path + ".missing.glb") == OK or viewer.active_model != old:
 		push_error("failed load did not retain previous scene")
 		quit(1)

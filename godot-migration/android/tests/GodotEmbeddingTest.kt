@@ -65,6 +65,13 @@ class GodotEmbeddingTest {
                     }
                     bitmap.recycle()
                     assertTrue("No visible contrast in model viewport",maxOf(maxR-minR,maxG-minG,maxB-minB)>25)
+                    assertTrue("Touch swipe injection failed",device.swipe(device.displayWidth/4,device.displayHeight/2,device.displayWidth*3/4,device.displayHeight/2,30))
+                    waitFor("Godot did not process touchscreen rotation",15){
+                        shell("logcat -d -t 2500").contains("STARLING_GODOT_GESTURE_APPLIED")
+                    }
+                    val after=checkNotNull(ins.uiAutomation.takeScreenshot())
+                    File(output,"godot-rotated-$round.png").outputStream().use{after.compress(Bitmap.CompressFormat.PNG,100,it)}
+                    after.recycle()
                     device.pressBack()
                     waitFor("Original activity did not resume",30){scenario.state==Lifecycle.State.RESUMED}
                     waitFor("Preview process did not terminate",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
