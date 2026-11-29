@@ -33,8 +33,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 96
-  versionName '9.4'
+  versionCode 97
+  versionName '9.5'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -2953,9 +2953,10 @@ import javax.net.ssl.HttpsURLConnection
 
 // Data-only, bounded, opt-in texture recipes. Never download executable code or upload a model.
 object ModelArtUpdates {
- data class Update(val revision:String,val sourceHash:String,val note:String,val detail:Double,val roughness:Double,val lod:Boolean=false,val regional:Boolean=false)
+ data class Update(val revision:String,val sourceHash:String,val note:String,val detail:Double,val roughness:Double,val lod:Boolean=false,val regional:Boolean=false,val strong:Boolean=false)
  private const val ENDPOINT="https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/model-art-update.json"
  private const val REGIONAL_ENDPOINT="https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/model-art-r3.json"
+ private const val STRONG_ENDPOINT="https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/model-art-r5.json"
  private const val LOOK_ENDPOINT="https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/model-look-r4.json"
  fun checkLook(source:File):String?{
   val c=(URL(LOOK_ENDPOINT+"?t="+System.currentTimeMillis()).openConnection() as HttpsURLConnection).apply{connectTimeout=10000;readTimeout=15000;instanceFollowRedirects=false;useCaches=false}
@@ -2964,7 +2965,7 @@ object ModelArtUpdates {
   return "R4"
  }
  private const val LIMIT=150_000_000L
- fun check(source:File):Update?=checkAt(source,REGIONAL_ENDPOINT)?:checkAt(source,ENDPOINT)
+ fun check(source:File):Update?=checkAt(source,STRONG_ENDPOINT)?:checkAt(source,REGIONAL_ENDPOINT)?:checkAt(source,ENDPOINT)
  private fun checkAt(source:File,endpoint:String):Update?{
   val c=(URL(endpoint+"?t="+System.currentTimeMillis()).openConnection() as HttpsURLConnection).apply{
    connectTimeout=10000;readTimeout=15000;instanceFollowRedirects=false;useCaches=false
@@ -2981,8 +2982,8 @@ object ModelArtUpdates {
   val rev=doc.getString("revision");require(rev.matches(Regex("[A-Za-z0-9.-]{1,24}")))
   val detail=doc.getDouble("detail");val rough=doc.getDouble("roughnessDelta")
   require(detail.isFinite()&&detail in 0.0..0.25&&rough.isFinite()&&rough in -0.12..0.12)
-  val recipe=doc.getString("recipe");require(recipe in listOf("opaque-jpeg-pbr-v1","opaque-jpeg-pbr-lod-v2","opaque-regional-lod-v3"))
-  return Update(rev,hash,doc.optString("note").take(350),detail,rough,recipe!="opaque-jpeg-pbr-v1",recipe=="opaque-regional-lod-v3")
+  val recipe=doc.getString("recipe");require(recipe in listOf("opaque-jpeg-pbr-v1","opaque-jpeg-pbr-lod-v2","opaque-regional-lod-v3","opaque-regional-pbr-v5"))
+  return Update(rev,hash,doc.optString("note").take(350),detail,rough,recipe!="opaque-jpeg-pbr-v1",recipe in listOf("opaque-regional-lod-v3","opaque-regional-pbr-v5"),recipe=="opaque-regional-pbr-v5")
  }
  private fun readLE(r:RandomAccessFile)=Integer.reverseBytes(r.readInt())
  private fun writeLE(o:DataOutputStream,v:Int)=o.writeInt(Integer.reverseBytes(v))
@@ -3027,11 +3028,14 @@ object ModelArtUpdates {
    return ByteArrayOutputStream().use{outStream->require(bitmap.compress(Bitmap.CompressFormat.JPEG,quality,outStream));outStream.toByteArray()}
   }finally{bitmap.recycle()}
  }
- @Synchronized fun apply(c:Context,source:File,u:Update):File{
-  ModelFiles.verifyStored(source);require(source.name==u.sourceHash+".glb")
-  require(c.cacheDir.usableSpace>source.length()*(if(u.lod)4 else 2)+50_000_000L){"可用空间不足"}
+ @Synchronized fun apply(c:Context,original:File,u:Update):File{
+  ModelFiles.verifyStored(original);require(original.name==u.sourceHash+".glb")
+  require(c.cacheDir.usableSpace>original.length()*(if(u.lod)4 else 2)+50_000_000L){"可用空间不足"}
   val temp=File.createTempFile("art-refinement-",".glb",c.cacheDir)
+  val preReduced=File(c.cacheDir,temp.nameWithoutExtension+"-pre-lod.glb")
   try{
+   // R5 lossless MR PNG can be larger than JPEG. Reduce geometry first to avoid the input GLB size limit.
+   val source=if(u.strong&&u.lod){ModelLod.reduce(c,original,preReduced);preReduced}else original
    RandomAccessFile(source,"r").use{r->
     require(readLE(r)==0x46546c67&&readLE(r)==2&&readLE(r).toLong()==source.length())
     val n=readLE(r);require(n in 2..4_000_000&&n%4==0&&readLE(r)==0x4e4f534a)
@@ -3064,12 +3068,16 @@ object ModelArtUpdates {
     }
     fun encode(quality:Int):Map<Int,ByteArray>{
      if(u.regional){
-      val pair=RegionalArt.tune(readImage(base),readImage(mr),quality)
+      val pair=RegionalArt.tune(readImage(base),readImage(mr),quality,u.strong)
       return mapOf(base to pair.first,mr to pair.second)
      }
      return mapOf(base to tune(readImage(base),true,u,quality),mr to tune(readImage(mr),false,u,quality))
     }
-    var replacements=encode(if(u.regional)93 else 89)
+    if(u.strong){
+     val mrImage=images.getJSONObject(textures.getJSONObject(pbr.getJSONObject("metallicRoughnessTexture").getInt("index")).getInt("source"))
+     mrImage.put("mimeType","image/png");mrImage.put("name","R5_roughness_metallic")
+    }
+    var replacements=encode(if(u.strong)95 else if(u.regional)93 else 89)
     fun updatedSize()=oldSize+replacements.entries.sumOf{(i,b)->align4(b.size.toLong())-align4(lengths[i])}
     if(updatedSize()+n+8192>LIMIT)replacements=encode(if(u.regional)89 else 82)
     var newSize=oldSize
@@ -3096,14 +3104,14 @@ object ModelArtUpdates {
     require(temp.length()==total)
    }
    ModelFiles.verify(temp)
-   if(!u.lod)return temp.inputStream().use{ModelFiles.install(c,it)}
+   if(!u.lod||u.strong)return temp.inputStream().use{ModelFiles.install(c,it)}
    val reduced=File(c.cacheDir,temp.nameWithoutExtension+"-lod.glb")
    try{
     val stats=ModelLod.reduce(c,temp,reduced)
     android.util.Log.i("StarlingModel","R2 local LOD: "+stats.toString())
     return reduced.inputStream().use{ModelFiles.install(c,it)}
    }finally{reduced.delete()}
-  }finally{temp.delete()}
+  }finally{temp.delete();preReduced.delete()}
  }
 }
 EOF
