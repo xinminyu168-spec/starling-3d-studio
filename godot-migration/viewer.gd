@@ -24,6 +24,7 @@ var material_supported: bool = false
 var invisible_surface: ShaderMaterial
 var pose_result_path: String = ""
 var pose_session: String = ""
+var save_view: Button
 
 # Tag the live importer nodes before Godot replaces ImporterMeshInstance3D.
 # The built-in conversion copies node metadata; the old state's scene_nodes
@@ -82,6 +83,10 @@ func _ready() -> void:
 		_add_preview_controls()
 		if result == OK:
 			await RenderingServer.frame_post_draw
+			# Report the actual button center in screen coordinates for UI automation.
+			# No project/model data in this diagnostic marker.
+			var center := save_view.get_screen_transform() * (save_view.size * 0.5)
+			print("STARLING_GODOT_SAVE_BUTTON_CENTER:", roundi(center.x), ",", roundi(center.y))
 			print("STARLING_GODOT_ANDROID_FRAME_READY")
 
 func _add_preview_controls() -> void:
@@ -119,7 +124,7 @@ func _add_preview_controls() -> void:
 	materials.disabled = not material_supported
 	materials.pressed.connect(_show_materials)
 	layer.add_child(materials)
-	var save_view := Button.new()
+	save_view = Button.new()
 	save_view.position = Vector2(12, 180)
 	save_view.custom_minimum_size = Vector2(260, 56)
 	save_view.text = "保存视角并返回"

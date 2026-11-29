@@ -142,12 +142,12 @@ class GodotEmbeddingTest {
                     assertNull("Memory admission denied",GodotPreviewBudget.rejection(ctx,file))
                     captureMemory(output,"$prefix-before-$round",false)
                     shell("logcat -c")
-                    val baseline=projects.getString("project-"+file.name,null)
                     scenario.onActivity { activity ->
                         MainActivity::class.java.getDeclaredMethod("openGodotPreview").apply{isAccessible=true}.invoke(activity)
                         val current=MainActivity::class.java.getDeclaredField("loadedModelFile").apply{isAccessible=true}.get(activity)
                         assertNull("Old model must be released before Godot loads",current)
                     }
+                    val baseline=org.json.JSONObject(checkNotNull(projects.getString("project-"+file.name,null)))
                     waitFor("Old engine did not release model",10){
                         shell("logcat -d -t 2500").contains("STARLING_FILAMENT_MODEL_RELEASED")
                     }
@@ -171,13 +171,42 @@ class GodotEmbeddingTest {
                     assertViewportContrast(after,"$prefix rotated frame")
                     File(output,"$prefix-rotated-$round.png").outputStream().use{after.compress(Bitmap.CompressFormat.PNG,100,it)}
                     after.recycle()
-                    device.pressBack()
+                    // First small cycle and large cycle exercise discard. Second small
+                    // cycle taps the actual on-screen save button, not a test-only method.
+                    val save=!large && round==1
+                    if(save){
+                        val log=shell("logcat -d -t 2500")
+                        val center=Regex("STARLING_GODOT_SAVE_BUTTON_CENTER:([0-9]+),([0-9]+)").findAll(log).lastOrNull()
+                            ?: throw AssertionError("Actual save button screen center unavailable")
+                        val x=center.groupValues[1].toInt();val y=center.groupValues[2].toInt()
+                        assertTrue("Save button outside screen",x in 0 until device.displayWidth && y in 0 until device.displayHeight)
+                        assertTrue("Save tap failed",device.click(x,y))
+                        waitFor("Save button did not write result",15){shell("logcat -d -t 2500").contains("STARLING_GODOT_POSE_EXPLICIT_SAVE")}
+                    }else device.pressBack()
                     waitFor("Original activity did not resume",30){scenario.state==Lifecycle.State.RESUMED}
                     waitFor("Preview process did not terminate",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
                     waitFor("Original model did not reload after preview"){loaded()}
                     assertEquals(file.name,projects.getString("lastModel",null))
                     assertEquals("Original GLB changed",hash,ModelFiles.digest(file))
                     captureMemory(output,"$prefix-restored-$round",false)
+                    val state=org.json.JSONObject(checkNotNull(projects.getString("project-"+file.name,null)))
+                    val poseKeys=setOf("yaw","pitch","zoom","x","y")
+                    for(key in baseline.keys()){
+                        if(key !in poseKeys)assertEquals("Non-pose field changed: $key",baseline.get(key).toString(),state.get(key).toString())
+                        else if(!save)assertEquals("Discard changed $key",baseline.getDouble(key),state.getDouble(key),0.0001)
+                    }
+                    if(save){
+                        assertTrue("Save must commit to original workspace",shell("logcat -d -t 2500").contains("STARLING_GODOT_POSE_COMMITTED"))
+                        assertTrue("Rotation was not persisted",kotlin.math.abs(state.getDouble("yaw")-baseline.getDouble("yaw"))>1.0)
+                        scenario.recreate()
+                        waitFor("Original workspace did not reload after recreation"){loaded()}
+                        scenario.onActivity { activity ->
+                            val yaw=MainActivity::class.java.getDeclaredField("yaw").apply{isAccessible=true}.getFloat(activity)
+                            assertEquals("Saved yaw not restored",state.getDouble("yaw"),yaw.toDouble(),0.0001)
+                        }
+                        assertEquals(hash,ModelFiles.digest(file))
+                        File(output,"pose-save-verification.json").writeText(org.json.JSONObject().put("before",baseline.getDouble("yaw")).put("saved",state.getDouble("yaw")).put("activityRecreated",true).put("originalHash",hash).toString(2))
+                    }
                 }
             }
         } finally {
