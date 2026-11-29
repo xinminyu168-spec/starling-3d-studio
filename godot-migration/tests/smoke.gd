@@ -26,6 +26,29 @@ func _run() -> void:
 		push_error("normalized wrapper bounds mismatch")
 		quit(1)
 		return
+	if viewer.mesh_source_ids.is_empty():
+		push_error("source mesh mapping empty")
+		quit(1)
+		return
+	var mesh: MeshInstance3D = viewer.mesh_source_ids.keys()[0]
+	var source_id := int(viewer.mesh_source_ids[mesh])
+	var original_layers := int(viewer.mesh_default_layers[mesh])
+	if source_id < 0 or not viewer.apply_geometry_state({"hiddenNodes":[source_id]}) or mesh.layers != 0:
+		push_error("source geometry hide failed")
+		quit(1)
+		return
+	if not viewer.apply_geometry_state({"soloNode":source_id}) or mesh.layers != original_layers:
+		push_error("source geometry solo failed")
+		quit(1)
+		return
+	if not viewer.apply_geometry_state({}) or mesh.layers != original_layers:
+		push_error("source geometry restore failed")
+		quit(1)
+		return
+	if viewer.apply_geometry_state({"hiddenNodes":[999999]}) or mesh.layers != original_layers:
+		push_error("invalid source geometry state modified scene")
+		quit(1)
+		return
 	viewer.rotate_by(Vector2(100, 20))
 	if not is_equal_approx(viewer.pose.yaw, 35.0) or not is_equal_approx(viewer.pose.pitch, 7.0):
 		push_error("rotation failed")
