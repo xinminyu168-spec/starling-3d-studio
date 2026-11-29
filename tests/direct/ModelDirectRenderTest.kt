@@ -298,7 +298,24 @@ class ModelDirectRenderTest {
                 waitFor(s,"R6 partition failed to load"){
                     field(it,"loading")==false&&field(it,"loadedModelFile")==split&&(field(it,"localLayers") as List<*>).size==2
                 }
-                val before=capture(s)
+                // GPU resource completion does not guarantee that SurfaceView has presented
+                // the new model yet. Require actual warm two-region fixture, not the old checkerboard.
+                fun captureR6():Bitmap{
+                    repeat(12){
+                        android.os.SystemClock.sleep(500)
+                        val bm=capture(s)
+                        var warm=0;var blue=0
+                        for(y in 0 until bm.height step 4)for(x in 0 until bm.width step 4){
+                            val px=bm.getPixel(x,y);val r=Color.red(px);val g=Color.green(px);val b=Color.blue(px)
+                            if(r>g+8&&r>b+12&&r>60)warm++
+                            if(b>r+15&&b>g+8&&b>35)blue++
+                        }
+                        if(warm>1000&&blue<20)return bm
+                        bm.recycle()
+                    }
+                    error("R6 fixture was not visibly presented; refusing stale frame")
+                }
+                val before=captureR6()
                 File(evidence,"r6-original-pbr.png").outputStream().use{before.compress(Bitmap.CompressFormat.PNG,100,it)}
                 s.onActivity{a->
                     val layers=field(a,"localLayers") as List<*>
@@ -310,6 +327,17 @@ class ModelDirectRenderTest {
                     assertNotNull(field(a,"skinSSSShader"))
                     val shaders=field(a,"activeLayerShaders") as Map<*,*>
                     assertEquals(setOf(1),shaders.keys)
+                    val other=layers[0]!!
+                    val otherBindings=other.javaClass.getDeclaredField("bindings").apply{isAccessible=true}.get(other) as List<*>
+                    val nativeViewer=field(a,"viewer") as com.google.android.filament.utils.ModelViewer
+                    val nativeRm=nativeViewer.engine.renderableManager
+                    for(binding in otherBindings){
+                        val obj=binding!!
+                        val entity=obj.javaClass.getDeclaredField("entity").apply{isAccessible=true}.getInt(obj)
+                        val primitive=obj.javaClass.getDeclaredField("primitive").apply{isAccessible=true}.getInt(obj)
+                        val originalInstance=obj.javaClass.getDeclaredField("original").apply{isAccessible=true}.get(obj) as com.google.android.filament.MaterialInstance
+                        assertEquals(originalInstance.name,nativeRm.getMaterialInstanceAt(nativeRm.getInstance(entity),primitive).name)
+                    }
                     val viewer=field(a,"viewer") as com.google.android.filament.utils.ModelViewer
                     val rm=viewer.engine.renderableManager
                     val bindings=layer.javaClass.getDeclaredField("bindings").apply{isAccessible=true}.get(layer) as List<*>
@@ -323,7 +351,7 @@ class ModelDirectRenderTest {
                     assertArrayEquals(expected,split.readBytes())
                 }
                 android.os.SystemClock.sleep(1200)
-                val after=capture(s)
+                val after=captureR6()
                 try{
                     assertEquals(before.width,after.width);assertEquals(before.height,after.height)
                     var litR6=0;var changed=0
