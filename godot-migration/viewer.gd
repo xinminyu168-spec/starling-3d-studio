@@ -18,6 +18,10 @@ var hidden_nodes: Dictionary = {}
 var solo_node: int = -1
 var visibility_note: String = ""
 var parts_status: Label
+var material_index: Dictionary = {}
+var hidden_materials: Dictionary = {}
+var material_supported: bool = false
+var invisible_surface: ShaderMaterial
 
 # Tag the live importer nodes before Godot replaces ImporterMeshInstance3D.
 # The built-in conversion copies node metadata; the old state's scene_nodes
@@ -67,6 +71,7 @@ func _ready() -> void:
 			if parsed is Dictionary:
 				apply_pose(parsed)
 				apply_legacy_visibility(parsed)
+				apply_legacy_materials(parsed)
 			print("STARLING_GODOT_ANDROID_MODEL_READY")
 		else:
 			push_error("STARLING_GODOT_ANDROID_MODEL_FAILED:" + str(result))
@@ -103,6 +108,13 @@ func _add_preview_controls() -> void:
 	parts_status = Label.new()
 	parts_status.position = Vector2(12, 80)
 	layer.add_child(parts_status)
+	var materials := Button.new()
+	materials.position = Vector2(12, 114)
+	materials.custom_minimum_size = Vector2(160, 56)
+	materials.text = "材质层" if material_supported else "材质映射未验证"
+	materials.disabled = not material_supported
+	materials.pressed.connect(_show_materials)
+	layer.add_child(materials)
 	_update_parts_status()
 
 func _notification(what: int) -> void:
@@ -162,6 +174,7 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 	active_model = next_model
 	active_id = model_id
 	_index_source_meshes(state, source, index_extension.marker)
+	_index_source_materials(state)
 	hidden_nodes.clear()
 	solo_node = -1
 	apply_pose(pose)
@@ -208,6 +221,113 @@ func _index_source_meshes(state: GLTFState, source: Node3D, marker: StringName) 
 		return
 	visibility_supported = true
 	visibility_note = ""
+
+# Validate source primitive indices AND the exact imported material resource.
+# No matching by name, no geometry duplication, no silent remapping of extensions.
+func _index_source_materials(state: GLTFState) -> void:
+	material_index.clear()
+	hidden_materials.clear()
+	material_supported = false
+	if not visibility_supported:
+		return
+	var materials := state.get_materials()
+	var source_materials: Array = state.json.get("materials", [])
+	var nodes: Array = state.json.get("nodes", [])
+	var meshes: Array = state.json.get("meshes", [])
+	if materials.size() != source_materials.size() or materials.size() > 2048:
+		return
+	var candidate: Dictionary = {}
+	for id in mesh_index:
+		var mesh: MeshInstance3D = mesh_index[id].mesh
+		if id >= nodes.size() or mesh.material_override != null:
+			return
+		var mesh_id: int = nodes[id].get("mesh", -1)
+		if mesh_id < 0 or mesh_id >= meshes.size():
+			return
+		var primitives: Array = meshes[mesh_id].get("primitives", [])
+		if mesh.mesh.get_surface_count() != primitives.size():
+			return
+		for surface in range(primitives.size()):
+			var material_id: int = primitives[surface].get("material", -1)
+			# Default/unassigned or transformed materials need their own verified mapping.
+			if material_id < 0 or material_id >= materials.size():
+				return
+			if materials[material_id] == null or mesh.get_active_material(surface) != materials[material_id]:
+				return
+			if not candidate.has(material_id):
+				candidate[material_id] = []
+			candidate[material_id].append({"mesh": mesh, "surface": surface, "original": mesh.get_surface_override_material(surface), "label": source_materials[material_id].get("name", "")})
+	if candidate.is_empty():
+		return
+	material_index = candidate
+	if invisible_surface == null:
+		var shader := Shader.new()
+		shader.code = "shader_type spatial; render_mode unshaded, depth_draw_never, shadows_disabled; void fragment() { discard; }"
+		invisible_surface = ShaderMaterial.new()
+		invisible_surface.shader = shader
+	material_supported = true
+
+func apply_legacy_materials(values: Dictionary) -> bool:
+	if not material_supported:
+		return false
+	var raw: Variant = values.get("hiddenLayers", [])
+	if not raw is Array or raw.size() > 2048:
+		return false
+	var next_hidden: Dictionary = {}
+	for value in raw:
+		if not (value is int or value is float):
+			return false
+		if not is_finite(float(value)) or float(value) != floorf(float(value)):
+			return false
+		var id := int(value)
+		if not material_index.has(id):
+			return false
+		next_hidden[id] = true
+	hidden_materials = next_hidden
+	for id in material_index:
+		for entry in material_index[id]:
+			var mesh: MeshInstance3D = entry.mesh
+			var original: Material = entry.original
+			mesh.set_surface_override_material(int(entry.surface), invisible_surface if hidden_materials.has(id) else original)
+	return true
+
+func _show_materials() -> void:
+	if not material_supported:
+		return
+	var dialog := AcceptDialog.new()
+	dialog.title = "材质层 · 仅预览"
+	var column := VBoxContainer.new()
+	dialog.add_child(column)
+	var all := Button.new()
+	all.text = "显示全部材质"
+	all.pressed.connect(func(): apply_legacy_materials({}); dialog.hide())
+	column.add_child(all)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(300, 340)
+	column.add_child(scroll)
+	var rows := VBoxContainer.new()
+	scroll.add_child(rows)
+	var ids := material_index.keys()
+	ids.sort()
+	for id in ids:
+		var label := str(material_index[id][0].label)
+		var toggle := Button.new()
+		toggle.text = ("%s #%d · %s" % ["显示" if hidden_materials.has(id) else "隐藏", id + 1, label if not label.is_empty() else "材质"]).left(48)
+		toggle.pressed.connect(func():
+			var next := hidden_materials.duplicate()
+			if next.has(id):
+				next.erase(id)
+			else:
+				next[id] = true
+			apply_legacy_materials({"hiddenLayers":next.keys()})
+			dialog.hide()
+		)
+		rows.add_child(toggle)
+	add_child(dialog)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
+	dialog.popup_centered()
 
 func _is_descendant_or_self(id: int, ancestor: int) -> bool:
 	var current := id
@@ -425,6 +545,9 @@ func close_model() -> void:
 		pivot.remove_child(active_model)
 		active_model.queue_free()
 	active_model = null
+	material_index.clear()
+	hidden_materials.clear()
+	material_supported = false
 	mesh_index.clear()
 	source_parents.clear()
 	hidden_nodes.clear()

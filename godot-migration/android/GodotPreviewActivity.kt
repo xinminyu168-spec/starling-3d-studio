@@ -38,6 +38,15 @@ class GodotPreviewActivity : GodotActivity() {
             }
             safePose.put("hiddenNodes",hidden)
             safePose.put("soloNode",pose.optInt("soloNode",-1).coerceIn(-1,16383))
+            val layers=org.json.JSONArray()
+            val inputLayers=pose.optJSONArray("hiddenLayers")
+            if(inputLayers!=null && inputLayers.length()<=2048){
+                for(i in 0 until inputLayers.length()){
+                    val index=inputLayers.optInt(i,-1)
+                    if(index in 0..2047)layers.put(index)
+                }
+            }
+            safePose.put("hiddenLayers",layers)
             intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString()))
         }
         super.onCreate(savedInstanceState)

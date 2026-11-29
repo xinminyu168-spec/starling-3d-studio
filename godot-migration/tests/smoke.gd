@@ -83,6 +83,30 @@ func _run() -> void:
 		push_error("visibility reset or source preservation failed")
 		quit(1)
 		return
+	if not viewer.material_supported or viewer.material_index.size() != 2 or viewer.material_index[0].size() != 3 or viewer.material_index[1].size() != 3:
+		push_error("source material mapping failed")
+		quit(1)
+		return
+	var original_material: Material = parent_mesh.get_active_material(0)
+	var other_material: Material = parent_mesh.get_active_material(1)
+	if not viewer.apply_legacy_materials({"hiddenLayers":[0]}) or parent_mesh.get_active_material(0) != viewer.invisible_surface or child_mesh.get_active_material(0) != viewer.invisible_surface or parent_mesh.get_active_material(1) != other_material:
+		push_error("shared material suppression failed")
+		quit(1)
+		return
+	if viewer.apply_legacy_materials({"hiddenLayers":[2049]}) or not viewer.hidden_materials.has(0):
+		push_error("invalid material state mutated preview")
+		quit(1)
+		return
+	viewer.apply_legacy_visibility({"soloNode":1})
+	if child_mesh.layers == 0 or child_mesh.get_active_material(0) != viewer.invisible_surface:
+		push_error("geometry and material visibility are not independent")
+		quit(1)
+		return
+	viewer.apply_legacy_materials({})
+	if parent_mesh.get_active_material(0) != original_material or parent_mesh.get_active_material(1) != other_material or FileAccess.get_sha256(parts_path) != parts_hash:
+		push_error("material restoration or source preservation failed")
+		quit(1)
+		return
 	viewer.close_model()
 	if viewer.pivot.get_child_count() != 0 or viewer.active_id != "" or FileAccess.get_sha256(path) != before:
 		push_error("close or original asset preservation failed")
