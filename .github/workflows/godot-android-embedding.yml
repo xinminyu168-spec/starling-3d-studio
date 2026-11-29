@@ -22,7 +22,6 @@ jobs:
       - name: Apply opt-in overlay to original Android application
         run: |
           bash native-v3/bootstrap.sh
-          python godot-migration/android/prepare-embedded.py
       - name: Build same-package ARM64 V9.9.0 candidate (unsigned for production, never publish debug)
         run: bash godot-migration/android/build-with-network-retry.sh :app:assembleDebug
       - name: Verify APK package and Godot engine assets
@@ -70,7 +69,6 @@ jobs:
         run: |
           set -euo pipefail
           bash native-v3/bootstrap.sh
-          python godot-migration/android/prepare-embedded.py
           sed -i "s/abiFilters 'arm64-v8a'/abiFilters 'x86_64'/; /minSdk 26/a\\  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'" native-v3/app/build.gradle
           cat >> native-v3/app/build.gradle <<'EOF'
           dependencies {

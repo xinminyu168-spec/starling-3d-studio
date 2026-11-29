@@ -11,7 +11,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 35
     steps:
       - name: Report started
         env:
@@ -25,9 +25,35 @@ jobs:
         run: |
           echo "run_id=$(jq -er '.runId | numbers' updates/publish-v2.json)" >> "$GITHUB_OUTPUT"
           echo "version=$(jq -er '.versionCode | numbers' updates/publish-v2.json)" >> "$GITHUB_OUTPUT"
+          echo "artifact=$(jq -r '.artifactName // "Starling-Filament-3.0-alpha"' updates/publish-v2.json)" >> "$GITHUB_OUTPUT"
+      - name: Validate accepted candidate and wait for matching main native build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 updates/verify-accepted-godot.py
+          if [ "$(jq -r '.artifactName // ""' updates/publish-v2.json)" = "starling-godot-v9.9.0-b102-debug-only" ]; then
+            run="$(jq -er '.runId' updates/publish-v2.json)"
+            source="$(jq -er '.sourceSha' updates/publish-v2.json)"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$source" '.head_repository.full_name==$repo and .head_sha==$sha and .path==".github/workflows/godot-android-embedding.yml" and .conclusion=="success"' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '([.jobs[] | select(.name=="android" and .conclusion=="success")]|length)==1 and ([.jobs[] | select(.name=="android-runtime" and .conclusion=="success")]|length)==1' >/dev/null
+            for i in $(seq 1 55); do
+              git fetch origin main --quiet
+              test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+              runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=100")"
+              if jq -e '.workflow_runs[] | select(.path==".github/workflows/starling-native.yml" and .head_branch=="main" and .conclusion=="success")' <<<"$runs" >/dev/null; then
+                echo "Matching main native build passed"; break
+              fi
+              if jq -e '.workflow_runs[] | select(.path==".github/workflows/starling-native.yml" and .head_branch=="main" and .status=="completed" and .conclusion!="success")' <<<"$runs" >/dev/null; then
+                echo "Main native build failed; no release"; exit 1
+              fi
+              test "$i" -lt 55
+              sleep 30
+            done
+          fi
       - uses: actions/download-artifact@v4
         with:
-          name: Starling-Filament-3.0-alpha
+          name: ${{ steps.meta.outputs.artifact }}
           run-id: ${{ steps.meta.outputs.run_id }}
           github-token: ${{ github.token }}
           path: /tmp/starling
@@ -43,7 +69,9 @@ jobs:
           "$signer" verify --verbose --print-certs "$apk" | tee /tmp/cert.txt
           grep -F 'Signer #1 certificate SHA-256 digest: 065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba' /tmp/cert.txt
           "$sdk/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
-          "$aapt" dump badging "$apk" | head -n 1 | grep -F "package: name='com.xs.character.viewer' versionCode='$VERSION'"
+          "$aapt" dump badging "$apk" > /tmp/badging.txt
+          name="$(jq -er '.versionName' updates/publish-v2.json)"
+          grep -F "package: name='com.xs.character.viewer' versionCode='$VERSION' versionName='$name'" /tmp/badging.txt
       - name: Publish only verified program APK
         env:
           VERSION: ${{ steps.meta.outputs.version }}

@@ -9,9 +9,6 @@ def replace(path, old, new):
     s=path.read_text()
     assert s.count(old)==1, f'Expected exactly one anchor: {path}: {old}'
     path.write_text(s.replace(old,new))
-# Candidate-only version bump; the released bootstrap is untouched.
-replace(app/'build.gradle', "versionCode 101", "versionCode 102")
-replace(app/'build.gradle', "versionName '9.8.1'", "versionName '9.9.0'")
 replace(app/'build.gradle', "implementation 'androidx.core:core:1.13.1'", """implementation 'androidx.core:core:1.13.1'
  implementation 'org.godotengine:godot:4.5.1.stable'
  implementation 'androidx.fragment:fragment:1.8.5'

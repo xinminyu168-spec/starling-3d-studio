@@ -21,7 +21,11 @@ dest=Path("updates")/("starling-new-v%d.apk"%version)
 dest.write_bytes(out)
 with zipfile.ZipFile(dest) as z:
  assert z.testzip() is None
- assert not any(x.startswith("assets/") and not x.endswith("/") and x not in ("assets/studio-controls.js","assets/studio_ibl.ktx") for x in z.namelist()),"Private assets must not be published"
+ allowed={"assets/studio-controls.js","assets/studio_ibl.ktx"}
+ if version>=102:
+  allowed.update({"assets/project.godot","assets/viewer.gd","assets/viewer.tscn"})
+  assert {"assets/project.godot","assets/viewer.gd","assets/viewer.tscn","lib/arm64-v8a/libgodot_android.so"} <= set(z.namelist()),"Godot engine missing"
+ assert {x for x in z.namelist() if x.startswith("assets/") and not x.endswith("/")} <= allowed,"Private assets must not be published"
 manifest={"schema":1,"certificateSha256":"065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba","enabled":True,"versionCode":version,"versionName":m["versionName"],"url":"https://raw.githubusercontent.com/xinminyu168-spec/starling-3d-studio/main/"+str(dest),"sha256":m["outputSha256"],"size":len(out)}
 Path("app-update-v2.json").write_text(json.dumps(manifest,indent=2)+"\n")
 print(dest)
