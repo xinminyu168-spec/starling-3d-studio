@@ -11,6 +11,9 @@ import { shared, bakeDetailTextures, mushroomMaterials, mushroomDepthMaterial, s
   sporophyteMaterial, leafMaterial, grassMaterial, myceliumMaterial } from "./materials.js";
 import { Lighting } from "./lighting.js";
 import { TIERS, ORDER, initialTier, Watchdog } from "./quality.js";
+import { Post } from "./post.js";
+import { makeDew } from "./dew.js";
+import { Spores } from "./spores.js";
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -37,7 +40,10 @@ async function boot() {
   catch (e) { fail("这台设备的浏览器打不开 WebGL，没法实时渲染。换 Chrome 或系统自带浏览器再试。"); return; }
   if (!renderer.capabilities.isWebGL2) { fail("需要 WebGL2。请更新浏览器后再试。"); return; }
   const floatRT = renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float");
-  renderer.toneMapping = THREE.AgXToneMapping;
+  const usePost = floatRT && !params.has("nopost") && STAGE >= 4;
+  const fullFloat = renderer.extensions.has("EXT_color_buffer_float");
+  // 走自写后期时，色调映射在最后一步统一做；不支持浮点渲染目标的设备直接上屏，由材质自己做 AgX
+  renderer.toneMapping = usePost ? THREE.NoToneMapping : THREE.AgXToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -207,6 +213,23 @@ async function boot() {
   let timeOfDay = Number(params.get("tod") ?? 0);
   light.setTime(timeOfDay);
 
+  // ---------- 露珠、孢子、后期 ----------
+  status("露珠、孢子与后期", 82); await yieldUI();
+  const dewSys = makeDew(dew, light.sky, cfg.dew.nearHQ);
+  let spores = null;
+  if (STAGE >= 5) {
+    scene.add(dewSys.near, dewSys.far);
+    if (fullFloat && !params.has("nospores")) {
+      try { spores = new Spores(renderer, cfg, fungi, bank, terrain.heightTexture(256)); scene.add(spores.points); }
+      catch (e) { console.warn(e); spores = null; }
+    }
+  }
+  const post = usePost ? new Post(renderer, scene, camera) : null;
+  if (post) { dewSys.material.uniforms.tOpaque.value = post.rtOpaque.texture; dewSys.material.uniforms.uHasOpaque.value = 1; }
+  else camera.layers.enableAll();                               // 直接上屏：露珠和孢子跟主场景一起画
+  if (post && STAGE < 6) { post.p.dofOn = false; post.p.bloomOn = false; post.p.taa = false; post.p.fxaa = true; post.p.grain = 0; post.p.vig = 0; post.p.ca = 0; }
+  let focusDist = 2.8, manualFocus = null;
+
   // ---------- 相机与交互 ----------
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true; controls.dampingFactor = 0.08;
@@ -255,7 +278,12 @@ async function boot() {
   function applyTier(name, { manual = false } = {}) {
     tierName = name; tier = { ...TIERS[name] };
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, tier.dpr));
-    resize(); updateSmall(true);
+    if (post) {
+      post.p.volSteps = tier.vol; post.p.dofN = tier.dof;
+      if (STAGE >= 6) post.p.bloomOn = tier.bloom;
+    }
+    if (spores) spores.setDrawCount(cfg.spores[tier.spores] ** 2);
+    resize(); updateSmall(true); dewSys.update(camera.position, tier.dewHQ, true);
     if (manual) watchdog.enabled = false;
   }
   const watchdog = new Watchdog(fps => {
@@ -268,6 +296,10 @@ async function boot() {
     camera.fov = clamp(cfg.camera.fov / Math.pow(Math.min(1, camera.aspect), 0.42), cfg.camera.fov, 68);   // 竖屏放宽纵向视角
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth, innerHeight);
+    const dpr = renderer.getPixelRatio();
+    if (post) { post.setSize(innerWidth, innerHeight, dpr); dewSys.material.uniforms.uRes.value.copy(post.size); }
+    else dewSys.material.uniforms.uRes.value.set(innerWidth * dpr, innerHeight * dpr);
+    if (spores) { spores.points.material.uniforms.uViewH.value = innerHeight * dpr; spores.points.material.uniforms.uPx.value = dpr; }
   }
   addEventListener("resize", resize);
 
@@ -310,9 +342,17 @@ async function boot() {
     light.backdrop.position.copy(camera.position);
     if ((lodTimer += realDt) > 0.15) { lodTimer = 0; updateFungusLOD(); }
     updateSmall();
+    dewSys.update(camera.position, tier.dewHQ);
+    if (spores && dt > 0) spores.update(dt, gt); else if (spores && !spores.points.material.uniforms.tPos.value) spores.update(1 / 60, gt);
 
     renderer.info.reset();
-    renderer.render(scene, camera);
+    if (post) {
+      // 自动对焦：跟随旋转中心；点按对焦时锁定到点中的距离（平滑过渡，像镜头在找焦）
+      const want = manualFocus ?? camera.position.distanceTo(controls.target);
+      focusDist += (want - focusDist) * Math.min(1, realDt * 4);
+      Object.assign(post.p, { focus: focusDist, exposure: light.state.exposure, vol: light.state.vol });
+      post.render(simT);
+    } else renderer.render(scene, camera);
 
     watchdog.tick(realDt);
     statT += realDt; statFrames++;
@@ -332,6 +372,18 @@ async function boot() {
     setTime: t => { simT = t; }, pause: p => { paused = p; },
     regrow: (at = 0) => { growStart = simT - at; },
     setTOD: t => { timeOfDay = t; light.setTime(t); },
+    get post() { return post; }, get spores() { return spores; }, dewSys,
+    focus: d => { manualFocus = d; focusDist = d ?? focusDist; },
+    // 逐项开关各通道：排查过曝、发灰、噪点
+    toggle(name, on) {
+      if (post && ["volOn", "dofOn", "bloomOn", "taa", "fxaa"].includes(name)) { post.p[name] = on ?? !post.p[name]; post.resetHistory(); return post.p[name]; }
+      if (name === "trans") { shared.uTransK.value = (on ?? shared.uTransK.value === 0) ? 1 : 0; return shared.uTransK.value; }
+      if (name === "fog") { shared.uFogDensity.value = (on ?? shared.uFogDensity.value === 0) ? light.state.fog : 0; return shared.uFogDensity.value; }
+      if (name === "post") { /* 关后期对照：只留色调映射 */ for (const k of ["volOn", "dofOn", "bloomOn"]) post.p[k] = !!on; post.p.grain = on ? 0.03 : 0; post.p.vig = on ? 0.28 : 0; post.p.ca = on ? 0.0018 : 0; return on; }
+      const obj = { spores: spores?.points, dew: dewSys.near, extras }[name];
+      if (obj) { obj.visible = on ?? !obj.visible; if (name === "dew") dewSys.far.visible = obj.visible; return obj.visible; }
+      return "未知通道";
+    },
     mainPass() { const au = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false; renderer.info.reset(); renderer.render(scene, camera); const r = { triangles: renderer.info.render.triangles, calls: renderer.info.render.calls }; renderer.shadowMap.autoUpdate = au; return r; },
     stats() {
       const i = renderer.info.render, lod = { near: 0, mid: 0, far: 0 };

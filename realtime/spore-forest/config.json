@@ -28,7 +28,7 @@
   ],
   "fungi": { "minGap": 0.05, "tiltMax": 18, "slopeMax": 35, "lodScreen": [0.11, 0.028], "lodHysteresis": 0.15 },
   "rocks": { "count": 700, "hero": [-0.02, 2.55] },
-  "moss": { "high": 4200, "mid": 2600, "low": 1200, "radius": 6 },
+  "moss": { "high": 3300, "mid": 2200, "low": 1100, "radius": 6 },
   "sporophytes": { "high": 520, "mid": 300, "low": 140 },
   "leaves": { "count": 260 },
   "grass": { "count": 26 },
@@ -38,12 +38,12 @@
   "flow": { "base": [0.07, 0, -0.035], "vortex": 0.06, "noise": 0.05, "maxSpeed": 0.3, "tau": 0.7, "settle": 0.012 },
   "growth": { "mycelium": [0, 7], "birth": [1.5, 9], "duration": [8, 16], "capOpen": [0.35, 0.95] },
   "light": {
-    "sunAzimuth": 44, "note": "光线时段 0 晨光 / 0.33 正午 / 0.66 黄昏 / 1 夜光",
+    "sunAzimuth": 28, "note": "光线时段 0 晨光 / 0.33 正午 / 0.66 黄昏 / 1 夜光",
     "presets": [
-      { "name": "晨光", "elev": 24, "kelvin": 4200, "sun": 3.2, "fill": 0.34, "fillKelvin": 7600, "fog": 0.032, "vol": 1.0, "night": 0, "exposure": 1.0 },
-      { "name": "正午", "elev": 58, "kelvin": 5600, "sun": 3.8, "fill": 0.48, "fillKelvin": 7000, "fog": 0.022, "vol": 0.55, "night": 0, "exposure": 0.92 },
-      { "name": "黄昏", "elev": 9, "kelvin": 3100, "sun": 2.5, "fill": 0.26, "fillKelvin": 8500, "fog": 0.05, "vol": 1.15, "night": 0, "exposure": 1.08 },
-      { "name": "夜光", "elev": 38, "kelvin": 9000, "sun": 0.42, "fill": 0.07, "fillKelvin": 11000, "fog": 0.03, "vol": 0.5, "night": 1, "exposure": 1.9 }
+      { "name": "晨光", "elev": 24, "kelvin": 4200, "sun": 3.2, "fill": 0.34, "fillKelvin": 7600, "fog": 0.02, "vol": 1.6, "night": 0, "exposure": 1.0 },
+      { "name": "正午", "elev": 58, "kelvin": 5600, "sun": 3.8, "fill": 0.48, "fillKelvin": 7000, "fog": 0.014, "vol": 0.55, "night": 0, "exposure": 0.92 },
+      { "name": "黄昏", "elev": 9, "kelvin": 3100, "sun": 2.5, "fill": 0.26, "fillKelvin": 8500, "fog": 0.03, "vol": 1.15, "night": 0, "exposure": 1.08 },
+      { "name": "夜光", "elev": 38, "kelvin": 9000, "sun": 0.42, "fill": 0.07, "fillKelvin": 11000, "fog": 0.02, "vol": 0.5, "night": 1, "exposure": 1.9 }
     ]
   }
 }

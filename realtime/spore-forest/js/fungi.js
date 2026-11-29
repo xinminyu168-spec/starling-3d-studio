@@ -52,7 +52,7 @@ export const SPECIES = {
     name: "层孔菌", latin: "Trametes 型", R: 0.2, H: 0, stem: null, arc: 0.62,
     outer: [[0.02, 0.15], [0.35, 0.145], [0.7, 0.1], [0.93, 0.035], [1.0, -0.01]],
     under: [[0.96, -0.04], [0.6, -0.06], [0.2, -0.07], [0.02, -0.06]],
-    gills: { type: "pore" }, opens: false, wob: 0.08, thin: 0.25, tiers: 3,
+    gills: { type: "pore" }, opens: false, wob: 0.08, thin: 0.25, tiers: 2,
   },
 };
 export const SPECIES_KEYS = Object.keys(SPECIES);
@@ -159,7 +159,7 @@ function buildCap(B, sp, R, tipPos, qCap, seed, { seg, prof }, arc = 1) {
   // 连接点：下表面最后一个点要落在菌柄顶端（菌盖原点 = 连接点）
   const attachY = under.length ? under[under.length - 1][1] : -(sp.base || 0);
   const wobble = periodicNoise(seed, 4), droopN = periodicNoise(seed + 7, 3);
-  const base = B.pos.length / 3, cols = seg;
+  const base = B.pos.length / 3, cols = Math.max(6, Math.round(seg * arc));   // 半圈的层孔菌只需要一半的环向分段
   const thMin = -Math.PI * arc, thMax = Math.PI * arc;
   for (let i = 0; i < profile.length; i++) {
     const [r0, y0, part] = profile[i];

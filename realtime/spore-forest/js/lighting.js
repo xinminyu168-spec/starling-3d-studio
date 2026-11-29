@@ -15,9 +15,9 @@ export function kelvinToRGB(K) {
 
 // 各时段的林间环境色（线性值）：林冠顶、地平线、地面
 const SKY = [
-  { top: [0.05, 0.08, 0.055], hor: [0.2, 0.2, 0.13], gnd: [0.045, 0.035, 0.022], bokeh: 1.0 },
-  { top: [0.1, 0.15, 0.1], hor: [0.3, 0.33, 0.24], gnd: [0.07, 0.06, 0.04], bokeh: 0.7 },
-  { top: [0.04, 0.035, 0.05], hor: [0.3, 0.16, 0.08], gnd: [0.04, 0.025, 0.016], bokeh: 1.1 },
+  { top: [0.03, 0.05, 0.035], hor: [0.1, 0.11, 0.07], gnd: [0.03, 0.025, 0.016], bokeh: 1.0 },
+  { top: [0.07, 0.1, 0.07], hor: [0.18, 0.2, 0.14], gnd: [0.05, 0.045, 0.03], bokeh: 0.7 },
+  { top: [0.03, 0.025, 0.035], hor: [0.16, 0.085, 0.045], gnd: [0.03, 0.02, 0.012], bokeh: 1.1 },
   { top: [0.003, 0.006, 0.013], hor: [0.014, 0.026, 0.045], gnd: [0.004, 0.005, 0.007], bokeh: 0.35 },
 ];
 
@@ -32,11 +32,11 @@ vec3 forestEnv(vec3 d, vec3 sunDir, vec3 sunCol){
   c += sunCol * (pow(s, 5.) * .35 + pow(s, 48.) * 1.6);
   vec2 sp = vec2(atan(d.z, d.x), asin(clamp(d.y, -1., 1.))) * 6.;        // 等角度网格：光斑是圆的
   vec2 id = floor(sp), f = fract(sp) - .5;
-  float h = hash12(id), rr = mix(.12, .38, hash12(id + 7.1));
+  float h = hash12(id), rr = mix(.08, .22, hash12(id + 7.1));
   float blob = (1. - smoothstep(rr * .55, rr * .75, length(f + (vec2(hash12(id + 3.3), hash12(id + 5.7)) - .5) * .4))) * step(.7, h);
   float band = smoothstep(.04, .2, d.y) * (1. - smoothstep(.35, .6, d.y));
   vec3 bc = mix(vec3(.55, .75, .3), vec3(1., .82, .5), hash12(id + 1.9)) * (.35 + .9 * pow(s, 2.));
-  c += bc * blob * band * uBokeh * .45;
+  c += bc * blob * band * uBokeh * 1.1;
   return c;
 }`;
 
@@ -96,8 +96,11 @@ export class Lighting {
     this.sky.uBokeh.value = lerp(A.bokeh, B.bokeh, k);
     // 雾色 = 地平线环境色；朝太阳方向的雾 = 主光色
     shared.uFogColor.value.copy(sky[1]).multiplyScalar(0.85);
-    shared.uFogSun.value.copy(col).multiplyScalar(lerp(0.55, 0.12, s.night) * (0.6 + 0.4 * s.sun / 3.2));
+    shared.uFogSun.value.copy(col).multiplyScalar(lerp(0.28, 0.08, s.night) * (0.6 + 0.4 * s.sun / 3.2));
     this.fillK = s.fill;
+    // 林冠上主光斑的位置：从主菌群沿太阳方向投到林冠高度，主角永远站在一道光里
+    const ch = shared.uCanopyH.value, hero = this.cfg.colonies[0].c, L = this.sunDir, kk = (ch - 0.3) / Math.max(L.y, 0.12);
+    shared.uGap.value.set(hero[0] + L.x * kk, hero[1] + L.z * kk, 1.35, 1);
     if (withEnv) this.bakeEnv();
   }
 

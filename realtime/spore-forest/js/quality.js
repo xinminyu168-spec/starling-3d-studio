@@ -1,9 +1,10 @@
 // P21 安卓实时引擎与分级：三档画质 + 帧率看门狗（只自动降档，不自动升档，避免来回抖动）
-// 降档顺序：先减体积光步数和景深采样，再减透明物（孢子、苔藓、露珠），最后降像素比；菌菇结构始终保留。
+// 降档顺序：先减体积光步数和景深采样，再减透明物（孢子、苔藓、露珠），最后才降像素比；菌菇结构始终保留。
+// 有 TAA 跨帧累积，采样数比没有 TAA 时少一半也看不出噪点；像素比只在「流畅」档才降到 1，而且仍然经过 TAA。
 export const TIERS = {
-  high: { label: "高", dpr: 1.5, shadow: 2048, vol: 22, dof: 28, bloom: true, spores: "high", moss: "high", spor: "high", dewHQ: 60, fxaa: true },
-  mid:  { label: "中", dpr: 1.15, shadow: 1536, vol: 14, dof: 18, bloom: true, spores: "mid", moss: "mid", spor: "mid", dewHQ: 30, fxaa: true },
-  low:  { label: "流畅", dpr: 0.85, shadow: 1024, vol: 8, dof: 0, bloom: false, spores: "low", moss: "low", spor: "low", dewHQ: 0, fxaa: false },
+  high: { label: "高", dpr: 1.5, shadow: 2048, vol: 14, dof: 24, bloom: true, spores: "high", moss: "high", spor: "high", dewHQ: 60, fxaa: true },
+  mid:  { label: "中", dpr: 1.25, shadow: 1536, vol: 10, dof: 16, bloom: true, spores: "mid", moss: "mid", spor: "mid", dewHQ: 30, fxaa: true },
+  low:  { label: "流畅", dpr: 1.0, shadow: 1024, vol: 6, dof: 10, bloom: false, spores: "low", moss: "low", spor: "low", dewHQ: 0, fxaa: false },
 };
 export const ORDER = ["high", "mid", "low"];
 

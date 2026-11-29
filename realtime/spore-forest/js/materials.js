@@ -13,6 +13,8 @@ export const shared = {
   uNight: { value: 0 }, uGray: { value: 0 }, uTransK: { value: 1 },
   uDetail: { value: null }, uDetailN: { value: null }, uContact: { value: null }, uContactBounds: { value: new THREE.Vector4(-8, -14, 16, 22) },
   uShadowMap: { value: null }, uShadowMatrix: { value: new THREE.Matrix4() }, uShadowOn: { value: 0 }, uShadowTexel: { value: 1 / 2048 },
+  // 看不见的林冠：阳光只从缝隙漏下来（uGap = 林冠平面上主光斑的中心 xz、半径、强度）
+  uCanopyH: { value: 6 }, uCanopyCover: { value: 0.62 }, uGap: { value: new THREE.Vector4(0, 0, 1, 1) }, uCanopyOn: { value: 1 },
 };
 
 // ---------------- 程序化细节贴图（开场在 GPU 上烘一次） ----------------
@@ -57,6 +59,19 @@ export function bakeDetailTextures(renderer, size = 1024) {
 
 // ---------------- 共享 GLSL ----------------
 export const GLSL_SHADOW = /* glsl */`
+uniform float uCanopyH, uCanopyCover, uCanopyOn; uniform vec4 uGap;
+float cHash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float cNoise(vec2 x){ vec2 i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
+  return mix(mix(cHash(i), cHash(i+vec2(1,0)), f.x), mix(cHash(i+vec2(0,1)), cHash(i+vec2(1,1)), f.x), f.y); }
+// 林冠缝隙：把点沿太阳方向投到高处的林冠平面上，看那里是叶子还是缝隙 → 地面上的斑驳光斑、空气里的光柱
+float canopyGap(vec3 p, vec3 L){
+  if (uCanopyOn < .5) return 1.;
+  vec2 q = p.xz + L.xz / max(L.y, .12) * (uCanopyH - p.y);
+  float n = cNoise(q * .55) * .6 + cNoise(q * 1.6 + 7.) * .28 + cNoise(q * 4.3 + 3.) * .12;
+  float open = smoothstep(uCanopyCover, uCanopyCover + .07, n);
+  float hero = (1. - smoothstep(uGap.z * .55, uGap.z, length(q - uGap.xy))) * uGap.w;   // 主菌群正上方留一个大缝
+  return max(open, hero) * .94 + .06;
+}
 uniform sampler2D uShadowMap; uniform mat4 uShadowMatrix; uniform float uShadowOn, uShadowTexel;
 // 直接读太阳的阴影贴图：透光、体积光、孢子都用它判断「这里有没有被太阳照到」
 float sunShadow(vec3 wp){
@@ -100,7 +115,7 @@ vec3 aerial(vec3 col, vec3 wp){
 // 阴影从「表面往太阳方向挪一点」的位置查：光能穿过自己这层薄菌肉，但会被别的菌盖挡住。
 vec3 translucency(vec3 N, vec3 wp, float thin, float reach){
   vec3 V = normalize(cameraPosition - wp), L = uSunDir;
-  float vis = sunShadow(wp + L * reach);
+  float vis = sunShadow(wp + L * reach) * canopyGap(wp, L);
   float back = pow(clamp(dot(V, -normalize(L + N * .3)), 0., 1.), 3.);
   float wrap = clamp(dot(-N, L) * .6 + .4, 0., 1.);
   return uSunColor * vis * (back * 1.7 + .18) * wrap * thin * uTransK * (1. - uGray);
@@ -133,7 +148,7 @@ function inject(mat, { vertexDecl = "", beginVertex = "", vertexMain = "", fragD
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${rough}`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${normal}`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${emissive}`)
-      .replace("#include <aomap_fragment>", `#include <aomap_fragment>\n${ao}`)
+      .replace("#include <aomap_fragment>", `#include <aomap_fragment>\n{ float cg = canopyGap(vWPos, uSunDir); reflectedLight.directDiffuse *= cg; reflectedLight.directSpecular *= cg; }\n${ao}`)
       .replace("#include <opaque_fragment>", "outgoingLight = aerial(outgoingLight, vWPos);\n#include <opaque_fragment>")
       .replace("#include <fog_fragment>", "");
   };
@@ -179,7 +194,7 @@ const GROWTH_BEGIN = /* glsl */`
 
 // 物种外观（sRGB 色值，着色器里转线性）
 const LOOK = {
-  amber:      { capA: [0.3, 0.16, 0.07], capB: [0.8, 0.56, 0.3], under: [0.88, 0.78, 0.62], stemA: [0.45, 0.3, 0.18], stemB: [0.86, 0.74, 0.56], rough: [0.34, 0.42, 0.5], trans: [1.0, 0.52, 0.16], tk: 1.25 },
+  amber:      { capA: [0.3, 0.16, 0.07], capB: [0.8, 0.56, 0.3], under: [0.88, 0.78, 0.62], stemA: [0.45, 0.3, 0.18], stemB: [0.86, 0.74, 0.56], rough: [0.34, 0.42, 0.5], trans: [1.0, 0.66, 0.3], tk: 1.0 },
   glow:       { capA: [0.6, 0.6, 0.48], capB: [0.86, 0.86, 0.74], under: [0.88, 0.9, 0.8], stemA: [0.6, 0.6, 0.5], stemB: [0.86, 0.86, 0.76], rough: [0.36, 0.42, 0.5], trans: [0.85, 0.95, 0.7], tk: 1.0 },
   parasol:    { capA: [0.42, 0.29, 0.19], capB: [0.9, 0.85, 0.74], under: [0.95, 0.93, 0.87], stemA: [0.5, 0.38, 0.27], stemB: [0.88, 0.82, 0.72], rough: [0.46, 0.5, 0.56], trans: [1.0, 0.85, 0.6], tk: 0.55 },
   bolete:     { capA: [0.32, 0.17, 0.08], capB: [0.55, 0.33, 0.16], under: [0.78, 0.7, 0.32], stemA: [0.7, 0.6, 0.45], stemB: [0.86, 0.78, 0.6], rough: [0.55, 0.62, 0.6], trans: [0.9, 0.5, 0.25], tk: 0.25 },
@@ -277,7 +292,7 @@ export function mushroomMaterial(key) {
       ${TO_VIEW}`,
     emissive: /* glsl */`
       // P12：背光时薄处透亮
-      totalEmissiveRadiance += translucency(normalize(vWNorm), vWPos, gThin, .08) * srgb(uTransC) * uTk * diffuseColor.rgb * 1.4;
+      totalEmissiveRadiance += translucency(normalize(vWNorm), vWPos, gThin, .08) * srgb(uTransC) * uTk * diffuseColor.rgb * 3.2;
       // 夜光：只有夜光小菇，菌褶最亮，缓慢呼吸（克制：不是霓虹）
       float breathe = .65 + .35 * sin(uTime * .7 + vI.x * 6.2832);
       totalEmissiveRadiance += uGlows * uNight * vec3(.32, 1., .55) * breathe * (vPart > 1.5 ? 1.6 : vPart > .5 ? .55 * (.4 + .6 * u) : .12) * smoothstep(.6, 1., vG) * 1.6;`,
