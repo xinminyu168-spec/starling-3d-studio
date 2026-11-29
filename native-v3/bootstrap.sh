@@ -1810,92 +1810,150 @@ class MainActivity : Activity() {
   }.start()
  }
  private fun showModelLibrary(){
-  if(modelBusy()){showBusyModelNotice();return}
-  val models=ModelFiles.list(this)
-  val names=models.map(::localModelName)
-  val counts=names.groupingBy{it}.eachCount()
-  val original=StudioAssets.originalMode(this,preferredOriginalMode())
-  val originalLabel=when(original){"mobile"->"原模型 · 轻量";"full"->"原模型 · 高精度";else->"原模型 · 恢复素材"}
-  val labels=(listOf(originalLabel)+models.mapIndexed{i,file->
-   val name=names[i]
-   val tag=if(counts.getValue(name)>1)" · "+file.name.take(8) else ""
-   name+tag+" · "+String.format(java.util.Locale.ROOT,"%.1f MB",file.length()/1000000.0)
-  }).toTypedArray()
-  val current=if(selected=="imported"){
-   models.indexOfFirst{it==loadedModelFile}.let{if(it<0)-1 else it+1}
-  }else if(candidateMode==0&&loadedModelFile!=null)0 else -1
-  android.app.AlertDialog.Builder(this).setTitle("模型库").setSingleChoiceItems(labels,current){dialog,index->
-   dialog.dismiss()
-   if(modelBusy()){showBusyModelNotice();return@setSingleChoiceItems}
-   if(index==0)switchToOriginal(preferredOriginalMode())else openLibraryModel(models[index-1])
-  }.setNegativeButton("关闭",null)
-   .setNeutralButton("管理素材"){_,_->showManageModelLibrary()}
-   .setPositiveButton("上传素材"){_,_->beginModelImport()}.show()
- }
- private fun showManageModelLibrary(){
   if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
-  val models=ModelFiles.list(this)
-  if(models.isEmpty()){
-   android.app.AlertDialog.Builder(this).setTitle("管理素材").setMessage("还没有导入素材。原模型不在可删除的素材列表中。")
-    .setNegativeButton("返回"){_,_->showModelLibrary()}
-    .setPositiveButton("上传素材"){_,_->beginModelImport()}.show()
-   return
+  val ctx=this
+  fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+  val panel=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
+  val hint=TextView(ctx).apply{textSize=13f;setPadding(0,0,0,dp(8))}
+  panel.addView(hint)
+  val top=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL}
+  val library=Button(ctx).apply{text="素材库";isAllCaps=false}
+  val trash=Button(ctx).apply{text="回收站";isAllCaps=false}
+  top.addView(library,LinearLayout.LayoutParams(0,dp(48),1f))
+  top.addView(trash,LinearLayout.LayoutParams(0,dp(48),1f))
+  panel.addView(top)
+  val scroll=ScrollView(ctx).apply{isFillViewport=false}
+  val rows=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
+  scroll.addView(rows)
+  panel.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+  val notice=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL;visibility=View.GONE}
+  val noticeText=TextView(ctx).apply{textSize=13f;gravity=Gravity.CENTER_VERTICAL}
+  val undo=Button(ctx).apply{text="撤销";isAllCaps=false;minWidth=0}
+  notice.addView(noticeText,LinearLayout.LayoutParams(0,dp(48),1f));notice.addView(undo)
+  panel.addView(notice)
+  val dialog=android.app.AlertDialog.Builder(ctx).setTitle("模型库").setView(panel)
+   .setNegativeButton("关闭",null).setPositiveButton("导入素材",null).create()
+  var inTrash=false
+  var editing:String?=null
+  var undoId:String?=null
+  fun busy():Boolean{
+   if(modelBusy()||artCheckBusy){showBusyModelNotice();return true}
+   return false
   }
-  val rows=models.map{f->localModelName(f)+" · "+f.name.take(8)+(if(f==loadedModelFile)" · 使用中" else "")}.toTypedArray()
-  android.app.AlertDialog.Builder(this).setTitle("选择要管理的素材").setItems(rows){_,index->showModelActions(models[index])}
-   .setNegativeButton("返回"){_,_->showModelLibrary()}.show()
- }
- private fun showModelActions(file:File){
-  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
-  if(ModelFiles.find(this,file.name)==null){showManageModelLibrary();return}
-  android.app.AlertDialog.Builder(this).setTitle(localModelName(file)).setItems(arrayOf("打开素材","重命名","删除素材")){_,index->
-   when(index){0->openLibraryModel(file);1->showRenameModel(file);2->confirmDeleteModel(file)}
-  }.setNegativeButton("返回"){_,_->showManageModelLibrary()}.show()
- }
- private fun showRenameModel(file:File){
-  val input=android.widget.EditText(this).apply{
-   setSingleLine(true);setText(localModelName(file).removeSuffix(".glb"));selectAll()
-   filters=arrayOf(android.text.InputFilter.LengthFilter(90))
-   inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+  fun report(message:String){status.text=message;Toast.makeText(ctx,message,Toast.LENGTH_SHORT).show()}
+  fun restore(id:String){
+   if(busy())return
+   runCatching{ModelFiles.restoreTrashed(ctx,id)}.fold(
+    onSuccess={undoId=null;notice.visibility=View.GONE;report("素材已恢复")},
+    onFailure={report(it.message?:"恢复失败")})
   }
-  val wrap=android.widget.FrameLayout(this).apply{
-   val p=(20*resources.displayMetrics.density).toInt();setPadding(p,p,p,0);addView(input)
-  }
-  val dialog=android.app.AlertDialog.Builder(this).setTitle("素材名称").setView(wrap)
-   .setNegativeButton("取消"){_,_->showModelActions(file)}.setPositiveButton("保存",null).create()
-  dialog.setOnShowListener{
-   dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-    if(modelBusy()||artCheckBusy){showBusyModelNotice();return@setOnClickListener}
-    val result=runCatching{ModelFiles.rename(this,file.name,input.text.toString())}
-    result.fold(onSuccess={name->
-     if(file==loadedModelFile)syncLoadedModel()
-     status.text="素材已重命名："+name
-     Toast.makeText(this,status.text,Toast.LENGTH_SHORT).show()
-     dialog.dismiss();showManageModelLibrary()
-    },onFailure={input.error=it.message?:"无法保存名称"})
+  fun refresh(){
+   rows.removeAllViews()
+   library.isEnabled=inTrash;trash.isEnabled=!inTrash
+   hint.text=if(inTrash)"删除的素材保存在这里，可随时恢复。不会释放磁盘空间。" else "轻点打开 · 长按或点击 ⋮ 管理素材"
+   val models=if(inTrash)ModelFiles.trashed(ctx) else ModelFiles.list(ctx)
+   if(!inTrash){
+    val original=StudioAssets.originalMode(ctx,preferredOriginalMode())
+    val label=when(original){"mobile"->"原模型 · 轻量";"full"->"原模型 · 高精度";else->"原模型 · 恢复素材"}
+    rows.addView(Button(ctx).apply{
+     text=label;isAllCaps=false;gravity=Gravity.CENTER_VERTICAL or Gravity.START
+     setOnClickListener{if(!busy()){dialog.dismiss();switchToOriginal(preferredOriginalMode())}}
+    },LinearLayout.LayoutParams(-1,dp(52)))
+   }
+   if(models.isEmpty())rows.addView(TextView(ctx).apply{
+    text=if(inTrash)"回收站为空" else "还没有导入素材";setPadding(0,dp(24),0,dp(24));gravity=Gravity.CENTER
+   })
+   val counts=models.map(::localModelName).groupingBy{it}.eachCount()
+   for(file in models){
+    val id=file.name
+    val card=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(56)}
+    val title=localModelName(file)
+    if(editing==id&&!inTrash){
+     val input=EditText(ctx).apply{
+      setSingleLine(true);setText(title.removeSuffix(".glb"));selectAll()
+      filters=arrayOf(android.text.InputFilter.LengthFilter(90))
+      inputType=android.text.InputType.TYPE_CLASS_TEXT
+     }
+     card.addView(input,LinearLayout.LayoutParams(0,-2,1f))
+     val save=Button(ctx).apply{text="保存";isAllCaps=false;minWidth=0}
+     val cancel=Button(ctx).apply{text="取消";isAllCaps=false;minWidth=0}
+     card.addView(save);card.addView(cancel)
+     fun commitName(){
+      if(busy())return
+      runCatching{ModelFiles.rename(ctx,id,input.text.toString())}.fold(onSuccess={name->
+       if(file==loadedModelFile)syncLoadedModel()
+       editing=null
+       (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(input.windowToken,0)
+       report("素材已重命名："+name);refresh()
+      },onFailure={input.error=it.message?:"无法保存名称"})
+     }
+     save.setOnClickListener{commitName()}
+     input.setOnEditorActionListener{_,action,_->if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){commitName();true}else false}
+     input.imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+     cancel.setOnClickListener{
+      (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(input.windowToken,0)
+      editing=null;refresh()
+     }
+     rows.addView(card,LinearLayout.LayoutParams(-1,-2))
+     input.requestFocus()
+     input.post{if(input.isAttachedToWindow)(getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)}
+     continue
+    }
+    val tag=if((counts[title]?:0)>1)" · "+id.take(8) else ""
+    val active=file==loadedModelFile||file==importedFile
+    val label=TextView(ctx).apply{
+     text=title+tag+"\n"+String.format(java.util.Locale.ROOT,"%.1f MB",file.length()/1000000.0)+(if(active)" · 使用中" else "")
+     textSize=15f;maxLines=3;ellipsize=android.text.TextUtils.TruncateAt.END
+     gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(8),dp(8),dp(8))
+    }
+    card.addView(label,LinearLayout.LayoutParams(0,-2,1f))
+    val more=Button(ctx).apply{
+     text=if(inTrash)"恢复" else "⋮";isAllCaps=false;textSize=if(inTrash)13f else 22f
+     minWidth=0;minimumWidth=0;contentDescription=if(inTrash)"恢复 "+title else "管理 "+title
+    }
+    card.addView(more,LinearLayout.LayoutParams(dp(if(inTrash)72 else 48),dp(48)))
+    if(inTrash){
+     more.setOnClickListener{restore(id);refresh()}
+    }else{
+     fun actions(){
+      if(busy())return
+      PopupMenu(ctx,more).apply{
+       menu.add(0,1,0,"重命名")
+       menu.add(0,2,1,"移入回收站").isEnabled=!active
+       setOnMenuItemClickListener{item->
+        if(busy())return@setOnMenuItemClickListener true
+        when(item.itemId){
+         1->{editing=id;refresh()}
+         2->{
+          if(file==loadedModelFile||file==importedFile)report("请先切换到其他素材")
+          else runCatching{ModelFiles.trash(ctx,id)}.fold(onSuccess={
+           undoId=id;noticeText.text="已移入回收站";notice.visibility=View.VISIBLE;editing=null;refresh()
+          },onFailure={report(it.message?:"删除失败")})
+         }
+        };true
+       }
+       show()
+      }
+     }
+     label.setOnClickListener{if(!busy()){dialog.dismiss();openLibraryModel(file)}}
+     label.setOnLongClickListener{actions();true}
+     card.setOnLongClickListener{actions();true}
+     more.setOnClickListener{actions()}
+    }
+    rows.addView(card,LinearLayout.LayoutParams(-1,-2))
+    rows.addView(View(ctx).apply{setBackgroundColor(Color.argb(35,255,255,255))},LinearLayout.LayoutParams(-1,dp(1)))
    }
   }
+  library.setOnClickListener{editing=null;inTrash=false;refresh()}
+  trash.setOnClickListener{editing=null;inTrash=true;refresh()}
+  undo.setOnClickListener{undoId?.let{restore(it)};refresh()}
+  dialog.setOnShowListener{
+   dialog.window?.setLayout(-1,(resources.displayMetrics.heightPixels*.78f).toInt())
+   dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+   dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{if(!busy()){dialog.dismiss();beginModelImport()}}
+   refresh()
+  }
   dialog.show()
- }
- private fun confirmDeleteModel(file:File){
-  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
-  if(file==loadedModelFile||file==importedFile){
-   android.app.AlertDialog.Builder(this).setTitle("素材正在使用").setMessage("请先打开原模型或其他素材，再删除当前素材。")
-    .setPositiveButton("确定"){_,_->showModelLibrary()}.show();return
-  }
-  if(ModelFiles.hasDerived(this,file.name)){
-   android.app.AlertDialog.Builder(this).setTitle("原素材受到保护").setMessage("此素材还有关联精修版本。请先删除关联的精修副本，避免破坏恢复与升级关系。")
-    .setPositiveButton("确定"){_,_->showManageModelLibrary()}.show();return
-  }
-  android.app.AlertDialog.Builder(this).setTitle("删除素材？")
-   .setMessage(localModelName(file)+"\n删除后将释放该本地模型占用的空间，并移除它的工程设置。手机中的原始导入文件不会被删除。此操作不可撤销。")
-   .setNegativeButton("取消"){_,_->showModelActions(file)}
-   .setPositiveButton("确认删除"){_,_->
-    if(modelBusy()||artCheckBusy||file==loadedModelFile||file==importedFile){showBusyModelNotice();return@setPositiveButton}
-    val result=runCatching{ModelFiles.remove(this,file.name)}
-    status.text=if(result.isSuccess)"素材已删除" else "删除失败："+(result.exceptionOrNull()?.message?:"未知错误")
-    Toast.makeText(this,status.text,Toast.LENGTH_LONG).show();showManageModelLibrary()
-   }.show()
  }
  private fun announceModelSaved(name:String){
   val message="已导入并保存到模型库："+name
@@ -3438,6 +3496,29 @@ object ModelFiles {
   if(!storedName.matches(name))return null
   return File(dir(c),name).takeIf{it.isFile}
  }
+ private fun trashDir(c:Context)=File(c.filesDir,"user-models-trash")
+ fun trashed(c:Context):List<File> = (trashDir(c).listFiles()?:emptyArray<File>())
+  .filter{it.isFile&&storedName.matches(it.name)}.sortedByDescending{it.lastModified()}
+ @Synchronized fun trash(c:Context,id:String){
+  val f=find(c,id)?:error("素材不存在")
+  val projects=c.getSharedPreferences("studio_model_projects",0)
+  require((list(c)+trashed(c)).none{it.name!=id&&projects.getString("art-parent-"+it.name,null)==id}){"请先处理关联精修副本"}
+  val d=trashDir(c);require(d.isDirectory||d.mkdirs()){"无法创建回收站"}
+  val target=File(d,id);require(!target.exists()){"回收站已有同名素材"}
+  android.system.Os.rename(f.absolutePath,target.absolutePath)
+  // Preserve all model metadata and project settings for recovery.
+ }
+ @Synchronized fun restoreTrashed(c:Context,id:String):File{
+  require(storedName.matches(id)){"素材标识无效"}
+  val f=File(trashDir(c),id);require(f.isFile){"回收站素材不存在"}
+  val projects=c.getSharedPreferences("studio_model_projects",0)
+  val parent=projects.getString("art-parent-"+id,null)
+  require(parent==null||find(c,parent)!=null){"请先恢复原素材"}
+  val d=dir(c);require(d.isDirectory||d.mkdirs()){"无法创建本地模型库"}
+  val dst=File(d,id);require(!dst.exists()){"素材已存在于模型库"}
+  android.system.Os.rename(f.absolutePath,dst.absolutePath)
+  return dst
+ }
  @Synchronized fun rename(c:Context,id:String,label:String):String{
   require(find(c,id)!=null){"素材不存在"}
   val clean=label.trim().removeSuffix(".glb").trim()
@@ -3557,6 +3638,10 @@ object ModelFiles {
    verify(temp)
    val hash=hex(md.digest())
    val stored=File(storage,hash+".glb")
+   val recycled=File(trashDir(c),stored.name)
+   if(!stored.exists()&&recycled.isFile&&runCatching{digest(recycled)}.getOrNull()==hash){
+    android.system.Os.rename(recycled.absolutePath,stored.absolutePath)
+   }
    // A validated copy may repair a damaged file at the same content address.
    if(stored.length()!=total||runCatching{digest(stored)}.getOrNull()!=hash){
     android.system.Os.rename(temp.absolutePath,stored.absolutePath)
