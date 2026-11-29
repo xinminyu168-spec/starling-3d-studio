@@ -240,6 +240,24 @@ class ModelLibraryTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 loaded(scenario, secondFile)
+                // Immersive mode hides controls without replacing the renderer or loaded model.
+                device.wait(Until.findObject(By.text("全屏预览")),10_000)!!.click()
+                scenario.onActivity {
+                    assertEquals(true,value(it,"previewMode"))
+                    assertEquals(View.GONE,(value(it,"standaloneBar") as View).visibility)
+                    assertEquals(secondFile,value(it,"loadedModelFile"))
+                }
+                device.wait(Until.findObject(By.desc("退出全屏预览")),10_000)!!.click()
+                scenario.onActivity {
+                    assertEquals(false,value(it,"previewMode"))
+                    assertEquals(View.VISIBLE,(value(it,"standaloneBar") as View).visibility)
+                }
+                device.wait(Until.findObject(By.text("全屏预览")),10_000)!!.click()
+                device.pressBack()
+                scenario.onActivity {
+                    assertEquals(false,value(it,"previewMode"))
+                    assertEquals(secondFile,value(it,"loadedModelFile"))
+                }
                 // Background network polling must never block opening the local library.
                 scenario.onActivity { field(it,"artCheckBusy").setBoolean(it,true) }
                 try {
