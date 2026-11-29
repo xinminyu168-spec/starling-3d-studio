@@ -291,11 +291,13 @@ class ModelLibraryTest {
                 device.wait(Until.findObject(By.text("保存")),10_000)!!.click()
                 val newName="Renamed-"+tag+".glb"
                 modelRow(newName)!!.longClick()
-                val blocked=device.wait(Until.findObject(By.text("移入回收站")),10_000)
-                assertNotNull(blocked)
-                assertFalse(blocked!!.isEnabled)
-                assertTrue(firstFile.exists())
-                device.pressBack()
+                val blocked=device.wait(Until.findObject(By.text("使用中 · 不可删除")),10_000)
+                assertNotNull("Active model protection action missing",blocked)
+                blocked!!.click()
+                assertTrue("Active model must stay in library",firstFile.exists())
+                assertFalse(ModelFiles.trashed(context).any{it.name==firstFile.name})
+                assertArrayEquals(first,firstFile.readBytes())
+                scenario.onActivity { assertEquals(firstFile,value(it,"loadedModelFile")) }
                 modelRow("原模型")!!.click()
                 loaded(scenario, originalFile)
                 openLibrary()
