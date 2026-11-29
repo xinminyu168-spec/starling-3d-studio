@@ -33,8 +33,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 98
-  versionName '9.6'
+  versionCode 99
+  versionName '9.7'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -1828,7 +1828,74 @@ class MainActivity : Activity() {
    dialog.dismiss()
    if(modelBusy()){showBusyModelNotice();return@setSingleChoiceItems}
    if(index==0)switchToOriginal(preferredOriginalMode())else openLibraryModel(models[index-1])
-  }.setNegativeButton("关闭",null).show()
+  }.setNegativeButton("关闭",null)
+   .setNeutralButton("管理素材"){_,_->showManageModelLibrary()}
+   .setPositiveButton("上传素材"){_,_->beginModelImport()}.show()
+ }
+ private fun showManageModelLibrary(){
+  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
+  val models=ModelFiles.list(this)
+  if(models.isEmpty()){
+   android.app.AlertDialog.Builder(this).setTitle("管理素材").setMessage("还没有导入素材。原模型不在可删除的素材列表中。")
+    .setNegativeButton("返回"){_,_->showModelLibrary()}
+    .setPositiveButton("上传素材"){_,_->beginModelImport()}.show()
+   return
+  }
+  val rows=models.map{f->localModelName(f)+" · "+f.name.take(8)+(if(f==loadedModelFile)" · 使用中" else "")}.toTypedArray()
+  android.app.AlertDialog.Builder(this).setTitle("选择要管理的素材").setItems(rows){_,index->showModelActions(models[index])}
+   .setNegativeButton("返回"){_,_->showModelLibrary()}.show()
+ }
+ private fun showModelActions(file:File){
+  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
+  if(ModelFiles.find(this,file.name)==null){showManageModelLibrary();return}
+  android.app.AlertDialog.Builder(this).setTitle(localModelName(file)).setItems(arrayOf("打开素材","重命名","删除素材")){_,index->
+   when(index){0->openLibraryModel(file);1->showRenameModel(file);2->confirmDeleteModel(file)}
+  }.setNegativeButton("返回"){_,_->showManageModelLibrary()}.show()
+ }
+ private fun showRenameModel(file:File){
+  val input=android.widget.EditText(this).apply{
+   setSingleLine(true);setText(localModelName(file).removeSuffix(".glb"));selectAll()
+   filters=arrayOf(android.text.InputFilter.LengthFilter(90))
+   inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+  }
+  val wrap=android.widget.FrameLayout(this).apply{
+   val p=(20*resources.displayMetrics.density).toInt();setPadding(p,p,p,0);addView(input)
+  }
+  val dialog=android.app.AlertDialog.Builder(this).setTitle("素材名称").setView(wrap)
+   .setNegativeButton("取消"){_,_->showModelActions(file)}.setPositiveButton("保存",null).create()
+  dialog.setOnShowListener{
+   dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+    if(modelBusy()||artCheckBusy){showBusyModelNotice();return@setOnClickListener}
+    val result=runCatching{ModelFiles.rename(this,file.name,input.text.toString())}
+    result.fold(onSuccess={name->
+     if(file==loadedModelFile)syncLoadedModel()
+     status.text="素材已重命名："+name
+     Toast.makeText(this,status.text,Toast.LENGTH_SHORT).show()
+     dialog.dismiss();showManageModelLibrary()
+    },onFailure={input.error=it.message?:"无法保存名称"})
+   }
+  }
+  dialog.show()
+ }
+ private fun confirmDeleteModel(file:File){
+  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
+  if(file==loadedModelFile||file==importedFile){
+   android.app.AlertDialog.Builder(this).setTitle("素材正在使用").setMessage("请先打开原模型或其他素材，再删除当前素材。")
+    .setPositiveButton("确定"){_,_->showModelLibrary()}.show();return
+  }
+  if(ModelFiles.hasDerived(this,file.name)){
+   android.app.AlertDialog.Builder(this).setTitle("原素材受到保护").setMessage("此素材还有关联精修版本。请先删除关联的精修副本，避免破坏恢复与升级关系。")
+    .setPositiveButton("确定"){_,_->showManageModelLibrary()}.show();return
+  }
+  android.app.AlertDialog.Builder(this).setTitle("删除素材？")
+   .setMessage(localModelName(file)+"\n删除后将释放该本地模型占用的空间，并移除它的工程设置。手机中的原始导入文件不会被删除。此操作不可撤销。")
+   .setNegativeButton("取消"){_,_->showModelActions(file)}
+   .setPositiveButton("确认删除"){_,_->
+    if(modelBusy()||artCheckBusy||file==loadedModelFile||file==importedFile){showBusyModelNotice();return@setPositiveButton}
+    val result=runCatching{ModelFiles.remove(this,file.name)}
+    status.text=if(result.isSuccess)"素材已删除" else "删除失败："+(result.exceptionOrNull()?.message?:"未知错误")
+    Toast.makeText(this,status.text,Toast.LENGTH_LONG).show();showManageModelLibrary()
+   }.show()
  }
  private fun announceModelSaved(name:String){
   val message="已导入并保存到模型库："+name
@@ -2856,9 +2923,11 @@ class MainActivity : Activity() {
     val displayName=runCatching{contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null}}.getOrNull()
     val name=ModelFiles.safeDisplayName(displayName)
     val file=(contentResolver.openInputStream(uri)?:error("无法读取所选文件")).use{ModelFiles.install(this,it)}
-    prefs.edit().putString("model-name-"+file.name,name).commit()
+    // Reimporting an identical GLB must not overwrite a user-chosen display name.
+    val savedName=prefs.getString("model-name-"+file.name,null)?.takeIf{it.isNotBlank()}?:name
+    require(prefs.edit().putString("model-name-"+file.name,savedName).commit()){"素材名称保存失败"}
     android.util.Log.i("StarlingModel","local model verified; bytes="+file.length())
-    file to name
+    file to savedName
    }
    runOnUiThread{
     candidateImporting=false
@@ -3368,6 +3437,31 @@ object ModelFiles {
  fun find(c:Context,name:String):File?{
   if(!storedName.matches(name))return null
   return File(dir(c),name).takeIf{it.isFile}
+ }
+ @Synchronized fun rename(c:Context,id:String,label:String):String{
+  require(find(c,id)!=null){"素材不存在"}
+  val clean=label.trim().removeSuffix(".glb").trim()
+  require(clean.isNotBlank()&&clean.length<=90){"请输入 1–90 个字符的素材名称"}
+  require(clean.any{it.isLetterOrDigit()}){"名称至少包含一个文字或数字"}
+  val name=safeDisplayName(clean)
+  require(c.getSharedPreferences("studio_ui",0).edit().putString("model-name-"+id,name).commit()){"名称保存失败"}
+  return name
+ }
+ fun hasDerived(c:Context,id:String):Boolean{
+  val p=c.getSharedPreferences("studio_model_projects",0)
+  return list(c).any{it.name!=id&&p.getString("art-parent-"+it.name,null)==id}
+ }
+ @Synchronized fun remove(c:Context,id:String){
+  val f=find(c,id)?:error("素材不存在")
+  require(!hasDerived(c,id)){"请先删除关联精修副本"}
+  require(f.delete()){"无法删除本地素材"}
+  val prefs=c.getSharedPreferences("studio_ui",0)
+  val projects=c.getSharedPreferences("studio_model_projects",0)
+  prefs.edit().remove("model-name-"+id).commit()
+  val edit=projects.edit().remove("project-"+id).remove("art-parent-"+id)
+  if(projects.getString("lastModel",null)==id)edit.remove("lastModel")
+  for(key in projects.all.keys)if(key.startsWith("art-applied-"+id+":"))edit.remove(key)
+  edit.commit()
  }
  fun verifyStored(file:File){
   verify(file)
