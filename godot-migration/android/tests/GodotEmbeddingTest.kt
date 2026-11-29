@@ -38,14 +38,30 @@ class GodotEmbeddingTest {
         check(!file.exists())
         file.writeBytes(bytes)
         val output=File(ctx.getExternalFilesDir(null),"godot-evidence").apply{mkdirs()}
+        val projects=ctx.getSharedPreferences("studio_model_projects",0)
+        val previous=projects.getString("lastModel",null)
         try {
             ModelFiles.verifyStored(file)
+            assertTrue(projects.edit().putString("lastModel",file.name).commit())
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                fun loaded():Boolean {
+                    var ready=false
+                    if(scenario.state==Lifecycle.State.RESUMED)scenario.onActivity { a->
+                        fun read(n:String)=MainActivity::class.java.getDeclaredField(n).apply{isAccessible=true}.get(a)
+                        ready=read("loadedModelFile")==file && read("loading")==false && read("candidateImporting")==false
+                    }
+                    return ready
+                }
+                waitFor("Original workspace did not load stored fixture"){loaded()}
                 repeat(2) { round ->
                     shell("logcat -c")
                     scenario.onActivity { activity ->
-                        activity.startActivity(Intent(activity,GodotPreviewActivity::class.java)
-                            .putExtra("model_id",file.name).putExtra("pose","{\"yaw\":0,\"pitch\":0,\"zoom\":1,\"x\":0,\"y\":0}"))
+                        MainActivity::class.java.getDeclaredMethod("openGodotPreview").apply{isAccessible=true}.invoke(activity)
+                        val current=MainActivity::class.java.getDeclaredField("loadedModelFile").apply{isAccessible=true}.get(activity)
+                        assertNull("Old model must be released before Godot loads",current)
+                    }
+                    waitFor("Old engine did not release model",10){
+                        shell("logcat -d -t 2500").contains("STARLING_FILAMENT_MODEL_RELEASED")
                     }
                     waitFor("Godot did not complete rendered frame") {
                         shell("logcat -d -t 2500").contains("STARLING_GODOT_ANDROID_FRAME_READY")
@@ -75,10 +91,15 @@ class GodotEmbeddingTest {
                     device.pressBack()
                     waitFor("Original activity did not resume",30){scenario.state==Lifecycle.State.RESUMED}
                     waitFor("Preview process did not terminate",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
+                    waitFor("Original model did not reload after preview"){loaded()}
+                    assertEquals(file.name,projects.getString("lastModel",null))
                     assertArrayEquals(bytes,file.readBytes())
                 }
             }
         } finally {
+            val edit=projects.edit().remove("project-"+file.name)
+            if(previous==null)edit.remove("lastModel")else edit.putString("lastModel",previous)
+            edit.commit()
             file.delete()
         }
     }
