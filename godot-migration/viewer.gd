@@ -11,6 +11,10 @@ var camera: Camera3D
 var touches: Dictionary = {}
 var gesture_changed: bool = false
 var fit_radius: float = 0.8
+var source_parents: PackedInt32Array = []
+var mesh_source_ids: Dictionary = {}
+var mesh_default_layers: Dictionary = {}
+var project_warning: String = ""
 
 func _ready() -> void:
 	pivot = Node3D.new()
@@ -40,6 +44,10 @@ func _ready() -> void:
 			var parsed: Variant = JSON.parse_string(args[3])
 			if parsed is Dictionary:
 				apply_pose(parsed)
+				if not apply_geometry_state(parsed):
+					project_warning = "部件状态暂不兼容；原工程保留"
+				if parsed.get("legacy_material_state", false):
+					project_warning += " · 旧材质设置仍由原引擎保留"
 			print("STARLING_GODOT_ANDROID_MODEL_READY")
 		else:
 			push_error("STARLING_GODOT_ANDROID_MODEL_FAILED:" + str(result))
@@ -67,6 +75,11 @@ func _add_preview_controls() -> void:
 	var title := Label.new()
 	title.text = "Godot 预览" if last_error == OK else "模型加载失败"
 	bar.add_child(title)
+	if not project_warning.is_empty():
+		var warning := Label.new()
+		warning.text = project_warning
+		warning.position = Vector2(12, 84)
+		layer.add_child(warning)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -117,10 +130,69 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 		pivot.remove_child(active_model)
 		active_model.queue_free()
 	active_model = next_model
+	_index_source_geometry(source, state)
 	active_id = model_id
 	apply_pose(pose)
 	last_error = OK
 	return OK
+
+func _index_source_geometry(source: Node, state: GLTFState) -> void:
+	source_parents = PackedInt32Array()
+	for item in state.get_nodes():
+		source_parents.append(item.parent)
+	mesh_source_ids.clear()
+	mesh_default_layers.clear()
+	var pending: Array[Node] = [source]
+	while not pending.is_empty():
+		var node: Node = pending.pop_back()
+		if node is MeshInstance3D and node.mesh != null:
+			mesh_default_layers[node] = node.layers
+			mesh_source_ids[node] = state.get_node_index(node)
+		for child in node.get_children():
+			pending.append(child)
+
+func _source_has_ancestor(id: int, ancestor: int) -> bool:
+	var steps := 0
+	while id >= 0 and id < source_parents.size() and steps <= source_parents.size():
+		if id == ancestor:
+			return true
+		id = source_parents[id]
+		steps += 1
+	return false
+
+func apply_geometry_state(project: Dictionary) -> bool:
+	# Source indices, not Godot node names. Layer mask zero hides only the mesh.
+	var raw: Variant = project.get("hiddenNodes", [])
+	var hidden: Array[int] = []
+	if not raw is Array:
+		return false
+	for value in raw:
+		if not (value is int or value is float):
+			return false
+		var index := int(value)
+		if index < 0 or index >= source_parents.size() or float(index) != float(value):
+			return false
+		if not hidden.has(index):
+			hidden.append(index)
+	var solo_raw: Variant = project.get("soloNode", -1)
+	if not (solo_raw is int or solo_raw is float):
+		return false
+	var solo := int(solo_raw)
+	if solo < -1 or solo >= source_parents.size() or float(solo) != float(solo_raw):
+		return false
+	if not hidden.is_empty() or solo >= 0:
+		for mesh in mesh_source_ids:
+			if int(mesh_source_ids[mesh]) < 0:
+				return false
+	for mesh in mesh_source_ids:
+		var id := int(mesh_source_ids[mesh])
+		var shown := solo < 0 or _source_has_ancestor(id, solo)
+		for h in hidden:
+			if _source_has_ancestor(id, h):
+				shown = false
+				break
+		mesh.layers = int(mesh_default_layers[mesh]) if shown else 0
+	return true
 
 func _collect_mesh_bounds(node: Node, parent: Transform3D) -> Dictionary:
 	var transform := parent
@@ -217,6 +289,9 @@ func close_model() -> void:
 		pivot.remove_child(active_model)
 		active_model.queue_free()
 	active_model = null
+	mesh_source_ids.clear()
+	mesh_default_layers.clear()
+	source_parents.clear()
 	touches.clear()
 	gesture_changed = false
 	active_id = ""

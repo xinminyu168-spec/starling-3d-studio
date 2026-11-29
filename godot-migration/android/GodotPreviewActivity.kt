@@ -27,6 +27,19 @@ class GodotPreviewActivity : GodotActivity() {
                     if (n.isFinite()) safePose.put(key,n)
                 }
             }
+            val hidden = org.json.JSONArray()
+            pose.optJSONArray("hiddenNodes")?.let { nodes ->
+                for (i in 0 until minOf(nodes.length(), 16384)) {
+                    val node = nodes.optInt(i, -1)
+                    if (node in 0..16383) hidden.put(node)
+                }
+            }
+            safePose.put("hiddenNodes", hidden)
+            safePose.put("soloNode", pose.optInt("soloNode", -1).coerceIn(-1, 16383))
+            safePose.put("legacy_material_state",
+                (pose.optJSONArray("hiddenLayers")?.length() ?: 0) > 0 ||
+                (pose.optJSONObject("effects")?.length() ?: 0) > 0 ||
+                (pose.optJSONObject("layerStrengths")?.length() ?: 0) > 0)
             intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString()))
         }
         super.onCreate(savedInstanceState)
