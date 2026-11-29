@@ -19,6 +19,25 @@ var solo_node: int = -1
 var visibility_note: String = ""
 var parts_status: Label
 
+# Tag the live importer nodes before Godot replaces ImporterMeshInstance3D.
+# The built-in conversion copies node metadata; the old state's scene_nodes
+# pointers are not safe to use after generate_scene returns.
+class SourceIndexExtension extends GLTFDocumentExtension:
+	var source_ids: Dictionary = {}
+	var marker: StringName
+
+	func _import_post_parse(state: GLTFState) -> Error:
+		source_ids.clear()
+		var nodes := state.get_nodes()
+		for i in range(nodes.size()):
+			source_ids[nodes[i]] = i
+		return OK
+
+	func _import_node(_state: GLTFState, gltf_node: GLTFNode, _json: Dictionary, node: Node) -> Error:
+		if gltf_node.mesh >= 0 and source_ids.has(gltf_node) and node is ImporterMeshInstance3D:
+			node.set_meta(marker, source_ids[gltf_node])
+		return OK
+
 func _ready() -> void:
 	pivot = Node3D.new()
 	add_child(pivot)
@@ -100,10 +119,15 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 		return last_error
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
+	var index_extension := SourceIndexExtension.new()
+	index_extension.marker = StringName("starling_source_" + str(index_extension.get_instance_id()))
+	GLTFDocument.register_gltf_document_extension(index_extension, true)
 	last_error = doc.append_from_file(validated_path, state)
 	if last_error != OK:
+		GLTFDocument.unregister_gltf_document_extension(index_extension)
 		return last_error
 	var candidate := doc.generate_scene(state)
+	GLTFDocument.unregister_gltf_document_extension(index_extension)
 	if not candidate is Node3D:
 		if candidate != null:
 			candidate.free()
@@ -136,17 +160,17 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 		active_model.queue_free()
 	active_model = next_model
 	active_id = model_id
-	_index_source_meshes(state, source)
+	_index_source_meshes(state, source, index_extension.marker)
 	hidden_nodes.clear()
 	solo_node = -1
 	apply_pose(pose)
 	last_error = OK
 	return OK
 
-# Use the official source glTF node index mapping, not generated names.
+# Use source indices captured in the official import extension, not generated names.
 # If a conversion changes the mesh mapping (e.g. some skin hierarchies), refuse
 # visibility edits rather than hiding the wrong part.
-func _index_source_meshes(state: GLTFState, source: Node3D) -> void:
+func _index_source_meshes(state: GLTFState, source: Node3D, marker: StringName) -> void:
 	mesh_index.clear()
 	source_parents.clear()
 	visibility_supported = false
@@ -156,21 +180,30 @@ func _index_source_meshes(state: GLTFState, source: Node3D) -> void:
 		return
 	for node in nodes:
 		source_parents.append(node.parent)
-	var seen: Dictionary = {}
+	var pending: Array[Node] = [source]
+	var expected: Dictionary = {}
 	for i in range(nodes.size()):
-		if nodes[i].mesh < 0:
+		if nodes[i].mesh >= 0:
+			expected[i] = true
+	while not pending.is_empty():
+		var node: Node = pending.pop_back()
+		for child in node.get_children():
+			pending.append(child)
+		if not node is MeshInstance3D:
 			continue
-		var mapped := state.get_scene_node(i)
-		if not mapped is MeshInstance3D or (mapped != source and not source.is_ancestor_of(mapped)) or seen.has(mapped):
+		var mesh := node as MeshInstance3D
+		if not mesh.has_meta(marker):
 			mesh_index.clear()
 			return
-		var mesh := mapped as MeshInstance3D
-		if mesh.mesh == null:
+		var id: Variant = mesh.get_meta(marker)
+		mesh.remove_meta(marker)
+		if not id is int or not expected.has(id) or mesh_index.has(id) or mesh.mesh == null:
 			mesh_index.clear()
 			return
-		seen[mapped] = true
-		mesh_index[i] = {"mesh": mesh, "layers": mesh.layers, "shadow": mesh.cast_shadow, "label": nodes[i].original_name}
-	if mesh_index.is_empty():
+		mesh_index[id] = {"mesh": mesh, "layers": mesh.layers, "shadow": mesh.cast_shadow, "label": nodes[id].original_name}
+	# Fail closed on missing/duplicated or converted/skinned mappings until verified.
+	if mesh_index.is_empty() or mesh_index.size() != expected.size():
+		mesh_index.clear()
 		return
 	visibility_supported = true
 	visibility_note = ""
