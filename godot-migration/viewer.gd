@@ -607,7 +607,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			touches.erase(event.index)
 			if touches.is_empty() and gesture_changed:
 				gesture_changed = false
-				print("STARLING_GODOT_GESTURE_APPLIED")
+				print("STARLING_GODOT_GESTURE_APPLIED:",float(pose.yaw),",",float(pose.pitch),",",float(pose.zoom))
 				_report_gesture_frame()
 	elif event is InputEventScreenDrag and touches.has(event.index):
 		var old: Vector2 = touches[event.index]

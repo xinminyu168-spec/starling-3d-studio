@@ -59,7 +59,16 @@ class GodotEmbeddingTest {
             val top=shell("dumpsys activity activities")
             assertTrue("$label: Godot preview not in activity stack",top.contains("GodotPreviewActivity"))
             val bitmap=ins.uiAutomation.takeScreenshot()
-            if(bitmap!=null)return bitmap
+            if(bitmap!=null && bitmap.width==device.displayWidth && bitmap.height==device.displayHeight)return bitmap
+            bitmap?.recycle()
+            // Real SurfaceFlinger screenshot fallback, not a synthetic image.
+            val fallback=runCatching {
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(ins.uiAutomation.executeShellCommand("screencap -p")).use {
+                    android.graphics.BitmapFactory.decodeStream(it)
+                }
+            }.getOrNull()
+            if(fallback!=null && fallback.width==device.displayWidth && fallback.height==device.displayHeight)return fallback
+            fallback?.recycle()
             SystemClock.sleep(500)
         }
         throw AssertionError("$label: Android screenshot returned null for 20 seconds")
@@ -75,6 +84,19 @@ class GodotEmbeddingTest {
             }
         }
         assertTrue("$label: No visible contrast in model viewport",maxOf(maxR-minR,maxG-minG,maxB-minB)>25)
+    }
+    private fun assertFrameChanged(before:Bitmap,after:Bitmap,label:String) {
+        assertEquals(before.width,after.width)
+        assertEquals(before.height,after.height)
+        var samples=0;var changed=0
+        for(y in before.height/4 until before.height*3/4 step 8){
+            for(x in before.width/5 until before.width*4/5 step 8){
+                val a=before.getPixel(x,y);val b=after.getPixel(x,y)
+                if(maxOf(kotlin.math.abs(Color.red(a)-Color.red(b)),kotlin.math.abs(Color.green(a)-Color.green(b)),kotlin.math.abs(Color.blue(a)-Color.blue(b)))>18)changed++
+                samples++
+            }
+        }
+        assertTrue("$label: rendered model pixels did not change ($changed/$samples)",changed>samples/20)
     }
     // Synthetic test scene has a known flat RGB(23,31,43) background.
     // Derive the actual rendered viewport from its unoccluded lower/right
@@ -237,8 +259,11 @@ class GodotEmbeddingTest {
                     File(output,"$prefix-frame-$round.png").outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
                     captureMemory(output,"$prefix-active-$round",true)
                     assertViewportContrast(bitmap,"$prefix initial frame")
-                    bitmap.recycle()
-                    assertTrue("Touch swipe injection failed",device.swipe(device.displayWidth/4,device.displayHeight/2,device.displayWidth*3/4,device.displayHeight/2,30))
+                    // The legacy fit fills much more of the viewport. A 240px swipe
+                    // on a 480px display rotates ~139 degrees in a 720px canvas,
+                    // exposing an untextured face of the calibration cube. Use a
+                    // modest rotation that keeps the textured face in view.
+                    assertTrue("Touch swipe injection failed",device.swipe(device.displayWidth/3,device.displayHeight/2,device.displayWidth/3+device.displayWidth/8,device.displayHeight/2,30))
                     waitFor("Godot did not process touchscreen rotation",15){
                         shell("logcat -d -t 2500").contains("STARLING_GODOT_GESTURE_APPLIED")
                     }
@@ -246,8 +271,11 @@ class GodotEmbeddingTest {
                         shell("logcat -d -t 2500").contains("STARLING_GODOT_GESTURE_FRAME_READY")
                     }
                     val after=captureFrame("$prefix rotated frame")
-                    assertViewportContrast(after,"$prefix rotated frame")
+                    // Persist even failing frames for root-cause diagnosis.
                     File(output,"$prefix-rotated-$round.png").outputStream().use{after.compress(Bitmap.CompressFormat.PNG,100,it)}
+                    assertViewportContrast(after,"$prefix rotated frame")
+                    assertFrameChanged(bitmap,after,"$prefix rotation")
+                    bitmap.recycle()
                     // First small cycle and large cycle exercise discard. Second small
                     // cycle taps the actual on-screen save button, not a test-only method.
                     val save=!large && round==1
