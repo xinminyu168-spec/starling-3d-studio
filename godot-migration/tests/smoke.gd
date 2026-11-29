@@ -133,6 +133,28 @@ func _run() -> void:
 		push_error("material restoration or source preservation failed")
 		quit(1)
 		return
+	# Verify legacy profile ratios/flat mode and isolated material copies.
+	viewer.apply_legacy_look({"flat":true,"key":2.0,"ambient":0.0,"exposure":1.04})
+	if viewer.key_light.light_energy != 0.0 or viewer.fill_light.light_energy != 0.0 or viewer.rim_light.light_energy != 0.0 or absf(viewer.studio_environment.ambient_light_energy-1.2)>0.0001:
+		push_error("legacy flat light behavior mismatch")
+		quit(1)
+		return
+	viewer.apply_legacy_look({"lightProfile":2,"exposure":1.04,"rough":1.13,"effects":{"0":"metal","1":"skin"},"layerStrengths":{"0":1.0}})
+	var tuned: Material = parent_mesh.get_active_material(0)
+	if not tuned is StandardMaterial3D or tuned == original_material or absf(tuned.roughness-0.28)>0.0001 or absf(tuned.metallic-1.0)>0.0001 or viewer.tuning_skipped != 1 or parent_mesh.get_active_material(1) != other_material or viewer.rim_light.light_energy <= viewer.fill_light.light_energy:
+		push_error("legacy light or material tuning mismatch")
+		quit(1)
+		return
+	if not viewer.apply_legacy_materials({"hiddenLayers":[0]}) or parent_mesh.get_active_material(0) != viewer.invisible_surface or not viewer.apply_legacy_materials({}) or parent_mesh.get_active_material(0) != tuned:
+		push_error("tuned material visibility restoration failed")
+		quit(1)
+		return
+	viewer.apply_legacy_look({"effects":{"0":"metal"},"layerStrengths":{"0":1.0}})
+	var repeated: Material = parent_mesh.get_active_material(0)
+	if not repeated is StandardMaterial3D or absf(repeated.roughness-0.28)>0.0001 or absf(original_material.roughness-0.7)>0.0001:
+		push_error("material tuning accumulated or modified source")
+		quit(1)
+		return
 	var result_path := path.get_base_dir() + "/starling-pose-result.json"
 	DirAccess.remove_absolute(result_path)
 	viewer.apply_pose({"yaw":23.0,"pitch":-12.0,"zoom":1.25,"x":0.2,"y":-0.1})

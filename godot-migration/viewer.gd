@@ -36,6 +36,12 @@ var pose_session: String = ""
 var save_view: Button
 var geometry_changed: bool = false
 var materials_changed: bool = false
+var key_light: DirectionalLight3D
+var fill_light: SpotLight3D
+var rim_light: SpotLight3D
+var studio_environment: Environment
+var look: Dictionary = {}
+var tuning_skipped: int = 0
 
 # Tag the live importer nodes before Godot replaces ImporterMeshInstance3D.
 # The built-in conversion copies node metadata; the old state's scene_nodes
@@ -68,17 +74,20 @@ func _ready() -> void:
 	add_child(camera)
 	get_viewport().size_changed.connect(_apply_camera_projection)
 	_apply_camera_projection()
-	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-40, -35, 0)
-	add_child(light)
+	key_light = DirectionalLight3D.new()
+	key_light.light_color = Color(1.0,0.96,0.92)
+	add_child(key_light)
+	fill_light = _make_studio_spot(Vector3(3,1.2,4),Color(0.97,0.98,1.0))
+	rim_light = _make_studio_spot(Vector3(2.3,2.8,-3.6),Color(0.90,0.96,1.0))
 	var env := WorldEnvironment.new()
-	env.environment = Environment.new()
-	env.environment.background_mode = Environment.BG_COLOR
-	env.environment.background_color = Color("#171f2b")
-	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color.WHITE
-	env.environment.ambient_light_energy = 0.6
+	studio_environment = Environment.new()
+	env.environment = studio_environment
+	studio_environment.background_mode = Environment.BG_COLOR
+	studio_environment.background_color = Color("#171f2b")
+	studio_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	studio_environment.ambient_light_color = Color.WHITE
 	add_child(env)
+	apply_legacy_look({})
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 6 and args[0] == "starling-preview":
 		pose_result_path = args[4]
@@ -90,6 +99,7 @@ func _ready() -> void:
 				if parsed.get("lensZoom",true) is bool:
 					lens_zoom = parsed.get("lensZoom",true)
 				apply_pose(parsed)
+				apply_legacy_look(parsed)
 				# If the original state cannot be restored exactly, do not permit
 				# editing that category or overwrite its existing saved values.
 				if not apply_legacy_visibility(parsed):
@@ -109,6 +119,112 @@ func _ready() -> void:
 			var canvas_size := get_viewport().get_visible_rect().size
 			print("STARLING_GODOT_SAVE_BUTTON_CANVAS:", roundi(center.x), ",", roundi(center.y), ",", roundi(canvas_size.x), ",", roundi(canvas_size.y))
 			print("STARLING_GODOT_ANDROID_FRAME_READY")
+
+# Compatibility renderer uses normalized energy rather than Filament lux/candela.
+# Preserve profile ratios and controls; do not claim identical exposure/IBL.
+func _make_studio_spot(position_offset: Vector3, tint: Color) -> SpotLight3D:
+	var light := SpotLight3D.new()
+	light.light_color = tint
+	light.position = position_offset
+	light.spot_range = 12.0
+	light.spot_angle = rad_to_deg(0.85)
+	light.spot_angle_attenuation = 1.0
+	light.spot_attenuation = 1.0
+	add_child(light)
+	light.look_at(Vector3.ZERO)
+	return light
+
+func apply_legacy_look(values: Dictionary) -> void:
+	look = {
+		"exposure": _bounded(values,"exposure",1.04,0.55,1.7),
+		"key": _bounded(values,"key",1.0,0.0,2.0),
+		"ambient": _bounded(values,"ambient",1.0,0.0,2.0),
+		"rough": _bounded(values,"rough",1.13,0.65,1.6),
+		"normal": _bounded(values,"normal",0.38,0.0,1.0),
+		"reflect": _bounded(values,"reflect",0.85,0.0,2.0),
+		"flat": values.get("flat",false) == true,
+		"cinematic": values.get("cinematic",true) == true,
+		"portraitR4": values.get("portraitR4",false) == true,
+		"lightProfile": int(_bounded(values,"lightProfile",4.0,0.0,5.0))
+	}
+	var flat: bool = look.flat
+	var profile: int = look.lightProfile
+	var cinematic: bool = look.cinematic
+	var r4: bool = look.portraitR4 and cinematic and not flat
+	var portrait: bool = profile >= 3 and not flat
+	var key: float = 0.0 if flat else float(look.key)
+	var exposure_ratio: float = float(look.exposure) / 1.04
+	var direction := Vector3(0.32,-0.39,-0.86) if r4 else (Vector3(0.38,-0.43,-0.82) if portrait else Vector3(0.58,-0.58,-0.58))
+	key_light.look_at_from_position(Vector3.ZERO,direction.normalized(),Vector3.UP)
+	key_light.light_energy = key * exposure_ratio * (1.0 if cinematic else 38000.0/46000.0) * (0.78 if r4 else (0.84 if portrait else 1.0))
+	key_light.shadow_enabled = cinematic and not flat
+	var fill_cd: Array[float] = [0.0,130000.0,20000.0,0.0,130000.0,80000.0]
+	var rim_cd: Array[float] = [0.0,25000.0,160000.0,0.0,240000.0,400000.0]
+	# Relative intensities only: no photometric calibration of GLES3 yet.
+	fill_light.light_energy = (155000.0 if r4 else fill_cd[profile]) / 46000.0 * key * exposure_ratio
+	rim_light.light_energy = (165000.0 if r4 else rim_cd[profile]) / 46000.0 * key * exposure_ratio
+	studio_environment.ambient_light_energy = 0.6 * clampf((2.0 if flat else float(look.ambient)) * (1.12 if r4 else 1.0),0.25,2.0) * exposure_ratio
+	_position_studio_spots()
+	_apply_native_tuning(values)
+
+func _position_studio_spots() -> void:
+	if not is_instance_valid(fill_light) or not is_instance_valid(rim_light):
+		return
+	var shift := Vector3.ZERO if lens_zoom else Vector3(pose.x,pose.y,0.0)
+	fill_light.position = Vector3(3,1.2,4) + shift
+	rim_light.position = Vector3(2.3,2.8,-3.6) + shift
+
+# Keep original material resources intact. Tune private shallow copies, sharing
+# textures and reusing one copy per distinct imported material within a layer.
+# Skip custom/extension materials and unsupported advanced effects, preserving data.
+func _apply_native_tuning(values: Dictionary) -> void:
+	tuning_skipped = 0
+	if not material_supported:
+		return
+	var effects: Variant = values.get("effects",{})
+	var strengths: Variant = values.get("layerStrengths",{})
+	for id in material_index:
+		var effect: String = str(effects.get(str(id),"")) if effects is Dictionary else ""
+		var strength: float = _bounded(strengths,str(id),0.5,0.0,1.0) if strengths is Dictionary else 0.5
+		var copies: Dictionary = {}
+		var skipped := false
+		for entry in material_index[id]:
+			var original: Material = entry.source
+			entry.erase("tuned")
+			if not original is StandardMaterial3D or entry.definition.has("extensions") or effect not in ["","eye","metal"]:
+				skipped = true
+				continue
+			if not copies.has(original):
+				var source := original as StandardMaterial3D
+				var tuned := source.duplicate(false) as StandardMaterial3D
+				if tuned == null:
+					skipped = true
+					continue
+				var base_rough := source.roughness
+				var base_metal := source.metallic
+				if effect == "eye":
+					base_rough = lerpf(base_rough,0.24,strength)
+					base_metal = lerpf(base_metal,0.0,strength)
+				elif effect == "metal":
+					base_rough = lerpf(base_rough,0.28,strength)
+					base_metal = lerpf(base_metal,1.0,strength)
+				tuned.roughness = clampf(base_rough * float(look.rough)/1.13,0.0,1.0)
+				tuned.metallic = clampf(base_metal,0.0,1.0)
+				if source.normal_enabled:
+					tuned.normal_scale = clampf(source.normal_scale * float(look.normal)/0.38,-16.0,16.0)
+				tuned.metallic_specular = clampf(0.5 * float(look.reflect)/0.85,0.0,1.0)
+				copies[original] = tuned
+			entry["tuned"] = copies[original]
+		if skipped:
+			tuning_skipped += 1
+	_refresh_material_visibility()
+
+func _refresh_material_visibility() -> void:
+	for id in material_index:
+		for entry in material_index[id]:
+			var mesh: MeshInstance3D = entry.mesh
+			var visible_material: Material = entry.get("tuned",entry.original)
+			mesh.set_surface_override_material(int(entry.surface),invisible_surface if hidden_materials.has(id) else visible_material)
 
 func _add_preview_controls() -> void:
 	var layer := CanvasLayer.new()
@@ -352,7 +468,7 @@ func _index_source_materials(state: GLTFState) -> void:
 				return
 			if not candidate.has(material_id):
 				candidate[material_id] = []
-			candidate[material_id].append({"mesh": mesh, "surface": surface, "original": mesh.get_surface_override_material(surface), "label": label})
+			candidate[material_id].append({"mesh": mesh, "surface": surface, "original": mesh.get_surface_override_material(surface), "source": active, "definition": source_materials[material_id] if material_id < source_materials.size() else {}, "label": label})
 	if candidate.is_empty():
 		return
 	material_index = candidate
@@ -380,11 +496,7 @@ func apply_legacy_materials(values: Dictionary) -> bool:
 			return false
 		next_hidden[id] = true
 	hidden_materials = next_hidden
-	for id in material_index:
-		for entry in material_index[id]:
-			var mesh: MeshInstance3D = entry.mesh
-			var original: Material = entry.original
-			mesh.set_surface_override_material(int(entry.surface), invisible_surface if hidden_materials.has(id) else original)
+	_refresh_material_visibility()
 	return true
 
 func _show_materials() -> void:
@@ -654,6 +766,7 @@ func apply_pose(values: Dictionary) -> void:
 	var scale_factor := 1.0 if lens_zoom else float(pose.zoom)
 	pivot.transform = Transform3D(basis.scaled(Vector3.ONE * scale_factor),Vector3.ZERO if lens_zoom else Vector3(pose.x,pose.y,0.0))
 	_apply_camera_projection()
+	_position_studio_spots()
 
 func _apply_camera_projection() -> void:
 	if not is_instance_valid(camera):

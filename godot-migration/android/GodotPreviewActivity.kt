@@ -31,6 +31,30 @@ class GodotPreviewActivity : GodotActivity() {
             }
             // Keep old optical/model zoom mode without adding it to the pose write-back.
             safePose.put("lensZoom",pose.optBoolean("lensZoom",true))
+            // Existing project parameters are restored read-only in this migration step.
+            for(key in listOf("exposure","key","ambient","rough","normal","reflect","lightProfile")){
+                val value=pose.optDouble(key)
+                if(value.isFinite())safePose.put(key,value)
+            }
+            for(key in listOf("flat","cinematic","portraitR4"))safePose.put(key,pose.optBoolean(key,key=="cinematic"))
+            val effects=JSONObject()
+            pose.optJSONObject("effects")?.let{source->
+                if(source.length()<=2048)for(key in source.keys()){
+                    val id=key.toIntOrNull()
+                    val value=source.optString(key)
+                    if(id!=null && id in 0..2047 && key==id.toString() && value in listOf("skin","hair","cloth","shell","eye","metal"))effects.put(key,value)
+                }
+            }
+            safePose.put("effects",effects)
+            val strengths=JSONObject()
+            pose.optJSONObject("layerStrengths")?.let{source->
+                if(source.length()<=2048)for(key in source.keys()){
+                    val id=key.toIntOrNull()
+                    val value=source.optDouble(key)
+                    if(id!=null && id in 0..2047 && key==id.toString() && value.isFinite() && value in 0.0..1.0)strengths.put(key,value)
+                }
+            }
+            safePose.put("layerStrengths",strengths)
             // Copy only bounded legacy geometry indices; never rewrite original project.
             val hidden=org.json.JSONArray()
             val input=pose.optJSONArray("hiddenNodes")
