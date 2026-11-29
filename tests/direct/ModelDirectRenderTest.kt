@@ -3,6 +3,7 @@ package com.starling.filament
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Environment
@@ -236,6 +237,48 @@ class ModelDirectRenderTest {
                 assertTrue("No visible rendered geometry",lit>100)
                 assertTrue("Checker blue texels missing",blue>30)
                 assertTrue("Checker gold texels missing",gold>30)
+                // Verify actual offscreen PNG output from an imported model, not just menu eligibility.
+                // Modest test size avoids exhausting emulator RAM; production 2K/4K/8K remains guarded.
+                var oldExport:String?=null
+                val poseFields=listOf("yaw","pitch","zoom","panX","panY")
+                var originalPose:List<Any?> = emptyList()
+                s.onActivity{a->
+                    val prefs=field(a,"prefs") as android.content.SharedPreferences
+                    oldExport=prefs.getString("lastExportUri",null)
+                    originalPose=poseFields.map{field(a,it)}
+                    val method=MainActivity::class.java.getDeclaredMethod("exportScene",Int::class.javaPrimitiveType,Boolean::class.javaPrimitiveType,Int::class.javaPrimitiveType).apply{isAccessible=true}
+                    method.invoke(a,1024,false,1)
+                }
+                waitFor(s,"Imported-model offscreen PNG export did not finish",120000){
+                    val p=field(it,"prefs") as android.content.SharedPreferences
+                    field(it,"exportBusy")==false&&p.getString("lastExportUri",null)!=null&&p.getString("lastExportUri",null)!=oldExport
+                }
+                var uri:Uri?=null
+                try{
+                    s.onActivity{a->
+                        val p=field(a,"prefs") as android.content.SharedPreferences
+                        uri=Uri.parse(p.getString("lastExportUri",null)!!)
+                        assertEquals(818,p.getInt("lastExportW",0))
+                        assertEquals(1024,p.getInt("lastExportH",0))
+                        assertEquals(8,p.getInt("lastExportDepth",0))
+                        assertEquals(1,p.getInt("lastExportFraming",0))
+                        assertEquals(originalPose,poseFields.map{field(a,it)})
+                        assertArrayEquals(source,(field(a,"loadedModelFile") as File).readBytes())
+                    }
+                    val png=context.contentResolver.openInputStream(uri!!)!!.use{it.readBytes()}
+                    val out=BitmapFactory.decodeByteArray(png,0,png.size)?:error("Invalid exported PNG")
+                    try{
+                        assertEquals(818,out.width);assertEquals(1024,out.height)
+                        var colorPixels=0
+                        for(y in 0 until out.height step 4)for(x in 0 until out.width step 4){
+                            val px=out.getPixel(x,y);val rr=Color.red(px);val gg=Color.green(px);val bb=Color.blue(px)
+                            if(maxOf(rr,gg,bb)-minOf(rr,gg,bb)>20&&maxOf(rr,gg,bb)>40)colorPixels++
+                        }
+                        assertTrue("Export missing colored rendered geometry",colorPixels>100)
+                        File(evidence,"imported-closeup-2x.png").writeBytes(png)
+                        File(evidence,"imported-closeup-proof.txt").writeText("818x1024 PNG\nframing=2x\ncolored_pixels="+colorPixels+"\nsource_sha256="+hash(source)+"\npng_sha256="+hash(png)+"\n")
+                    }finally{out.recycle()}
+                }finally{uri?.let{context.contentResolver.delete(it,null,null)}}
             }
         }finally{
             context.contentResolver.delete(inUri,null,null)
