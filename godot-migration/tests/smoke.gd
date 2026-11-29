@@ -133,8 +133,26 @@ func _run() -> void:
 		quit(1)
 		return
 	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(result_path))
-	if not saved is Dictionary or saved.get("visibility",{}).get("hiddenNodes") != [0] or saved.get("visibility",{}).get("soloNode") != 2 or saved.get("visibility",{}).get("hiddenLayers") != [1]:
-		push_error("visibility patch incorrect")
+	# Godot JSON decodes numeric literals as floats. Validate array length,
+	# integer-valued elements and exact source indices instead of Variant array equality.
+	if not saved is Dictionary:
+		push_error("invalid saved envelope")
+		quit(1)
+		return
+	var patch: Dictionary = saved.get("visibility", {})
+	var node_ids: Variant = patch.get("hiddenNodes")
+	var layer_ids: Variant = patch.get("hiddenLayers")
+	if patch.size() != 3 or not node_ids is Array or node_ids.size() != 1 or node_ids[0] != 0 or patch.get("soloNode") != 2 or not layer_ids is Array or layer_ids.size() != 1 or layer_ids[0] != 1:
+		push_error("visibility patch incorrect: " + JSON.stringify(patch))
+		quit(1)
+		return
+	# Restore the actual serialized patch against a fresh model instance.
+	if viewer.open_verified_glb(parts_hash + ".glb", parts_path) != OK or not viewer.apply_legacy_visibility(patch) or not viewer.apply_legacy_materials(patch):
+		push_error("serialized project state restore failed")
+		quit(1)
+		return
+	if viewer._mesh_allowed(0) or viewer._mesh_allowed(1) or not viewer._mesh_allowed(2) or not viewer.hidden_materials.has(1):
+		push_error("restored visibility differs from saved project")
 		quit(1)
 		return
 	DirAccess.remove_absolute(result_path)

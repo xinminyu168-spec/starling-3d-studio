@@ -149,6 +149,43 @@ class GodotEmbeddingTest {
             assertNull(GodotPoseExchange.consume(ctx,token,id,baseline,baseline))
         } finally { path.delete() }
     }
+    @Test fun visibilityExchangeAndLegacyArchiveRoundTrip() {
+        val file=ins.context.assets.open("parts-fixture.glb").use{ModelFiles.install(ctx,it)}
+        val hash=ModelFiles.digest(file)
+        val baseline=ProjectArchive.normalize(org.json.JSONObject().put("schema",1).put("exposure",1.2)
+            .put("effects",org.json.JSONObject().put("0","metal")).put("hiddenLayers",org.json.JSONArray().put(0)))
+        val raw=baseline.toString()
+        val token=checkNotNull(GodotPoseExchange.newSession(ctx))
+        val result=checkNotNull(GodotPoseExchange.resultFile(ctx,token))
+        val patch=org.json.JSONObject().put("hiddenNodes",org.json.JSONArray().put(0)).put("soloNode",2).put("hiddenLayers",org.json.JSONArray().put(1))
+        val envelope=org.json.JSONObject().put("schema",1).put("session",token).put("model",file.name)
+            .put("pose",org.json.JSONObject().put("yaw",23).put("pitch",-12).put("zoom",1.25).put("x",0.2).put("y",-0.1))
+            .put("visibility",patch)
+        try {
+            result.writeText(envelope.toString())
+            val merged=checkNotNull(GodotPoseExchange.consume(ctx,token,file.name,raw,raw))
+            assertEquals(0,merged.getJSONArray("hiddenNodes").getInt(0))
+            assertEquals(2,merged.getInt("soloNode"))
+            assertEquals(1,merged.getJSONArray("hiddenLayers").getInt(0))
+            assertEquals(1.2,merged.getDouble("exposure"),0.00001)
+            assertEquals("metal",merged.getJSONObject("effects").getString("0"))
+            val archive=java.io.ByteArrayOutputStream()
+            ProjectArchive.write(ProjectArchive.Snapshot(file,"Godot archive test",merged),archive)
+            val restored=ProjectArchive.read(ctx,java.io.ByteArrayInputStream(archive.toByteArray()))
+            assertEquals(hash,ModelFiles.digest(restored.file))
+            assertEquals(file.name,restored.file.name)
+            val state=restored.state
+            assertEquals(0,state.getJSONArray("hiddenNodes").getInt(0))
+            assertEquals(2,state.getInt("soloNode"))
+            assertEquals(1,state.getJSONArray("hiddenLayers").getInt(0))
+            assertEquals(23.0,state.getDouble("yaw"),0.00001)
+            assertEquals(1.2,state.getDouble("exposure"),0.00001)
+            assertEquals("metal",state.getJSONObject("effects").getString("0"))
+            assertEquals(hash,ModelFiles.digest(file))
+            assertNull(GodotPoseExchange.consume(ctx,token,file.name,raw,raw))
+        }finally{result.delete();file.delete()}
+    }
+
     @Test fun opensFrameAndReturnsWithoutMutatingModel() = exercise("fixture.glb",2,false)
     @Test fun loadsLargeRealGeometryAndRestoresOriginal() = exercise("large-fixture.glb",1,true)
 
