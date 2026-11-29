@@ -14,6 +14,7 @@ import { TIERS, ORDER, initialTier, Watchdog } from "./quality.js";
 import { Post } from "./post.js";
 import { makeDew } from "./dew.js";
 import { Spores } from "./spores.js";
+import { Ambience } from "./audio.js";
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -308,6 +309,76 @@ async function boot() {
   let growStart = -1e4;                                       // 默认整片森林已经成熟；「重新生长」把它设成当前时刻
   if (params.has("grow")) growStart = simT - Number(params.get("grow"));
 
+  const statsEl = $("#stats");
+  // ---------- 界面 ----------
+  const toastEl = $("#toast"); let toastTimer = 0;
+  function toast(msg) { toastEl.textContent = msg; toastEl.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (toastEl.hidden = true), 2400); }
+  const panels = { light: [$("#panel-light"), $("#btn-light")], set: [$("#panel-set"), $("#btn-set")] };
+  function openPanel(key) {
+    for (const [k, [pn, bt]] of Object.entries(panels)) { const on = k === key && pn.hidden; pn.hidden = !on; bt.setAttribute("aria-expanded", on); }
+  }
+  $("#btn-light").addEventListener("click", () => openPanel("light"));
+  $("#btn-set").addEventListener("click", () => openPanel("set"));
+  $("#btn-view").addEventListener("click", () => { presetIdx = (presetIdx + 1) % presets.length; goPreset(presetIdx); manualFocus = null; $("#view-name").textContent = presets[presetIdx].name; });
+  $("#btn-reset").addEventListener("click", () => { presetIdx = 0; goPreset(0); manualFocus = null; $("#view-name").textContent = presets[0].name; toast("对焦回到自动"); });
+  $("#btn-pause").addEventListener("click", () => { paused = !paused; $("#btn-pause").setAttribute("aria-pressed", paused); $("#pause-label").textContent = paused ? "继续" : "暂停"; });
+  $("#btn-grow").addEventListener("click", () => { growStart = simT; toast("重新生长：菌丝先蔓延，菌菇随后破土、开伞"); });
+  const todIn = $("#tod"), todName = $("#tod-name");
+  const todLabel = t => cfg.light.presets[Math.round(t * (cfg.light.presets.length - 1))].name;
+  todIn.value = timeOfDay; todName.textContent = todLabel(timeOfDay);
+  let envTimer = 0;
+  todIn.addEventListener("input", () => {
+    timeOfDay = Number(todIn.value); light.setTime(timeOfDay, false); todName.textContent = todLabel(timeOfDay);
+    clearTimeout(envTimer); envTimer = setTimeout(() => light.bakeEnv(), 200);
+  });
+  const segSel = (root, attr, val) => root.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset[attr] === String(val)));
+  $("#seg-tier").addEventListener("click", e => { const t = e.target.closest("button")?.dataset.t; if (!t) return; applyTier(t, { manual: true }); segSel($("#seg-tier"), "t", t); });
+  $("#seg-speed").addEventListener("click", e => { const v = e.target.closest("button")?.dataset.s; if (!v) return; speed = Number(v); segSel($("#seg-speed"), "s", v); });
+  const tog = (id, fn) => $(id).addEventListener("click", () => { const b = $(id), on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", on); fn(on); });
+  tog("#tog-dof", on => { if (post) post.p.dofOn = on; });
+  const amb = new Ambience();
+  tog("#tog-sound", on => { if (on) { if (!amb.start()) toast("这台设备不支持网页音频"); } else amb.stop(); });
+  tog("#tog-stats", on => { statsEl.hidden = !on; });
+
+  // 点按：对焦到点中的位置；点到菌菇时显示观察卡（射线 + 每株菌盖的包围球，按稳定 ID 查询）
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), sph = new THREE.Sphere(), hitP = new THREE.Vector3();
+  const capCenters = fungi.map(f => {
+    const P = bank[f.species], c = P.tip.clone().applyMatrix4(f.matrix);
+    return { c, r: SPECIES[f.species].R * f.s * 1.1, base: new THREE.Vector3(f.x, f.y, f.z) };
+  });
+  let down = null;
+  canvas.addEventListener("pointerdown", e => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  canvas.addEventListener("pointerup", e => {
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6 || performance.now() - down.t > 400) { down = null; return; }
+    down = null;
+    ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    let best = null;
+    capCenters.forEach((cc, i) => {
+      const g = clamp((shared.uGrowT.value - fungi[i].birth) / fungi[i].dur, 0, 1); if (g < 0.1) return;
+      sph.set(cc.c, cc.r); if (ray.ray.intersectSphere(sph, hitP)) { const d = hitP.distanceTo(camera.position); if (!best || d < best.d) best = { d, i, p: hitP.clone() }; }
+    });
+    const gh = ray.intersectObject(ground, false)[0];
+    if (gh && (!best || gh.distance < best.d)) best = { d: gh.distance, i: -1, p: gh.point };
+    if (!best) return;
+    manualFocus = best.d;
+    const af = $("#af"); af.style.left = `${e.clientX}px`; af.style.top = `${e.clientY}px`;
+    af.classList.remove("on"); void af.offsetWidth; af.classList.add("on");
+    clearTimeout(af._t); af._t = setTimeout(() => af.classList.remove("on"), 1100);
+    if (best.i >= 0) showCard(best.i);
+  });
+  const card = $("#card"); let cardTimer = 0;
+  function showCard(i) {
+    const f = fungi[i], sp = SPECIES[f.species];
+    const g = clamp((shared.uGrowT.value - f.birth) / f.dur, 0, 1);
+    $("#card-name").textContent = sp.name; $("#card-latin").textContent = sp.latin;
+    $("#card-meta").textContent = `生长 ${Math.round(g * 100)}% · 菌盖 ${(sp.R * f.s * 200).toFixed(0)} cm · 编号 ${f.id}`;
+    $("#card-grow").style.width = `${g * 100}%`;
+    card.hidden = false; card.classList.remove("in"); void card.offsetWidth; card.classList.add("in");
+    clearTimeout(cardTimer); cardTimer = setTimeout(() => (card.hidden = true), 3200);
+  }
+  segSel($("#seg-tier"), "t", tierName); segSel($("#seg-speed"), "s", 1);
+
   applyTier(tierName);
   goPreset(0, true);
   if (params.has("preset")) goPreset(clamp(parseInt(params.get("preset"), 10) || 0, 0, presets.length - 1), true);
@@ -318,8 +389,7 @@ async function boot() {
 
   const clock = new THREE.Clock(), fwd = new THREE.Vector3(), focus = new THREE.Vector3();
   let frames = 0, statT = 0, statFrames = 0, lodTimer = 0;
-  const statsEl = $("#stats");
-  if (DEBUG) statsEl.hidden = false;
+  if (DEBUG) { statsEl.hidden = false; $("#tog-stats").setAttribute("aria-pressed", "true"); }
   function frame() {
     const realDt = Math.min(clock.getDelta(), 0.5);
     const dt = paused ? 0 : Math.min(realDt, 0.05) * speed;    // 单帧上限 50 ms（P19：恢复后不跳）
@@ -373,6 +443,17 @@ async function boot() {
     regrow: (at = 0) => { growStart = simT - at; },
     setTOD: t => { timeOfDay = t; light.setTime(t); },
     get post() { return post; }, get spores() { return spores; }, dewSys,
+    // P15 验收：两份相同初始状态的孢子池，一份按 60 fps 推进，一份按 30 fps 推进，比较 1 秒后的位置
+    sporeConsistency() {
+      const ht = terrain.heightTexture(256);
+      const a = new Spores(renderer, cfg, fungi, bank, ht), b = new Spores(renderer, cfg, fungi, bank, ht);
+      for (let i = 0; i < 60; i++) a.update(1 / 60, 1e4);
+      for (let i = 0; i < 30; i++) b.update(1 / 30, 1e4);
+      const pa = a.readPositions(64), pb = b.readPositions(64);
+      let maxErr = 0; for (let i = 0; i < pa.length; i++) if (i % 4 !== 3) maxErr = Math.max(maxErr, Math.abs(pa[i] - pb[i]));
+      const moved = Math.max(...pa.map((v, i) => i % 4 === 3 ? 0 : Math.abs(v)));
+      return { steps: [a.simTime.toFixed(4), b.simTime.toFixed(4)], maxPosErr: maxErr, sample: pa.slice(0, 4).map(v => +v.toFixed(4)), finite: pa.every(Number.isFinite), moved };
+    },
     focus: d => { manualFocus = d; focusDist = d ?? focusDist; },
     // 逐项开关各通道：排查过曝、发灰、噪点
     toggle(name, on) {

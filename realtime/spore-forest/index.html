@@ -87,7 +87,6 @@ body::before {
   appearance: none; border: 0; border-radius: var(--r); min-height: 40px; padding: 0 13px; background: transparent; color: var(--paper);
   font: 500 13px/1 var(--font-body); letter-spacing: .04em; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap;
 }
-.bar button:hover, .seg button:hover, .tog:hover { background: var(--faint); }
 button:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 .bar button[aria-pressed="true"], .bar button[aria-expanded="true"] { background: var(--faint); color: var(--amber); }
 .val { color: var(--amber); font-variant-numeric: tabular-nums; }
@@ -128,13 +127,26 @@ input[type="range"] { width: 100%; accent-color: var(--amber); min-width: 0; }
 #err h2 { margin: 0; font: 400 24px var(--font-display); color: var(--danger); }
 #err p { margin: 0; max-width: 32em; }
 
+/* 动效（按「极致画质与动效」：只动 transform 和 opacity，出现用 ease-out ≤ 250 ms，按下缩到 0.97） */
+:root { --ease-out: cubic-bezier(0.23, 1, 0.32, 1); }
+.bar button, .seg button, .tog { transition: transform 160ms var(--ease-out), background-color 160ms ease, color 160ms ease; }
+.bar button:active, .seg button:active, .tog:active { transform: scale(0.97); }
+.panel:not([hidden]) { animation: rise 220ms var(--ease-out); transform-origin: 50% 100%; }
+#card.in { animation: pop 200ms var(--ease-out); }
+#toast:not([hidden]) { animation: fade 180ms var(--ease-out); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes pop { from { opacity: 0; transform: translateX(-50%) scale(0.96); } to { opacity: 1; transform: translateX(-50%) scale(1); } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@media (hover: hover) and (pointer: fine) { .bar button:hover, .seg button:hover, .tog:hover { background: var(--faint); } }
+
 @media (max-width: 560px) {
   .bar { gap: 2px; flex-wrap: nowrap; }
   .bar button { padding: 0 9px; font-size: 12px; }
   .bar .lbl { display: none; }
   .brand .units { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { #load-bar, #af { transition: none; animation: none; } }
+/* 减少动效：保留透明度变化，去掉位移和缩放 */
+@media (prefers-reduced-motion: reduce) { #load-bar { transition: none; } #af, .panel:not([hidden]), #card.in { animation: fade 160ms ease; } .bar button:active, .seg button:active, .tog:active { transform: none; } }
 </style>
 </head>
 <body>

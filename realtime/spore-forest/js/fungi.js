@@ -229,7 +229,7 @@ function buildGills(B, sp, R, tipPos, qCap, seed, cap, radial) {
 // ---------------- PrototypeBank：一个物种一个原型，三档细分 ----------------
 const LODS = {
   near: { seg: 40, prof: [12, 8], sides: 12, rings: 14, gills: 6 },
-  mid: { seg: 20, prof: [7, 5], sides: 8, rings: 7, gills: 0 },
+  mid: { seg: 16, prof: [6, 4], sides: 7, rings: 6, gills: 0 },
   far: { seg: 10, prof: [5, 3], sides: 5, rings: 4, gills: 0 },
 };
 
