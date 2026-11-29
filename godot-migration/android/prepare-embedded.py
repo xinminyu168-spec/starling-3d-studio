@@ -13,6 +13,10 @@ replace(app/'build.gradle', "implementation 'androidx.core:core:1.13.1'", """imp
  implementation 'org.godotengine:godot:4.5.1.stable'
  implementation 'androidx.fragment:fragment:1.8.5'
 """)
+# Separate provider classes so Android's manifest merger does not combine their authorities.
+# Original update content URI and path permissions remain exactly the same.
+replace(app/'src/main/AndroidManifest.xml', 'android:name="androidx.core.content.FileProvider" android:authorities="com.xs.character.viewer.updates"', 'android:name="com.starling.filament.StarlingUpdateProvider" android:authorities="com.xs.character.viewer.updates"')
+(java/'StarlingUpdateProvider.kt').write_text('package com.starling.filament\n\nclass StarlingUpdateProvider : androidx.core.content.FileProvider()\n')
 replace(app/'src/main/AndroidManifest.xml', '  <activity android:name="com.starling.filament.MainActivity"', '''  <activity android:name="com.starling.filament.GodotPreviewActivity" android:exported="false" android:process=":godot_preview" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"/>
   <activity android:name="com.starling.filament.MainActivity"''')
 replace(java/'MainActivity.kt', '  group("系统与更新",listOf(', '''  group("引擎实验",listOf("Godot 只读预览" to {openGodotPreview()}))
