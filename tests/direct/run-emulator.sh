@@ -3,6 +3,8 @@ set -euo pipefail
 mkdir -p diagnostic
 adb shell wm size 480x800
 adb shell wm density 160
+# Force software IME even on emulator hardware-keyboard configurations.
+adb shell settings put secure show_ime_with_hard_keyboard 1
 adb logcat -c
 adb logcat -v threadtime > diagnostic/live-logcat.txt &
 logger=$!

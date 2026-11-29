@@ -33,8 +33,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 100
-  versionName '9.8'
+  versionCode 101
+  versionName '9.8.1'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -919,6 +919,7 @@ class MainActivity : Activity() {
  private var pausedResources=false
  private var artCheckBusy=false
  private var modelLibraryOpen=false
+ private var libraryRenameEditor:EditText?=null
  private var artPrompted=""
  private var artLastCheck=0L
  private var pendingArtAppliedKey:String?=null
@@ -1921,6 +1922,38 @@ class MainActivity : Activity() {
   var inTrash=false
   var editing:String?=null
   var undoId:String?=null
+  fun keyboardWindow(){
+   dialog.window?.apply{
+    // AlertDialog was created without an editor; Android may mark it ALT_FOCUSABLE_IM.
+    clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_FULLSCREEN)
+    setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED)
+   }
+  }
+  fun hideRenameKeyboard(){
+   libraryRenameEditor?.let{input->
+    (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(input.windowToken,0)
+    input.clearFocus()
+   }
+   libraryRenameEditor=null
+  }
+  fun focusRename(input:EditText){
+   keyboardWindow()
+   input.requestFocus()
+   // PopupMenu dismissal can return focus to the dialog a few frames later.
+   // Bounded retries handle that transition without continuously forcing the IME.
+   fun show(){
+    if(!dialog.isShowing||libraryRenameEditor!==input||!input.isAttachedToWindow||!input.hasWindowFocus())return
+    input.requestFocus()
+    input.requestRectangleOnScreen(android.graphics.Rect(0,0,input.width,input.height),true)
+    if(android.os.Build.VERSION.SDK_INT>=30){
+     if(input.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime())==true)return
+     input.windowInsetsController?.show(android.view.WindowInsets.Type.ime())
+    }
+    (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+   }
+   input.post{show()}
+   for(delay in longArrayOf(100L,300L,650L))input.postDelayed({show()},delay)
+  }
   fun busy():Boolean{
    if(modelBusy()){showBusyModelNotice();return true}
    return false
@@ -1934,6 +1967,8 @@ class MainActivity : Activity() {
   }
   fun refresh(){
    val previousScroll=scroll.scrollY
+   libraryRenameEditor=null
+   scroll.layoutParams=LinearLayout.LayoutParams(-1,if(editing==null)listHeight else (resources.displayMetrics.heightPixels*.25f).toInt().coerceAtLeast(dp(112)))
    rows.removeAllViews()
    library.isEnabled=inTrash;trash.isEnabled=!inTrash
    hint.text=if(inTrash)"删除的素材保存在这里，可随时恢复。不会释放磁盘空间。" else "轻点打开 · 长按或点击 ⋮ 管理素材"
@@ -1955,21 +1990,28 @@ class MainActivity : Activity() {
     val card=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(56)}
     val title=localModelName(file)
     if(editing==id&&!inTrash){
+     card.orientation=LinearLayout.VERTICAL
      val input=EditText(ctx).apply{
-      setSingleLine(true);setText(title.removeSuffix(".glb"));selectAll()
-      filters=arrayOf(android.text.InputFilter.LengthFilter(90))
       inputType=android.text.InputType.TYPE_CLASS_TEXT
+      setSingleLine(true);setText(title.removeSuffix(".glb"));setSelection(text.length)
+      filters=arrayOf(android.text.InputFilter.LengthFilter(90))
+      isFocusable=true;isFocusableInTouchMode=true;showSoftInputOnFocus=true
+      hint="输入素材名称";contentDescription="素材名称"
      }
-     card.addView(input,LinearLayout.LayoutParams(0,-2,1f))
+     libraryRenameEditor=input
+     card.addView(input,LinearLayout.LayoutParams(-1,dp(52)))
      val save=Button(ctx).apply{text="保存";isAllCaps=false;minWidth=0}
      val cancel=Button(ctx).apply{text="取消";isAllCaps=false;minWidth=0}
-     card.addView(save);card.addView(cancel)
+     val actions=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL}
+     actions.addView(save,LinearLayout.LayoutParams(0,dp(48),1f))
+     actions.addView(cancel,LinearLayout.LayoutParams(0,dp(48),1f))
+     card.addView(actions,LinearLayout.LayoutParams(-1,-2))
      fun commitName(){
       if(busy())return
       runCatching{ModelFiles.rename(ctx,id,input.text.toString())}.fold(onSuccess={name->
        if(file==loadedModelFile)syncLoadedModel()
        editing=null
-       (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(input.windowToken,0)
+       hideRenameKeyboard()
        report("素材已重命名："+name);refresh()
       },onFailure={input.error=it.message?:"无法保存名称"})
      }
@@ -1977,12 +2019,12 @@ class MainActivity : Activity() {
      input.setOnEditorActionListener{_,action,_->if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){commitName();true}else false}
      input.imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_DONE
      cancel.setOnClickListener{
-      (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(input.windowToken,0)
+      hideRenameKeyboard()
       editing=null;refresh()
      }
      rows.addView(card,LinearLayout.LayoutParams(-1,-2))
-     input.requestFocus()
-     input.post{if(input.isAttachedToWindow)(getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)}
+     input.setOnClickListener{focusRename(input)}
+     focusRename(input)
      continue
     }
     val tag=if((counts[title]?:0)>1)" · "+id.take(8) else ""
@@ -2031,14 +2073,14 @@ class MainActivity : Activity() {
    }
    scroll.post{if(editing==null)scroll.scrollTo(0,previousScroll)}
   }
-  library.setOnClickListener{editing=null;inTrash=false;refresh()}
-  trash.setOnClickListener{editing=null;inTrash=true;refresh()}
+  library.setOnClickListener{hideRenameKeyboard();editing=null;inTrash=false;refresh()}
+  trash.setOnClickListener{hideRenameKeyboard();editing=null;inTrash=true;refresh()}
   undo.setOnClickListener{undoId?.let{restore(it)};refresh()}
-  dialog.setOnDismissListener{modelLibraryOpen=false}
+  dialog.setOnDismissListener{hideRenameKeyboard();modelLibraryOpen=false}
   dialog.setOnShowListener{
    modelLibraryOpen=true
    dialog.window?.setLayout(-1,-2)
-   dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+   keyboardWindow()
    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{if(!busy()){dialog.dismiss();beginModelImport()}}
    refresh()
   }

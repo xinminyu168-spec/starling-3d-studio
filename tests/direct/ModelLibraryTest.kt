@@ -305,6 +305,11 @@ class ModelLibraryTest {
                 device.wait(Until.findObject(By.text("重命名")), 10_000)!!.click()
                 val editor=device.wait(Until.findObject(By.clazz("android.widget.EditText")),10_000)
                 assertNotNull(editor)
+                waitUntil(scenario,"Rename field did not receive window focus and open software keyboard"){
+                    val input=value(it,"libraryRenameEditor") as? android.widget.EditText
+                    input!=null && input.hasFocus() && input.hasWindowFocus() &&
+                        (android.os.Build.VERSION.SDK_INT<30 || input.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime())==true)
+                }
                 editor!!.text="Renamed-"+tag
                 device.wait(Until.findObject(By.text("保存")),10_000)!!.click()
                 val newName="Renamed-"+tag+".glb"
