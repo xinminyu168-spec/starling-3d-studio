@@ -1,7 +1,4 @@
 __pycache__/
 .pytest_cache/
-*.blend
 *.blend1
-blender_assets.cats.txt
-library/
 previews/
