@@ -1965,13 +1965,13 @@ class MainActivity : Activity() {
       if(busy())return
       PopupMenu(ctx,more).apply{
        menu.add(0,1,0,"重命名")
-       menu.add(0,2,1,"移入回收站").isEnabled=!active
+       menu.add(0,2,1,if(active)"使用中 · 不可删除" else "移入回收站")
        setOnMenuItemClickListener{item->
         if(busy())return@setOnMenuItemClickListener true
         when(item.itemId){
          1->{editing=id;refresh()}
          2->{
-          if(file==loadedModelFile||file==importedFile)report("请先切换到其他素材")
+          if(file==loadedModelFile||file==importedFile)report("素材正在使用，请先切换到其他素材")
           else runCatching{ModelFiles.trash(ctx,id)}.fold(onSuccess={
            undoId=id;noticeText.text="已移入回收站";notice.visibility=android.view.View.VISIBLE;editing=null;refresh()
           },onFailure={report(it.message?:"删除失败")})
