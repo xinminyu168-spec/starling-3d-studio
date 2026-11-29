@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "enabled": false,
+  "enabled": true,
   "revision": "R5",
   "sourceSha256": "c661f095cc5794bbefc75768f958413913afbcd9c1ea492ed1d67b3a4c529aaa",
   "recipe": "opaque-regional-pbr-v5",
   "detail": 0.18,
   "roughnessDelta": 0.025,
-  "note": "R5：显著重建粗糙度分区，强化色彩图暗部及布料层次，无损 PBR 贴图，保留原法线与原模型。需 V9.5；测试与签名发布通过后启用。"
+  "note": "R5：显著重建粗糙度分区，强化色彩图暗部及布料层次，无损 PBR 贴图，保留原法线与原模型。需 V9.5 或以上。"
 }
