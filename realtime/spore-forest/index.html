@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>孢子之森</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=ZCOOL+XiaoWei&display=swap">
+<style>
+/* 布局：全屏微距画面；界面像一本野外观察笔记——纸色细字、苔绿与琥珀点缀，只贴在画面边缘 */
+:root {
+  color-scheme: dark;
+  --ground: #0b0d09;            /* 加载前底色：林下的暗 */
+  --glass: rgba(14, 17, 12, 0.58);
+  --glass-strong: rgba(14, 17, 12, 0.86);
+  --paper: #efe7d2;             /* 纸色：主文字 */
+  --muted: #b9b49a;             /* 苔灰：次要文字 */
+  --faint: rgba(239, 231, 210, 0.14);
+  --amber: #e3a457;             /* 琥珀：强调 */
+  --moss: #9bb661;              /* 苔绿：开关打开 */
+  --danger: #f0a08a;
+  --font-display: "ZCOOL XiaoWei", "Songti SC", "STSong", "Noto Serif SC", serif;
+  --font-body: system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-data: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --r: 12px;
+}
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--ground); color: var(--paper); font: 14px/1.5 var(--font-body); overflow: hidden;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  -webkit-tap-highlight-color: transparent;
+}
+[hidden] { display: none !important; }
+#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: calc(env(safe-area-inset-top, 0px) + 130px); z-index: 0; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(8, 10, 7, 0.55), rgba(8, 10, 7, 0));
+}
+.brand, #stats, .dock, #toast, #card, #af { z-index: 1; }
+#loading, #err { z-index: 3; }
+
+.brand {
+  position: fixed; top: calc(env(safe-area-inset-top, 0px) + 14px); left: max(16px, env(safe-area-inset-left, 0px));
+  display: grid; gap: 2px; pointer-events: none; text-shadow: 0 1px 14px rgba(0,0,0,.5);
+}
+.brand h1 { margin: 0; font: 400 clamp(24px, 5vw, 34px)/1.05 var(--font-display); letter-spacing: .14em; }
+.brand p { margin: 0; color: var(--paper); opacity: .85; font-size: 12px; letter-spacing: .08em; }
+.brand .units { font: 11px/1.4 var(--font-data); color: var(--paper); opacity: .62; font-variant-numeric: tabular-nums; }
+
+#stats {
+  position: fixed; top: calc(env(safe-area-inset-top, 0px) + 14px); right: max(16px, env(safe-area-inset-right, 0px));
+  max-width: min(62vw, 440px); padding: 6px 10px; border-radius: 8px; background: var(--glass);
+  font: 11px/1.4 var(--font-data); font-variant-numeric: tabular-nums; text-align: right;
+}
+
+/* 点按菌菇出现的观察卡 */
+#card {
+  position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 70px); transform: translateX(-50%);
+  min-width: 200px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 10px 16px 11px; border-radius: var(--r);
+  background: var(--glass-strong); border: 1px solid var(--faint); display: grid; gap: 2px; text-align: center; pointer-events: none;
+}
+#card .nm { font: 400 20px/1.2 var(--font-display); letter-spacing: .1em; }
+#card .lt { font-size: 11px; color: var(--muted); font-style: italic; }
+#card .meta { font: 12px var(--font-data); color: var(--paper); font-variant-numeric: tabular-nums; }
+#card .bar { height: 3px; background: var(--faint); border-radius: 2px; overflow: hidden; margin-top: 4px; }
+#card .bar i { display: block; height: 100%; background: var(--amber); }
+
+/* 微距对焦框 */
+#af { position: fixed; width: 44px; height: 44px; margin: -22px 0 0 -22px; pointer-events: none; opacity: 0; transition: opacity .5s ease; }
+#af::before, #af::after { content: ""; position: absolute; inset: 0; border: 1.5px solid var(--amber); border-radius: 3px;
+  clip-path: polygon(0 0, 30% 0, 30% 8%, 8% 8%, 8% 30%, 0 30%, 0 70%, 8% 70%, 8% 92%, 30% 92%, 30% 100%, 0 100%, 0 0, 100% 0, 100% 30%, 92% 30%, 92% 8%, 70% 8%, 70% 0, 100% 0, 100% 100%, 70% 100%, 70% 92%, 92% 92%, 92% 70%, 100% 70%, 100% 100%); }
+#af.on { opacity: 1; animation: af .6s ease-out; }
+@keyframes af { from { transform: scale(1.5); } to { transform: scale(1); } }
+
+.dock {
+  position: fixed; left: 0; right: 0; bottom: 0; display: grid; justify-items: center; gap: 10px; pointer-events: none;
+  padding: 0 max(16px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 14px) max(16px, env(safe-area-inset-left, 0px));
+}
+.bar {
+  pointer-events: auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 6px; max-width: 100%; box-sizing: border-box;
+  border-radius: calc(var(--r) + 6px); background: var(--glass); border: 1px solid var(--faint);
+  backdrop-filter: blur(10px) saturate(1.1); -webkit-backdrop-filter: blur(10px) saturate(1.1);
+}
+.bar button, .seg button, .tog {
+  appearance: none; border: 0; border-radius: var(--r); min-height: 40px; padding: 0 13px; background: transparent; color: var(--paper);
+  font: 500 13px/1 var(--font-body); letter-spacing: .04em; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap;
+}
+.bar button:hover, .seg button:hover, .tog:hover { background: var(--faint); }
+button:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.bar button[aria-pressed="true"], .bar button[aria-expanded="true"] { background: var(--faint); color: var(--amber); }
+.val { color: var(--amber); font-variant-numeric: tabular-nums; }
+
+.panel {
+  pointer-events: auto; width: min(440px, 100%); box-sizing: border-box; padding: 14px 16px; border-radius: calc(var(--r) + 6px);
+  background: var(--glass-strong); border: 1px solid var(--faint); display: grid; gap: 12px;
+}
+.panel h3 { margin: 0; font: 400 15px/1.2 var(--font-display); letter-spacing: .12em; color: var(--muted); }
+.row { display: grid; grid-template-columns: 4.5em 1fr; align-items: center; gap: 10px; }
+.row > label, .row > span { color: var(--muted); font-size: 13px; }
+input[type="range"] { width: 100%; accent-color: var(--amber); min-width: 0; }
+.ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding: 0 2px; }
+.seg { display: flex; gap: 4px; flex-wrap: wrap; }
+.seg button { min-height: 34px; padding: 0 12px; border: 1px solid var(--faint); }
+.seg button[aria-pressed="true"] { color: var(--ground); background: var(--amber); border-color: var(--amber); }
+.tog { min-height: 34px; border: 1px solid var(--faint); justify-self: start; }
+.tog[aria-pressed="true"] { color: var(--ground); background: var(--moss); border-color: var(--moss); }
+.hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+
+#toast {
+  position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); transform: translateX(-50%);
+  padding: 8px 14px; border-radius: 999px; background: var(--glass-strong); border: 1px solid var(--faint);
+  font-size: 13px; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis;
+}
+
+#loading {
+  position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center;
+  background: radial-gradient(110% 80% at 60% 35%, #2a2a16 0%, var(--ground) 68%);
+}
+#loading h2 { margin: 0; font: 400 clamp(36px, 10vw, 56px)/1.1 var(--font-display); letter-spacing: .22em; }
+#loading .sub { margin: 0; color: var(--muted); letter-spacing: .14em; }
+.track { width: min(280px, 70vw); height: 2px; background: var(--faint); border-radius: 2px; overflow: hidden; }
+#load-bar { height: 100%; width: 0; background: var(--amber); transition: width .3s ease; }
+#load-step { font: 12px var(--font-data); color: var(--muted); min-height: 1.4em; }
+
+#err { position: fixed; inset: 0; display: grid; place-content: center; padding: 0 24px; background: rgba(11, 13, 9, 0.93); text-align: center; gap: 10px; }
+#err h2 { margin: 0; font: 400 24px var(--font-display); color: var(--danger); }
+#err p { margin: 0; max-width: 32em; }
+
+@media (max-width: 560px) {
+  .bar { gap: 2px; flex-wrap: nowrap; }
+  .bar button { padding: 0 9px; font-size: 12px; }
+  .bar .lbl { display: none; }
+  .brand .units { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { #load-bar, #af { transition: none; animation: none; } }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="微观森林实时三维场景：拖动旋转，双指缩放，点按对焦"></canvas>
+
+<header class="brand">
+  <h1>孢子之森</h1>
+  <p>微观秘境 · 实时程序化场景</p>
+  <span class="units">种子 1129 · 地面 12×18 m · 镜头高 0.35 m（虚拟微观尺度）</span>
+</header>
+
+<div id="stats" hidden>统计中…</div>
+<div id="card" hidden aria-live="polite">
+  <span class="nm" id="card-name"></span>
+  <span class="lt" id="card-latin"></span>
+  <span class="meta" id="card-meta"></span>
+  <span class="bar"><i id="card-grow"></i></span>
+</div>
+<div id="af"></div>
+<div id="toast" role="status" hidden></div>
+
+<div class="dock">
+  <section class="panel" id="panel-light" hidden aria-label="光线时段">
+    <h3>光线时段</h3>
+    <input id="tod" type="range" min="0" max="1" step="0.01" value="0" aria-label="光线时段">
+    <div class="ticks"><span>晨光</span><span>正午</span><span>黄昏</span><span>夜光</span></div>
+    <p class="hint">晨光从右后方斜穿菌盖缝隙；夜里只有菌丝和夜光小菇发出很淡的绿光。</p>
+  </section>
+  <section class="panel" id="panel-set" hidden aria-label="设置">
+    <h3>设置</h3>
+    <div class="row"><span>画质</span><div class="seg" id="seg-tier"><button type="button" data-t="high">高</button><button type="button" data-t="mid">中</button><button type="button" data-t="low">流畅</button></div></div>
+    <div class="row"><span>速度</span><div class="seg" id="seg-speed"><button type="button" data-s="0.25">0.25×</button><button type="button" data-s="1">1×</button><button type="button" data-s="2">2×</button><button type="button" data-s="5">5×</button></div></div>
+    <div class="row"><span>效果</span><div class="seg"><button type="button" class="tog" id="tog-dof" aria-pressed="true">景深</button><button type="button" class="tog" id="tog-sound" aria-pressed="false">环境声</button><button type="button" class="tog" id="tog-stats" aria-pressed="false">读数</button></div></div>
+    <p class="hint">点按画面任意处对焦；点到菌菇会显示它的名字和生长进度。「复位」让对焦回到自动。</p>
+  </section>
+  <nav class="bar" aria-label="场景控制">
+    <button id="btn-view" type="button"><span class="lbl">视角</span> <span class="val" id="view-name">微距</span></button>
+    <button id="btn-reset" type="button">复位</button>
+    <button id="btn-pause" type="button" aria-pressed="false"><span id="pause-label">暂停</span></button>
+    <button id="btn-grow" type="button">重新生长</button>
+    <button id="btn-light" type="button" aria-expanded="false" aria-controls="panel-light">光线 <span class="val" id="tod-name">晨光</span></button>
+    <button id="btn-set" type="button" aria-expanded="false" aria-controls="panel-set">设置</button>
+  </nav>
+</div>
+
+<div id="loading">
+  <h2>孢子之森</h2>
+  <p class="sub">微观秘境</p>
+  <div class="track"><div id="load-bar"></div></div>
+  <div id="load-step">准备中</div>
+</div>
+<div id="err" hidden><h2>没能启动</h2><p id="err-msg"></p></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
