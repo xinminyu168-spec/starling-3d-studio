@@ -30,8 +30,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 90
-  versionName '8.8'
+  versionCode 91
+  versionName '8.9'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -90,14 +90,32 @@ class MainActivity : Activity() {
  private var checking = false
  private var version = ""
  private var lastCheck = 0L
+ private var lastPreviewFrame=0L
+ private var smoothPreview=true
+ private var pendingPose=false
+ private var pendingProjectSave=false
+ private var lastPoseChange=0L
  private val frames = Choreographer.getInstance()
  private val ticker = object : Choreographer.FrameCallback {
   override fun doFrame(t: Long) {
    if (!active) return
-   if(spinning&&!exportBusy){yaw=(yaw+0.45f)%360f;applyTransform()}
-   if(viewer.view.viewport.width!=lastLensW||viewer.view.viewport.height!=lastLensH)applyLensProjection()
-   viewer.render(t)
-   loadProgress()
+   // Pace interactive previews independently of 120/144 Hz display refresh.
+   // Loading and offscreen readback must keep progressing without the preview cap.
+   val interval=if(smoothPreview)33_333_333L else 16_666_667L
+   val elapsed=t-lastPreviewFrame
+   if(loading||exportBusy||lastPreviewFrame==0L||elapsed>=interval-1_500_000L){
+    val dt=if(lastPreviewFrame==0L)0f else (elapsed/1_000_000_000f).coerceIn(0f,.1f)
+    lastPreviewFrame=t
+    if(spinning&&!exportBusy){yaw=(yaw+27f*dt)%360f;pendingPose=true}
+    if(pendingPose){pendingPose=false;applyTransform()}
+    if(viewer.view.viewport.width!=lastLensW||viewer.view.viewport.height!=lastLensH)applyLensProjection()
+    viewer.render(t)
+    loadProgress()
+   }
+   // Save after a gesture settles, rather than serializing every drag event.
+   if(pendingProjectSave&&android.os.SystemClock.uptimeMillis()-lastPoseChange>=500L&&!loading&&!exportBusy){
+    pendingProjectSave=false;saveLocalProject()
+   }
    if(pendingModelImport!=null)startPendingModelImport()
    if (t-lastCheck>30_000_000_000L) { lastCheck=t; if(initialized&&!pausedResources)sync() }
    frames.postFrameCallback(this)
@@ -868,6 +886,7 @@ class MainActivity : Activity() {
   window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
   val frame=FrameLayout(this)
   frame.setBackgroundColor(Color.rgb(16,20,27))
+  smoothPreview=prefs.getBoolean("smoothPreview",true)
   surface=SurfaceView(this)
   frame.addView(surface,FrameLayout.LayoutParams(-1,-1))
   web=android.webkit.WebView(this)
@@ -1005,7 +1024,7 @@ class MainActivity : Activity() {
    surface.setOnTouchListener{_,event->
     when(event.actionMasked){
      MotionEvent.ACTION_DOWN->{lastX=event.x;lastY=event.y;true}
-     MotionEvent.ACTION_MOVE->{if(!loading&&!candidateImporting&&viewer.asset!=null){yaw=(yaw+(event.x-lastX)*.35f)%360f;pitch=(pitch+(event.y-lastY)*.25f).coerceIn(-85f,85f);spinning=false;applyTransform()};lastX=event.x;lastY=event.y;true}
+     MotionEvent.ACTION_MOVE->{if(!loading&&!candidateImporting&&viewer.asset!=null){yaw=(yaw+(event.x-lastX)*.35f)%360f;pitch=(pitch+(event.y-lastY)*.25f).coerceIn(-85f,85f);spinning=false;pendingPose=true};lastX=event.x;lastY=event.y;true}
      MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->true
      else->true
     }
@@ -1115,7 +1134,7 @@ class MainActivity : Activity() {
      val j=JSONObject(data)
      when(command){
       "ready"->{if(selected=="imported")syncLocalUi();syncDetailAA();js("window.studioCandidate&&studioCandidate("+candidateMode+")");js("window.studioSourceBaseline&&studioSourceBaseline("+sourceBaseline+");window.studioLensZoom&&studioLensZoom("+lensZoom+")");js("window.studioLightProfile&&studioLightProfile("+lightProfile+")");js("window.studioIris&&studioIris("+(eyeActive&&!loading)+");window.studioIrisStrength&&studioIrisStrength("+irisStrength+")");js("window.studioPores&&studioPores("+poreStrength+")");js("window.studioSkin&&studioSkin("+skinSoftness+")");js("window.studioRefine&&studioRefine("+refineAtlas+")");js("window.studioLook&&studioLook("+cinematic+")");js("studioStatus("+JSONObject.quote(status.text.toString())+");studioModel("+JSONObject.quote(selected)+")");if(loading)js("window.studioProgress&&studioProgress("+lastLoadPercent.coerceAtLeast(0)+")") else if(viewer.asset!=null)syncLoadedModel()}
-      "pose"->{yaw=j.optDouble("yaw",0.0).toFloat();pitch=j.optDouble("pitch",0.0).toFloat().coerceIn(-85f,85f);zoom=j.optDouble("zoom",1.0).toFloat().coerceIn(.3f,2.5f);panX=j.optDouble("x",0.0).toFloat().coerceIn(-1.5f,1.5f);panY=j.optDouble("y",0.0).toFloat().coerceIn(-1.5f,1.5f);spinning=j.optBoolean("spin",false);applyTransform()}
+      "pose"->{yaw=j.optDouble("yaw",0.0).toFloat();pitch=j.optDouble("pitch",0.0).toFloat().coerceIn(-85f,85f);zoom=j.optDouble("zoom",1.0).toFloat().coerceIn(.3f,2.5f);panX=j.optDouble("x",0.0).toFloat().coerceIn(-1.5f,1.5f);panY=j.optDouble("y",0.0).toFloat().coerceIn(-1.5f,1.5f);spinning=j.optBoolean("spin",false);pendingPose=true;pendingProjectSave=true;lastPoseChange=android.os.SystemClock.uptimeMillis()}
       "model"->when(val mode=j.optString("mode")){
        "imported"->showModelLibrary()
        "full","mobile"->switchToOriginal(mode)
@@ -1211,7 +1230,8 @@ class MainActivity : Activity() {
       "rollback"->{android.app.AlertDialog.Builder(this@MainActivity).setTitle("恢复内置资源？").setMessage("仅恢复内置模型和光照，保留原始素材。").setNegativeButton("取消",null).setPositiveButton("恢复"){_,_->for(m in listOf("full","mobile")){File(filesDir,"model-"+m+".glb").delete()};getSharedPreferences("native_resource_updates",0).edit().clear().apply();pausedResources=true;prefs.edit().putBoolean("paused",true).apply();returnToBuiltIn();js("studioDefaults()");status.text="已恢复内置资源，自动资源检测已暂停"}.show()}
      }
     }catch(e:Exception){status.text="操作失败："+e.message}
-    if(command!="ready"&&command!="restore"&&!candidateImporting&&!loading&&!exportBusy&&!eyePreparing)saveLocalProject()
+    if(command=="params"||command=="pores"){pendingProjectSave=true;lastPoseChange=android.os.SystemClock.uptimeMillis()}
+    else if(command!="pose"&&command!="ready"&&command!="restore"&&!candidateImporting&&!loading&&!exportBusy&&!eyePreparing)saveLocalProject()
    }
   }
  }
@@ -1667,19 +1687,25 @@ class MainActivity : Activity() {
  }
  private fun showLocalRenderSettings(){
   if(selected!="imported"||loading||candidateImporting||exportBusy||viewer.asset==null){Toast.makeText(this,"请先加载本地模型",Toast.LENGTH_SHORT).show();return}
-  val labels=arrayOf("最高画质","布光方案","影视/保真切换","近景抗锯齿","渲染参数","保存当前工程")
+  val labels=arrayOf("最高画质","布光方案","影视/保真切换","近景抗锯齿","渲染参数","保存当前工程",if(smoothPreview)"当前：流畅预览 · 切换全画质预览" else "当前：全画质预览 · 切换流畅预览")
   android.app.AlertDialog.Builder(this).setTitle("模型渲染设置").setItems(labels){_,i->
    if(loading||candidateImporting||exportBusy)return@setItems
-   when(i){0->maximumPreset();1->chooseLightProfile();2->{cinematic=!cinematic;applyStudioLook()};3->toggleDetailAA();4->showLocalSliders();5->status.text="当前工程已保存"}
+   when(i){0->maximumPreset();1->chooseLightProfile();2->{cinematic=!cinematic;applyStudioLook()};3->toggleDetailAA();4->showLocalSliders();5->status.text="当前工程已保存";6->setSmoothPreview(!smoothPreview)}
    syncLocalUi();saveLocalProject()
   }.setNegativeButton("关闭",null).show()
+ }
+ private fun setSmoothPreview(enabled:Boolean){
+  smoothPreview=enabled;lastPreviewFrame=0L
+  prefs.edit().putBoolean("smoothPreview",enabled).apply()
+  applyStudioLook();syncDetailAA()
+  status.text=if(enabled)"流畅预览 · 30 FPS目标 · 原贴图与高清导出不变" else "全画质预览 · 60 FPS目标（实际帧率取决于设备）"
  }
  private fun showLocalSliders(){
   val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,8,24,8)}
   fun bar(label:String,current:Float,min:Float,max:Float,update:(Float)->Unit){
    val title=TextView(this);panel.addView(title);fun text(v:Float){title.text=label+" "+String.format(java.util.Locale.ROOT,"%.2f",v)}
    text(current);panel.addView(SeekBar(this).apply{this.max=100;progress=((current-min)/(max-min)*100).toInt().coerceIn(0,100);setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-    override fun onProgressChanged(seekBar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser){val v=min+(max-min)*progress/100f;update(v);text(v);applyStudioLook()}}
+    override fun onProgressChanged(seekBar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser){val v=min+(max-min)*progress/100f;update(v);text(v);lighting(exp,if(flat)0f else keyPower,if(flat)2f else ambientPower)}}
     override fun onStartTrackingTouch(seekBar:SeekBar?){}
     override fun onStopTrackingTouch(seekBar:SeekBar?){saveLocalProject();syncLocalUi()}
    })})
@@ -2129,12 +2155,14 @@ class MainActivity : Activity() {
  private fun maximumPreset(){
   if(exportBusy||loading){Toast.makeText(this,"请先完成当前操作",Toast.LENGTH_SHORT).show();return}
   if(selected=="imported"||candidateMode!=0){
+   smoothPreview=false;prefs.edit().putBoolean("smoothPreview",false).apply()
    cinematic=true;qualityLevel=2.0;flat=false;detailAA=false;exp=1.04f;keyPower=1f;ambientPower=1f;lightProfile=4;syncDetailAA();applyStudioLook()
    if(selected=="imported"){applyLocalNativeTuning();syncLocalUi();saveLocalProject()}else js("window.studioMaximum&&studioMaximum();studioModel("+JSONObject.quote(selected)+")")
    status.text="当前模型最高画质 · 保留已设置材质效果";return
   }
   val reload=candidateMode!=0||sourceBaseline||!regionModel||selected!="full"||!cinematic||!refineAtlas||diagnostic
   sourceBaseline=false;js("window.studioSourceBaseline&&studioSourceBaseline(false)")
+  smoothPreview=false;prefs.edit().putBoolean("smoothPreview",false).apply()
   cinematic=true;refineAtlas=true;diagnostic=false;selected="full";qualityLevel=2.0;flat=false
   exp=1.04f;keyPower=1f;ambientPower=1f;lightProfile=4;detailAA=false;syncDetailAA()
   prefs.edit().putBoolean("cinematic",true).putBoolean("refineAtlas",true).putString("model","full").putInt("lightProfile",4).apply()
@@ -2479,23 +2507,25 @@ class MainActivity : Activity() {
   if(loading||exportBusy||eyePreparing||diagnostic||viewer.asset==null)return
   if(!cinematic||qualityLevel<2){Toast.makeText(this,"请先开启最高画质",Toast.LENGTH_SHORT).show();return}
   detailAA=!detailAA
+  if(detailAA){smoothPreview=false;prefs.edit().putBoolean("smoothPreview",false).apply()}
   applyStudioLook();syncDetailAA()
   status.text=if(detailAA)"近景清晰度 B · 关闭 TAA，保留 4× MSAA" else "近景清晰度 A · 原影视 TAA"
  }
  private fun configureLook(v:com.google.android.filament.View,quality:Boolean,export:Boolean=false,longEdge:Int=0,highDepth:Boolean=false,detailOverride:Boolean=detailAA){
-  val msaa=!highDepth&&qualityLevel>1&&(!export||longEdge<=3840)
+  val fastPreview=smoothPreview&&!export
+  val msaa=!fastPreview&&!highDepth&&qualityLevel>1&&(!export||longEdge<=3840)
   val clarity=detailOverride&&quality&&qualityLevel>=2&&msaa
   v.setPostProcessingEnabled(!highDepth)
   v.setColorGrading(if(quality)cinematicGrading else neutralGrading)
   v.setDynamicResolutionOptions(com.google.android.filament.View.DynamicResolutionOptions().apply{enabled=false})
   v.setShadowingEnabled(quality)
-  v.setShadowType(if(quality)com.google.android.filament.View.ShadowType.PCSS else com.google.android.filament.View.ShadowType.PCF)
+  v.setShadowType(if(quality&&!fastPreview)com.google.android.filament.View.ShadowType.PCSS else com.google.android.filament.View.ShadowType.PCF)
   v.setSoftShadowOptions(com.google.android.filament.View.SoftShadowOptions().apply{penumbraScale=1.2f;penumbraRatioScale=1f})
   v.setAmbientOcclusionOptions(com.google.android.filament.View.AmbientOcclusionOptions().apply{
    enabled=quality&&!highDepth&&qualityLevel>=1.0
    radius=.035f;intensity=.35f;power=1f
-   resolution=if(qualityLevel>=2&&(!export||longEdge<=3840))1f else .5f
-   this.quality=com.google.android.filament.View.QualityLevel.HIGH
+   resolution=if(!fastPreview&&qualityLevel>=2&&(!export||longEdge<=3840))1f else .5f
+   this.quality=if(fastPreview)com.google.android.filament.View.QualityLevel.MEDIUM else com.google.android.filament.View.QualityLevel.HIGH
    lowPassFilter=com.google.android.filament.View.QualityLevel.HIGH
    upsampling=com.google.android.filament.View.QualityLevel.HIGH
   })
@@ -2504,7 +2534,7 @@ class MainActivity : Activity() {
    sharpness=.18f;upscaling=false;preventFlickering=true
   })
   v.antiAliasing=if(highDepth||clarity||quality&&!export)com.google.android.filament.View.AntiAliasing.NONE else com.google.android.filament.View.AntiAliasing.FXAA
-  v.setRenderQuality(com.google.android.filament.View.RenderQuality().apply{hdrColorBuffer=com.google.android.filament.View.QualityLevel.ULTRA})
+  v.setRenderQuality(com.google.android.filament.View.RenderQuality().apply{hdrColorBuffer=if(fastPreview)com.google.android.filament.View.QualityLevel.HIGH else com.google.android.filament.View.QualityLevel.ULTRA})
   v.setDithering(com.google.android.filament.View.Dithering.NONE)
   v.setMultiSampleAntiAliasingOptions(com.google.android.filament.View.MultiSampleAntiAliasingOptions().apply{
    enabled=msaa
@@ -2819,8 +2849,8 @@ class MainActivity : Activity() {
   super.onSaveInstanceState(outState)
   pendingModelImport?.let{outState.putString("pendingModelImport",it.toString())}
  }
- override fun onResume() { super.onResume(); active=true; frames.postFrameCallback(ticker); if(initialized){if(!pausedResources)sync();appUpdates.start()} }
- override fun onPause() { saveLocalProject();active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
+ override fun onResume() { super.onResume(); active=true; lastPreviewFrame=0L; frames.removeFrameCallback(ticker); frames.postFrameCallback(ticker); if(initialized){if(!pausedResources)sync();appUpdates.start()} }
+ override fun onPause() { pendingProjectSave=false;saveLocalProject();active=false; frames.removeFrameCallback(ticker); appUpdates.stop(); super.onPause() }
 }
 EOF
 mkdir -p app/src/main/res/xml
