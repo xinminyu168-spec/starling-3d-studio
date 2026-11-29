@@ -23,14 +23,17 @@ jobs:
         run: |
           bash native-v3/bootstrap.sh
           python godot-migration/android/prepare-embedded.py
-      - name: Build same-package ARM64 experiment (debug only, never publish)
+      - name: Build same-package ARM64 V9.9.0 candidate (unsigned for production, never publish debug)
         run: bash godot-migration/android/build-with-network-retry.sh :app:assembleDebug
       - name: Verify APK package and Godot engine assets
         run: |
           set -euo pipefail
           apk=native-v3/app/build/outputs/apk/debug/app-debug.apk
           sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          "$sdk/build-tools/35.0.0/aapt" dump badging "$apk" | head -n1 | grep -F "package: name='com.xs.character.viewer'"
+          "$sdk/build-tools/35.0.0/aapt" dump badging "$apk" > /tmp/badging.txt
+          grep -F "package: name='com.xs.character.viewer' versionCode='102' versionName='9.9.0'" /tmp/badging.txt
+          "$sdk/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          sha256sum "$apk"
           "$sdk/build-tools/35.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml > /tmp/manifest.txt
           grep -F 'com.xs.character.viewer.updates' /tmp/manifest.txt
           grep -F 'com.xs.character.viewer.fileprovider' /tmp/manifest.txt
@@ -48,7 +51,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: starling-godot-embedding-debug-only
+          name: starling-godot-v9.9.0-b102-debug-only
           path: native-v3/app/build/outputs/apk/debug/app-debug.apk
 
   android-runtime:

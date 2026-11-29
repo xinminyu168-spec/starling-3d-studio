@@ -9,6 +9,9 @@ def replace(path, old, new):
     s=path.read_text()
     assert s.count(old)==1, f'Expected exactly one anchor: {path}: {old}'
     path.write_text(s.replace(old,new))
+# Candidate-only version bump; the released bootstrap is untouched.
+replace(app/'build.gradle', "versionCode 101", "versionCode 102")
+replace(app/'build.gradle', "versionName '9.8.1'", "versionName '9.9.0'")
 replace(app/'build.gradle', "implementation 'androidx.core:core:1.13.1'", """implementation 'androidx.core:core:1.13.1'
  implementation 'org.godotengine:godot:4.5.1.stable'
  implementation 'androidx.fragment:fragment:1.8.5'
@@ -19,7 +22,7 @@ replace(app/'src/main/AndroidManifest.xml', 'android:name="androidx.core.content
 (java/'StarlingUpdateProvider.kt').write_text('package com.starling.filament\n\nclass StarlingUpdateProvider : androidx.core.content.FileProvider()\n')
 replace(app/'src/main/AndroidManifest.xml', '  <activity android:name="com.starling.filament.MainActivity"', '''  <activity android:name="com.starling.filament.GodotPreviewActivity" android:exported="false" android:process=":godot_preview" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"/>
   <activity android:name="com.starling.filament.MainActivity"''')
-replace(java/'MainActivity.kt', '  group("系统与更新",listOf(', '''  group("引擎实验",listOf("Godot 只读预览" to {openGodotPreview()}))
+replace(java/'MainActivity.kt', '  group("系统与更新",listOf(', '''  group("引擎实验",listOf("Godot 体验预览" to {openGodotPreview()}))
   group("系统与更新",listOf(''')
 replace(java/'MainActivity.kt', ' private fun showStandaloneSettings(){', ''' private var godotResumeFile:File?=null
  private fun restoreAfterGodot(){
