@@ -85,6 +85,23 @@ class ModelLodTest {
    assertEquals(8,bitmap.width);assertEquals(8,bitmap.height);bitmap.recycle()
   }
  }
+ @Test fun r5RebuildsRoughnessAndPreservesGeometry(){
+  val mask=DoubleArray(4)
+  val skin=Color.rgb(195,155,139);val cloth=Color.rgb(65,33,70)
+  val mr=Color.rgb(255,245,0)
+  val a=RegionalArt.strongRoughness(mr,skin,mask);val b=RegionalArt.strongRoughness(mr,cloth,mask)
+  assertTrue(Color.green(a)<140);assertTrue(Color.green(b) in 160..200)
+  assertEquals(255,Color.red(a));assertEquals(0,Color.blue(a))
+  val metal=Color.rgb(255,245,255);assertEquals(metal,RegionalArt.strongRoughness(metal,skin,mask))
+  val raw=fixture();val file=ModelFiles.install(c,raw.inputStream())
+  val hash=file.name.removeSuffix(".glb")
+  val derived=ModelArtUpdates.apply(c,file,ModelArtUpdates.Update("TEST-R5",hash,"test",.18,.025,false,true,true))
+  assertArrayEquals(raw,file.readBytes());ModelFiles.verifyStored(derived)
+  val (oldDoc,oldBin)=unpack(raw);val (doc,bin)=unpack(derived.readBytes())
+  assertEquals("image/png",doc.getJSONArray("images").getJSONObject(1).getString("mimeType"))
+  fun view(j:JSONObject,b:ByteArray,i:Int):ByteArray{val v=j.getJSONArray("bufferViews").getJSONObject(i);val o=v.optInt("byteOffset",0);return b.copyOfRange(o,o+v.getInt("byteLength"))}
+  for(i in 2..6)assertArrayEquals(view(oldDoc,oldBin,i),view(doc,bin,i))
+ }
  @Test fun lodPreservesTextureBytesAndSource(){
   val src=File.createTempFile("lod-test-",".glb",c.cacheDir)
   val dst=File(c.cacheDir,src.nameWithoutExtension+"-reduced.glb")
