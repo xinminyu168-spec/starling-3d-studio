@@ -208,6 +208,81 @@ class GodotEmbeddingTest {
         }finally{result.delete();file.delete()}
     }
 
+    @Test fun savedLightingChangesActualRenderedPixelsWithoutMutatingProject() {
+        val file=ins.context.assets.open("fixture.glb").use{ModelFiles.install(ctx,it)}
+        val hash=ModelFiles.digest(file)
+        val output=File(ctx.getExternalFilesDir(null),"godot-evidence").apply{mkdirs()}
+        val projects=ctx.getSharedPreferences("studio_model_projects",0)
+        val previous=projects.getString("lastModel",null)
+        val projectKey="project-"+file.name
+        val previousState=projects.getString(projectKey,null)
+        fun sample(label:String,exposure:Double,ambient:Double):Bitmap {
+            val baseline=ProjectArchive.normalize(org.json.JSONObject().put("schema",1)
+                .put("exposure",exposure).put("ambient",ambient).put("key",0.0)
+                .put("flat",false).put("cinematic",false).put("lightProfile",0))
+            assertTrue(projects.edit().putString("lastModel",file.name).putString(projectKey,baseline.toString()).commit())
+            return ActivityScenario.launch(MainActivity::class.java).use{scenario->
+                fun loaded():Boolean {
+                    var ready=false
+                    if(scenario.state==Lifecycle.State.RESUMED)scenario.onActivity{a->
+                        fun read(n:String)=MainActivity::class.java.getDeclaredField(n).apply{isAccessible=true}.get(a)
+                        ready=read("loadedModelFile")==file && read("loading")==false && read("candidateImporting")==false
+                    }
+                    return ready
+                }
+                waitFor("$label: original model did not load"){loaded()}
+                shell("logcat -c")
+                scenario.onActivity{a->MainActivity::class.java.getDeclaredMethod("openGodotPreview").apply{isAccessible=true}.invoke(a)}
+                val before=org.json.JSONObject(checkNotNull(projects.getString(projectKey,null)))
+                assertEquals(exposure,before.getDouble("exposure"),0.0001)
+                assertEquals(ambient,before.getDouble("ambient"),0.0001)
+                waitFor("$label: Godot did not render"){shell("logcat -d -t 2500").contains("STARLING_GODOT_ANDROID_FRAME_READY")}
+                SystemClock.sleep(800)
+                val frame=captureFrame(label)
+                File(output,"lighting-$label.png").outputStream().use{frame.compress(Bitmap.CompressFormat.PNG,100,it)}
+                device.pressBack()
+                waitFor("$label: original workspace did not resume",30){scenario.state==Lifecycle.State.RESUMED}
+                waitFor("$label: preview process remains",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
+                waitFor("$label: original model did not restore"){loaded()}
+                val after=org.json.JSONObject(checkNotNull(projects.getString(projectKey,null)))
+                for(key in before.keys())assertEquals("$label: changed $key",before.get(key).toString(),after.get(key).toString())
+                assertEquals(hash,ModelFiles.digest(file))
+                frame
+            }
+        }
+        try {
+            // Same scene, camera and material state, no direct lights; vary only
+            // saved exposure and ambient settings through the real host handoff.
+            val low=sample("low",0.55,0.25)
+            val high=sample("high",1.7,2.0)
+            try{
+                assertViewportContrast(high,"high ambient")
+                assertFrameChanged(low,high,"saved lighting")
+                fun mean(frame:Bitmap):Double{
+                    var sum=0.0;var count=0
+                    for(y in frame.height*2/5 until frame.height*3/5 step 4)
+                        for(x in frame.width*2/5 until frame.width*3/5 step 4){
+                            val pixel=frame.getPixel(x,y)
+                            sum+=0.2126*Color.red(pixel)+0.7152*Color.green(pixel)+0.0722*Color.blue(pixel)
+                            count++
+                        }
+                    return sum/count
+                }
+                val lo=mean(low);val hi=mean(high)
+                File(output,"lighting-response.json").writeText(org.json.JSONObject()
+                    .put("lowMeanLuma",lo).put("highMeanLuma",hi).put("sourceHash",hash)
+                    .put("scope","central screenshot sRGB luma; relative response, not photometric calibration").toString(2))
+                assertTrue("Saved lighting did not brighten model: $lo -> $hi",hi>lo+10.0)
+            }finally{low.recycle();high.recycle()}
+        }finally{
+            val edit=projects.edit()
+            if(previous==null)edit.remove("lastModel")else edit.putString("lastModel",previous)
+            if(previousState==null)edit.remove(projectKey)else edit.putString(projectKey,previousState)
+            edit.commit()
+            if(previousState==null && previous!=file.name)file.delete()
+        }
+    }
+
     @Test fun opensFrameAndReturnsWithoutMutatingModel() = exercise("fixture.glb",2,false)
     @Test fun loadsLargeRealGeometryAndRestoresOriginal() = exercise("large-fixture.glb",1,true)
 
