@@ -169,8 +169,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			touches.erase(event.index)
 			if touches.is_empty() and gesture_changed:
-				print("STARLING_GODOT_GESTURE_APPLIED")
 				gesture_changed = false
+				print("STARLING_GODOT_GESTURE_APPLIED")
+				_report_gesture_frame()
 	elif event is InputEventScreenDrag and touches.has(event.index):
 		var old: Vector2 = touches[event.index]
 		var now: Vector2 = event.position
@@ -185,6 +186,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			pinch_pan(old, other, now, other)
 			gesture_changed = true
 		touches[event.index] = now
+
+func _report_gesture_frame() -> void:
+	# Only emit the rendered marker after the next real frame, not on input receipt.
+	await RenderingServer.frame_post_draw
+	print("STARLING_GODOT_GESTURE_FRAME_READY")
 
 func _bounded(values: Dictionary, key: String, default_value: float, low: float, high: float) -> float:
 	var raw: Variant = values.get(key, default_value)

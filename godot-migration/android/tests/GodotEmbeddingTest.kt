@@ -30,6 +30,31 @@ class GodotEmbeddingTest {
         }
         fail(message+"\n"+shell("logcat -d -t 100"))
     }
+    private fun captureFrame(label:String): Bitmap {
+        val deadline=SystemClock.elapsedRealtime()+20_000L
+        while(SystemClock.elapsedRealtime()<deadline) {
+            val pid=shell("pidof com.xs.character.viewer:godot_preview").trim()
+            assertTrue("$label: Godot process exited",pid.isNotEmpty())
+            val top=shell("dumpsys activity activities")
+            assertTrue("$label: Godot preview not in activity stack",top.contains("GodotPreviewActivity"))
+            val bitmap=ins.uiAutomation.takeScreenshot()
+            if(bitmap!=null)return bitmap
+            SystemClock.sleep(500)
+        }
+        throw AssertionError("$label: Android screenshot returned null for 20 seconds")
+    }
+    private fun assertViewportContrast(bitmap:Bitmap,label:String) {
+        var minR=255;var maxR=0;var minG=255;var maxG=0;var minB=255;var maxB=0
+        for(y in bitmap.height/4 until bitmap.height*3/4 step 4) {
+            for(x in bitmap.width/5 until bitmap.width*4/5 step 4) {
+                val p=bitmap.getPixel(x,y)
+                minR=minOf(minR,Color.red(p));maxR=maxOf(maxR,Color.red(p))
+                minG=minOf(minG,Color.green(p));maxG=maxOf(maxG,Color.green(p))
+                minB=minOf(minB,Color.blue(p));maxB=maxOf(maxB,Color.blue(p))
+            }
+        }
+        assertTrue("$label: No visible contrast in model viewport",maxOf(maxR-minR,maxG-minG,maxB-minB)>25)
+    }
     @Test fun opensFrameAndReturnsWithoutMutatingModel() = exercise("fixture.glb",2,false)
     @Test fun loadsLargeRealGeometryAndRestoresOriginal() = exercise("large-fixture.glb",1,true)
 
@@ -76,26 +101,20 @@ class GodotEmbeddingTest {
                         shell("logcat -d -t 2500").contains("STARLING_GODOT_ANDROID_FRAME_READY")
                     }
                     SystemClock.sleep(800)
-                    val bitmap=checkNotNull(ins.uiAutomation.takeScreenshot())
+                    val bitmap=captureFrame("$prefix initial frame")
                     File(output,"$prefix-frame-$round.png").outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
                     File(output,"$prefix-active-$round.txt").writeText(shell("dumpsys meminfo com.xs.character.viewer"))
-                    // Exclude title/navigation bars; demand a visibly nonuniform viewport.
-                    var minR=255;var maxR=0;var minG=255;var maxG=0;var minB=255;var maxB=0
-                    for(y in bitmap.height/4 until bitmap.height*3/4 step 4) {
-                        for(x in bitmap.width/5 until bitmap.width*4/5 step 4) {
-                            val p=bitmap.getPixel(x,y)
-                            minR=minOf(minR,Color.red(p));maxR=maxOf(maxR,Color.red(p))
-                            minG=minOf(minG,Color.green(p));maxG=maxOf(maxG,Color.green(p))
-                            minB=minOf(minB,Color.blue(p));maxB=maxOf(maxB,Color.blue(p))
-                        }
-                    }
+                    assertViewportContrast(bitmap,"$prefix initial frame")
                     bitmap.recycle()
-                    assertTrue("No visible contrast in model viewport",maxOf(maxR-minR,maxG-minG,maxB-minB)>25)
                     assertTrue("Touch swipe injection failed",device.swipe(device.displayWidth/4,device.displayHeight/2,device.displayWidth*3/4,device.displayHeight/2,30))
                     waitFor("Godot did not process touchscreen rotation",15){
                         shell("logcat -d -t 2500").contains("STARLING_GODOT_GESTURE_APPLIED")
                     }
-                    val after=checkNotNull(ins.uiAutomation.takeScreenshot())
+                    waitFor("Godot did not render after touchscreen rotation",30){
+                        shell("logcat -d -t 2500").contains("STARLING_GODOT_GESTURE_FRAME_READY")
+                    }
+                    val after=captureFrame("$prefix rotated frame")
+                    assertViewportContrast(after,"$prefix rotated frame")
                     File(output,"$prefix-rotated-$round.png").outputStream().use{after.compress(Bitmap.CompressFormat.PNG,100,it)}
                     after.recycle()
                     device.pressBack()
