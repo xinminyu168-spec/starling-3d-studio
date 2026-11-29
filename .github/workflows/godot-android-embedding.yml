@@ -50,3 +50,63 @@ jobs:
         with:
           name: starling-godot-embedding-debug-only
           path: native-v3/app/build/outputs/apk/debug/app-debug.apk
+
+  android-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build x86_64 runtime probe and instrumentation
+        run: |
+          set -euo pipefail
+          bash native-v3/bootstrap.sh
+          python godot-migration/android/prepare-embedded.py
+          sed -i "s/abiFilters 'arm64-v8a'/abiFilters 'x86_64'/; /minSdk 26/a\\  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'" native-v3/app/build.gradle
+          cat >> native-v3/app/build.gradle <<'EOF'
+          dependencies {
+            androidTestImplementation 'androidx.test:runner:1.6.2'
+            androidTestImplementation 'androidx.test:core:1.6.1'
+            androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+            androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+          }
+          EOF
+          mkdir -p native-v3/app/src/androidTest/java/com/starling/filament native-v3/app/src/androidTest/assets
+          cp godot-migration/android/tests/GodotEmbeddingTest.kt native-v3/app/src/androidTest/java/com/starling/filament/
+          python - <<'PY'
+          import base64, hashlib
+          from pathlib import Path
+          a=base64.b64decode(Path('tests/android/pbr-calibration.glb.b64').read_text().strip(),validate=True)
+          assert hashlib.sha256(a).hexdigest()=='83d4438eb0f70154973aab081075cf2fc9a3a3b558c08faa8988a388bb2656e9'
+          Path('native-v3/app/src/androidTest/assets/fixture.glb').write_bytes(a)
+          PY
+          gradle -p native-v3 :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual embedded Godot startup, rendered pixels and safe return
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          cores: 2
+          ram-size: 4096M
+          heap-size: 512M
+          emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash godot-migration/android/tests/run-runtime.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: starling-godot-android-runtime-evidence
+          path: godot-diagnostic/
+          if-no-files-found: warn

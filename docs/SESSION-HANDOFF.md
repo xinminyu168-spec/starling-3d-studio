@@ -125,3 +125,6 @@ User accepted phone install and approved publication. Production 101/9.8.1 manif
 
 ### First Android integration failure and repair
 Run 46282516949 failed at manifest merge because both the Godot AAR and original update provider used androidx.core.content.FileProvider with different authorities and path resources. Headless 46282516892 passed. The overlay now assigns the original update provider a distinct StarlingUpdateProvider subclass, retaining com.xs.character.viewer.updates and @xml/update_paths; Godot keeps its own .fileprovider and resource. Added compiled manifest checks for both authorities and the subclass. No production code or update manifest changed. Await exact Android build and runtime evidence.
+
+### Embedded runtime verification
+459e0f43 passed ARM64 build 46282856609 (artifact 15318653530) and headless 46282856603. Added x86_64 emulator instrumentation on actual same-package Android host: synthetic verified model, wait for real Godot frame-post-draw marker, screenshot central pixel contrast, back returns to existing MainActivity, original asset bytes unchanged. GodotActivity default forceQuit removes task; override to finish only preview Activity and kill its dedicated process, never original task. Actual runtime evidence pending. Production 101 unchanged; ARM64 debug artifact is not an installable production update.

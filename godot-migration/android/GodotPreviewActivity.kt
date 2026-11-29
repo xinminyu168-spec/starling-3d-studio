@@ -1,6 +1,7 @@
 package com.starling.filament
 
 import android.os.Bundle
+import org.godotengine.godot.Godot
 import org.godotengine.godot.GodotActivity
 import org.json.JSONObject
 
@@ -29,6 +30,19 @@ class GodotPreviewActivity : GodotActivity() {
             intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString()))
         }
         super.onCreate(savedInstanceState)
-        if (!valid) finish()
+        if (!valid) returnToWorkspace()
     }
+    // Default GodotActivity forceQuit removes the whole task. This is an embedded screen.
+    // Finish only this Activity and terminate only its dedicated preview process.
+    private fun returnToWorkspace() {
+        runOnUiThread {
+            if (!isFinishing) finish()
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }, 750)
+        }
+    }
+    override fun onGodotForceQuit(instance: Godot) = returnToWorkspace()
+    override fun onGodotRestartRequested(instance: Godot) = returnToWorkspace()
+
 }

@@ -38,6 +38,9 @@ func _ready() -> void:
 		else:
 			push_error("STARLING_GODOT_ANDROID_MODEL_FAILED:" + str(result))
 		_add_preview_controls()
+		if result == OK:
+			await RenderingServer.frame_post_draw
+			print("STARLING_GODOT_ANDROID_FRAME_READY")
 
 func _add_preview_controls() -> void:
 	var layer := CanvasLayer.new()
