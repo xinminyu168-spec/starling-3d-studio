@@ -188,6 +188,31 @@ class ModelDirectRenderTest {
                     assertEquals(.8f,field(a,"rough") as Float,.001f)
                     assertArrayEquals(source,(field(a,"loadedModelFile") as File).readBytes())
                 }
+                s.onActivity{a->
+                    val look=MainActivity::class.java.getDeclaredMethod("setPortraitR4",Boolean::class.javaPrimitiveType).apply{isAccessible=true}
+                    look.invoke(a,true)
+                    assertEquals(true,field(a,"portraitR4"))
+                    assertEquals(.8f,field(a,"rough") as Float,.001f)
+                    assertArrayEquals(source,(field(a,"loadedModelFile") as File).readBytes())
+                    val state=MainActivity::class.java.getDeclaredMethod("localState").apply{isAccessible=true}.invoke(a) as org.json.JSONObject
+                    assertTrue(state.getBoolean("portraitR4"))
+                }
+                android.os.SystemClock.sleep(1000)
+                val r4Frame=capture(s)
+                File(evidence,"r4-portrait-frame.png").outputStream().use{r4Frame.compress(Bitmap.CompressFormat.PNG,100,it)}
+                var r4Lit=0
+                for(y in 0 until r4Frame.height step 2)for(x in 0 until r4Frame.width step 2){
+                    val p=r4Frame.getPixel(x,y)
+                    if(maxOf(Color.red(p),Color.green(p),Color.blue(p))>35)r4Lit++
+                }
+                r4Frame.recycle()
+                assertTrue("R4 rendered frame is empty",r4Lit>100)
+                s.onActivity{a->
+                    val look=MainActivity::class.java.getDeclaredMethod("setPortraitR4",Boolean::class.javaPrimitiveType).apply{isAccessible=true}
+                    look.invoke(a,false)
+                    assertEquals(false,field(a,"portraitR4"))
+                    assertArrayEquals(source,(field(a,"loadedModelFile") as File).readBytes())
+                }
                 android.os.SystemClock.sleep(1500)
                 val bitmap=capture(s)
                 File(evidence,"direct-frame.png").outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
