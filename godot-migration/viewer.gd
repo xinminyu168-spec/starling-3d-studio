@@ -10,7 +10,13 @@ var pivot: Node3D
 var camera: Camera3D
 var touches: Dictionary = {}
 var gesture_changed: bool = false
-var fit_radius: float = 0.8
+# Filament ModelViewer.transformToUnitCube: longest dimension = 2.
+var fit_half_extent: float = 1.0
+var lens_zoom: bool = true
+const CAMERA_NEAR: float = 0.05
+const CAMERA_FAR: float = 1000.0
+const SENSOR_HEIGHT_MM: float = 24.0
+const BASE_FOCAL_MM: float = 28.0
 var mesh_index: Dictionary = {}
 var source_parents: Array[int] = []
 var visibility_supported: bool = false
@@ -52,11 +58,13 @@ func _ready() -> void:
 	add_child(pivot)
 	camera = Camera3D.new()
 	camera.position = Vector3(0, 0, 4)
-	camera.fov = 55.0
-	camera.near = 0.02
-	camera.far = 100.0
+	camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	camera.near = CAMERA_NEAR
+	camera.far = CAMERA_FAR
 	camera.current = true
 	add_child(camera)
+	get_viewport().size_changed.connect(_apply_camera_projection)
+	_apply_camera_projection()
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-40, -35, 0)
 	add_child(light)
@@ -76,6 +84,8 @@ func _ready() -> void:
 		if result == OK:
 			var parsed: Variant = JSON.parse_string(args[3])
 			if parsed is Dictionary:
+				if parsed.get("lensZoom",true) is bool:
+					lens_zoom = parsed.get("lensZoom",true)
 				apply_pose(parsed)
 				# If the original state cannot be restored exactly, do not permit
 				# editing that category or overwrite its existing saved values.
@@ -219,8 +229,8 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 		last_error = ERR_INVALID_DATA
 		return last_error
 	var box: AABB = bounds["box"]
-	var radius := box.size.length() * 0.5
-	if not box.position.is_finite() or not box.size.is_finite() or not is_finite(radius) or radius < 0.00000001:
+	var half_extent := maxf(box.size.x,maxf(box.size.y,box.size.z)) * 0.5
+	if not box.position.is_finite() or not box.size.is_finite() or not is_finite(half_extent) or half_extent < 0.00000001:
 		source.free()
 		last_error = ERR_INVALID_DATA
 		return last_error
@@ -228,7 +238,7 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 	var next_model := Node3D.new()
 	var normalize := Node3D.new()
 	next_model.add_child(normalize)
-	var factor := fit_radius / radius
+	var factor := fit_half_extent / half_extent
 	normalize.scale = Vector3.ONE * factor
 	normalize.position = -box.get_center() * factor
 	normalize.add_child(source)
@@ -627,7 +637,8 @@ func _bounded(values: Dictionary, key: String, default_value: float, low: float,
 	return clampf(value, low, high) if is_finite(value) else default_value
 
 func apply_pose(values: Dictionary) -> void:
-	# Mirror existing schema=1 numeric bounds; physical lens/matrix equivalence is not yet asserted.
+	# Keep the five-field saved pose contract. lens_zoom is existing project state,
+	# not an implicit write-back; both modes match the original host's math.
 	pose = {
 		"yaw": _bounded(values, "yaw", 0.0, -360.0, 360.0),
 		"pitch": _bounded(values, "pitch", 0.0, -85.0, 85.0),
@@ -635,9 +646,22 @@ func apply_pose(values: Dictionary) -> void:
 		"x": _bounded(values, "x", 0.0, -1.5, 1.5),
 		"y": _bounded(values, "y", 0.0, -1.5, 1.5)
 	}
-	pivot.rotation_degrees = Vector3(pose.pitch, pose.yaw, 0.0)
-	pivot.position = Vector3(pose.x, pose.y, 0.0)
-	pivot.scale = Vector3.ONE * float(pose.zoom)
+	# Android Matrix multiplies Rx then Ry; explicit basis avoids Euler order ambiguity.
+	var basis := Basis(Vector3.RIGHT,deg_to_rad(float(pose.pitch))) * Basis(Vector3.UP,deg_to_rad(float(pose.yaw)))
+	var scale_factor := 1.0 if lens_zoom else float(pose.zoom)
+	pivot.transform = Transform3D(basis.scaled(Vector3.ONE * scale_factor),Vector3.ZERO if lens_zoom else Vector3(pose.x,pose.y,0.0))
+	_apply_camera_projection()
+
+func _apply_camera_projection() -> void:
+	if not is_instance_valid(camera):
+		return
+	# Filament 1.56 uses a 24 mm vertical sensor and shift*2 in NDC.
+	var focal := BASE_FOCAL_MM * (float(pose.zoom) if lens_zoom else 1.0)
+	var height := CAMERA_NEAR * SENSOR_HEIGHT_MM / focal
+	# Frustum center translation has the opposite sign of image translation.
+	# Filament's aspect factor cancels against the horizontal frustum width.
+	var offset := Vector2(-float(pose.x),-float(pose.y)) * (height * 0.583333333) if lens_zoom else Vector2.ZERO
+	camera.set_frustum(height,offset,CAMERA_NEAR,CAMERA_FAR)
 
 func close_model() -> void:
 	if is_instance_valid(active_model):

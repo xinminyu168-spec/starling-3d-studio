@@ -29,6 +29,8 @@ class GodotPreviewActivity : GodotActivity() {
                     if (n.isFinite()) safePose.put(key,n)
                 }
             }
+            // Keep old optical/model zoom mode without adding it to the pose write-back.
+            safePose.put("lensZoom",pose.optBoolean("lensZoom",true))
             // Copy only bounded legacy geometry indices; never rewrite original project.
             val hidden=org.json.JSONArray()
             val input=pose.optJSONArray("hiddenNodes")

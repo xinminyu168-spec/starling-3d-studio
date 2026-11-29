@@ -22,7 +22,7 @@ func _run() -> void:
 	var old: Node3D = viewer.active_model
 	var fit: Dictionary = viewer._collect_mesh_bounds(old, Transform3D.IDENTITY)
 	var box: AABB = fit["box"]
-	if box.get_center().length() > 0.0001 or absf(box.size.length() * 0.5 - viewer.fit_radius) > 0.0001:
+	if box.get_center().length() > 0.0001 or absf(maxf(box.size.x,maxf(box.size.y,box.size.z)) * 0.5 - viewer.fit_half_extent) > 0.0001:
 		push_error("normalized wrapper bounds mismatch")
 		quit(1)
 		return
@@ -54,6 +54,28 @@ func _run() -> void:
 		push_error("scene replacement failed")
 		quit(1)
 		return
+	# Check both legacy modes against independently evaluated projection terms.
+	viewer.lens_zoom = true
+	viewer.apply_pose({"yaw":30.0,"pitch":20.0,"zoom":1.5,"x":0.2,"y":-0.1})
+	var expected := Vector3(0.8660254,0.1710101,-0.4698463)
+	if (viewer.pivot.transform.basis * Vector3.RIGHT).distance_to(expected) > 0.0001 or viewer.pivot.position.length() > 0.0001 or absf(viewer.pivot.scale.x-1.0)>0.0001:
+		push_error("legacy optical pose matrix mismatch")
+		quit(1)
+		return
+	var p: Projection = viewer.camera.get_camera_projection()
+	if absf(p[1][1] - 3.5) > 0.0001 or absf(p[2][1] - (2.0 * 0.1 * 0.583333333)) > 0.0001:
+		push_error("legacy optical projection mismatch: " + str(p))
+		quit(1)
+		return
+	viewer.lens_zoom = false
+	viewer.apply_pose({"yaw":30.0,"pitch":20.0,"zoom":1.5,"x":0.2,"y":-0.1})
+	p = viewer.camera.get_camera_projection()
+	if viewer.pivot.position.distance_to(Vector3(0.2,-0.1,0)) > 0.0001 or absf(viewer.pivot.scale.x-1.5) > 0.0001 or absf(p[1][1] - 28.0/12.0)>0.0001 or absf(p[2][0])+absf(p[2][1])>0.0001:
+		push_error("legacy model zoom projection mismatch")
+		quit(1)
+		return
+	viewer.lens_zoom = true
+	viewer.apply_pose({})
 	var parts_path := path.get_base_dir() + "/starling-parts.glb"
 	var parts_hash := FileAccess.get_sha256(parts_path)
 	if viewer.open_verified_glb(parts_hash + ".glb", parts_path) != OK or not viewer.visibility_supported or viewer.mesh_index.size() != 3:
