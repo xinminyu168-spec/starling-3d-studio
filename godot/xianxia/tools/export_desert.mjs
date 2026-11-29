@@ -72,6 +72,7 @@ w.save(new URL("../data/desert/", import.meta.url).pathname, {
   instances: inst, config: cfg,
   height: { ...w.raw(hgt), res: HR }, contact: { ...w.raw(contact), res: CR },
   bounds: [xMin, zMin, xMax - xMin, zMax - zMin], obstacles,
+  pillars: pillars.map(p => [p.x, p.y, p.z, p.R, p.H, p.cls]),
   platform: dunes.platform, wind: [dunes.wind.x, dunes.wind.y],
 });
 console.log(`pillars=${pillars.length} buttes=${buttes.length} debris=${debris.length} cells=${frac.centers.length}`);

@@ -129,7 +129,9 @@ func _clouds() -> void:
 
 
 func _environment() -> void:
-	var env := Environment.new()
+	env = Environment.new()
+	use_ssr = true
+	use_ssil = true
 	var sky := Sky.new()
 	var s: Array = data.sun.dir_to_sun
 	sky.sky_material = XLib.sm("res://shaders/sky.gdshader", {"sun_dir": Vector3(s[0], s[1], s[2])})
@@ -144,7 +146,6 @@ func _environment() -> void:
 	env.glow_bloom = 0.08
 	env.glow_hdr_threshold = 1.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
-	env.ssao_enabled = true
 	env.ssao_radius = 1.5
 	env.fog_enabled = true
 	env.fog_light_color = Color("#C8DCE0")

@@ -12,6 +12,11 @@ var cam: Camera3D
 var mode := "fp"
 var mode_button: Button
 var scene_button: Button
+var settings_button: Button
+var settings_panel: PanelContainer
+var quality_buttons := {}
+var quality := "high"
+const SETTINGS := "user://settings.cfg"
 var joy: Control
 var hint: Label
 var veil: ColorRect
@@ -41,6 +46,12 @@ func _ready() -> void:
 	cam = Camera3D.new()
 	cam.near = 0.1
 	add_child(cam)
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS) == OK:
+		quality = str(cf.get_value("graphics", "quality", "high"))
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--quality="):
+			quality = a.substr(10)
 	_setup_ui()
 	var start := 0
 	for a in OS.get_cmdline_user_args():
@@ -58,6 +69,7 @@ func _load_scene(i: int) -> void:
 	world = load(SCENES[i]).new()
 	add_child(world)
 	world.build()
+	_apply_quality()
 	cam.fov = world.cam_fov
 	cam.far = world.cam_far
 	scene_button.text = world.title
@@ -119,6 +131,14 @@ func _setup_ui() -> void:
 	scene_button.offset_right = 170
 	scene_button.pressed.connect(_switch_scene)
 	layer.add_child(scene_button)
+	settings_button = _pill("设置")
+	settings_button.anchor_left = 1.0
+	settings_button.anchor_right = 1.0
+	settings_button.offset_left = -244
+	settings_button.offset_right = -144
+	settings_button.pressed.connect(func(): settings_panel.visible = not settings_panel.visible)
+	layer.add_child(settings_button)
+	_setup_settings(layer)
 	hint = Label.new()
 	hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	hint.offset_top = -64
@@ -134,6 +154,87 @@ func _setup_ui() -> void:
 	veil.color = Color(0.05, 0.06, 0.08, 0.0)
 	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(veil)
+
+
+func _setup_settings(layer: CanvasLayer) -> void:
+	## 设置面板：画质两档。高品质 = 所有效果全开；流畅 = 降低分辨率与特效数量、更省电。
+	settings_panel = PanelContainer.new()
+	settings_panel.anchor_left = 1.0
+	settings_panel.anchor_right = 1.0
+	settings_panel.offset_left = -380
+	settings_panel.offset_right = -20
+	settings_panel.offset_top = 78
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.93, 0.95, 0.94, 0.92)
+	sb.set_corner_radius_all(18)
+	sb.border_color = Color("#B8863B")
+	sb.set_border_width_all(1)
+	sb.set_content_margin_all(16)
+	settings_panel.add_theme_stylebox_override("panel", sb)
+	settings_panel.visible = false
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	settings_panel.add_child(box)
+	var title := Label.new()
+	title.text = "画质"
+	title.add_theme_color_override("font_color", Color("#1C2B2E"))
+	title.add_theme_font_size_override("font_size", 18)
+	box.add_child(title)
+	for spec in [["high", "高品质", "所有效果全开：动态天空、体积沙尘与光束、风蚀掉渣、全部粒子、阴影与屏幕空间反射"],
+			["low", "流畅", "降低渲染分辨率与粒子数量、沙尘步数，关闭部分后期，更省电不卡顿"]]:
+		var b := Button.new()
+		b.text = "%s\n%s" % [spec[1], spec[2]]
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(320, 0)
+		b.add_theme_font_size_override("font_size", 15)
+		b.pressed.connect(func(): _set_quality(spec[0]))
+		box.add_child(b)
+		quality_buttons[spec[0]] = b
+	layer.add_child(settings_panel)
+	_style_quality_buttons()
+
+
+func _style_quality_buttons() -> void:
+	for k in quality_buttons:
+		var b: Button = quality_buttons[k]
+		var sb := StyleBoxFlat.new()
+		var on: bool = k == quality
+		sb.bg_color = Color("#1C2B2E") if on else Color(1, 1, 1, 0.6)
+		sb.set_corner_radius_all(12)
+		sb.set_content_margin_all(12)
+		for st in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(st, sb)
+		var fc := Color("#F2EFE6") if on else Color("#1C2B2E")
+		for st in ["font_color", "font_hover_color", "font_pressed_color"]:
+			b.add_theme_color_override(st, fc)
+
+
+func _set_quality(q: String) -> void:
+	quality = q
+	var cf := ConfigFile.new()
+	cf.set_value("graphics", "quality", q)
+	cf.save(SETTINGS)
+	_style_quality_buttons()
+	_apply_quality()
+	settings_panel.visible = false
+
+
+func _apply_quality() -> void:
+	var hi := quality == "high"
+	var vp := get_viewport()
+	vp.msaa_3d = Viewport.MSAA_4X if hi else Viewport.MSAA_DISABLED
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if hi else Viewport.SCREEN_SPACE_AA_FXAA
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if hi else Viewport.SCALING_3D_MODE_FSR
+	vp.scaling_3d_scale = 1.0 if hi else 0.75
+	RenderingServer.directional_shadow_atlas_set_size(4096 if hi else 1024, true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(
+		RenderingServer.SHADOW_QUALITY_SOFT_HIGH if hi else RenderingServer.SHADOW_QUALITY_HARD)
+	RenderingServer.environment_set_volumetric_fog_volume_size(128 if hi else 64, 128 if hi else 64)
+	RenderingServer.global_shader_parameter_set("xk_max_octaves", 8.0 if hi else 4.0)
+	if world:
+		world.apply_quality(hi)
 
 
 func _toggle_mode() -> void:
@@ -325,6 +426,8 @@ func _parse_args() -> void:
 			cam_override = Array(a.substr(6).split_floats(","))
 		elif a.begins_with("--fov="):
 			cam.fov = float(a.substr(6))
+		elif a == "--settings":
+			settings_panel.visible = true
 		elif a == "--god":
 			mode = "god"
 			_apply_mode()

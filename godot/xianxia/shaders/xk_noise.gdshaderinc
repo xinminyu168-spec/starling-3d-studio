@@ -12,12 +12,13 @@ float xk_grad(vec3 p) {
 	           mix(mix(dot(xk_hash3(i + vec3(0, 0, 1)), f - vec3(0, 0, 1)), dot(xk_hash3(i + vec3(1, 0, 1)), f - vec3(1, 0, 1)), u.x),
 	               mix(dot(xk_hash3(i + vec3(0, 1, 1)), f - vec3(0, 1, 1)), dot(xk_hash3(i + vec3(1, 1, 1)), f - vec3(1, 1, 1)), u.x), u.y), u.z);
 }
-// Blender Noise Texture 近似：scale / detail（倍频数）/ roughness
+// Blender Noise Texture 近似：scale / detail（倍频数）/ roughness。倍频上限由画质设置决定（高品质 8 = Blender 原值）
+global uniform float xk_max_octaves;
 float xk_noise(vec3 p, float scale, float detail, float rough) {
 	p *= scale;
 	float sum = 0.0, amp = 1.0, norm = 0.0;
-	int oct = min(int(detail) + 1, 5);
-	for (int i = 0; i < 5; i++) {
+	int oct = min(int(detail) + 1, int(xk_max_octaves));
+	for (int i = 0; i < 9; i++) {
 		if (i >= oct) break;
 		sum += xk_grad(p) * amp;
 		norm += amp;

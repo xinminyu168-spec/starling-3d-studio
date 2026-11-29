@@ -1,6 +1,6 @@
 // 移植自碎域发光颗粒（体积散布的星尘 mode=0）与圆环湍流粒子（mode=1）
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, fog_disabled;
 uniform float mode = 0.0;
 uniform float turb = 5.0;
 uniform float size_k = 1.0;

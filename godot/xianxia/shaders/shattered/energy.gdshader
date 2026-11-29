@@ -1,6 +1,6 @@
 // 移植自碎域多层能量方块外壳：域扭曲 Voronoi 亮纹 + 冷暖分区 + 菲涅尔边光（加色混合）
 shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled;
 #include "res://shaders/shattered/common.gdshaderinc"
 varying vec3 vp;
 void vertex() { vp = VERTEX; }

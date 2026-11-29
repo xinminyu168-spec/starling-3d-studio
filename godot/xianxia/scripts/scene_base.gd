@@ -1,6 +1,6 @@
 class_name XScene
 extends Node3D
-## 场景模块的公共接口：外壳（main.gd）只关心出生点、全局视角、障碍和每帧回调。
+## 场景模块的公共接口：外壳（main.gd）只关心出生点、全局视角、障碍、画质和每帧回调。
 
 var title := ""
 var obstacles := []  # [Vector2 xz, 半径, 顶高]
@@ -17,10 +17,21 @@ var god_dist := 150.0
 var god_max_dist := 900.0
 var cam_fov := 50.0
 var cam_far := 4000.0
+var env: Environment
+var use_ssr := false
+var use_ssil := false  # 只有原作本身有间接光的场景才开（仙阶对应 EEVEE 的全局光照）
 
 
 func build() -> void:
 	pass
+
+
+## 高品质：所有效果全开；流畅：降低开销。各场景在此基础上覆盖自己的特效开关。
+func apply_quality(hi: bool) -> void:
+	if env:
+		env.ssao_enabled = hi
+		env.ssil_enabled = hi and use_ssil
+		env.ssr_enabled = hi and use_ssr
 
 
 func tick(_dt: float, _cam: Camera3D) -> void:
