@@ -33,8 +33,8 @@ android {
   applicationId 'com.xs.character.viewer'
   minSdk 26
   targetSdk 32
-  versionCode 99
-  versionName '9.7'
+  versionCode 100
+  versionName '9.8'
   ndk { abiFilters 'arm64-v8a' }
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -1009,39 +1009,60 @@ class MainActivity : Activity() {
   builtInReady=false;initialized=true;pausedResources=true;regionModel=false;diagnostic=false
   web.visibility=android.view.View.GONE
   if(standaloneBar==null){
-   val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(25,32,43));setPadding(8,8,8,8)}
+   fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+   val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(20,26,36));setPadding(dp(6),dp(3),dp(6),dp(4))}
    fun row():LinearLayout=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;panel.addView(this,LinearLayout.LayoutParams(-1,-2))}
    fun action(target:LinearLayout,label:String,primary:Boolean=false,fn:()->Unit){
     target.addView(Button(this).apply{
-     text=label;isAllCaps=false;textSize=12f;minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0;setPadding(4,9,4,9)
+     text=label;isAllCaps=false;textSize=12f;minWidth=0;minimumWidth=0;minHeight=dp(48);setPadding(dp(2),dp(4),dp(2),dp(4))
      setTextColor(Color.WHITE)
      if(primary)backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(45,104,191))
      setOnClickListener{if(!loading&&!candidateImporting&&!exportBusy&&!modelPickerOpen&&!eyePreparing)fn()
      else Toast.makeText(this@MainActivity,"请先完成当前操作",Toast.LENGTH_SHORT).show()}
-    },LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(2,2,2,2)})
+    },LinearLayout.LayoutParams(0,dp(48),1f).apply{setMargins(dp(2),dp(1),dp(2),dp(1))})
    }
+   status.setTextColor(Color.rgb(190,205,226));status.textSize=11f;status.setPadding(dp(6),dp(2),dp(6),dp(2));status.maxLines=2
+   status.ellipsize=android.text.TextUtils.TruncateAt.END
+   status.setOnClickListener{android.app.AlertDialog.Builder(this).setTitle("工作台状态").setMessage(status.text).setPositiveButton("关闭",null).show()}
+   panel.addView(status,LinearLayout.LayoutParams(-1,-2))
    val files=row()
-   action(files,"导入模型",true){Controls().send("modelImport","{}")}
-   action(files,"导出模型",true){beginModelExport()}
    action(files,"模型库"){showModelLibrary()}
+   action(files,"导入模型",true){Controls().send("modelImport","{}")}
+   action(files,"导出模型"){beginModelExport()}
    action(files,"设置"){showStandaloneSettings()}
    val tools=row()
    action(tools,"几何层"){showGeometryLayers()}
    action(tools,"材质层"){showLocalLayers()}
    action(tools,"最高画质"){if(viewer.asset!=null)maximumPreset() else status.text="请先导入模型"}
    action(tools,"渲染图片"){chooseExport()}
-   status.setTextColor(Color.WHITE);status.setPadding(8,6,8,8);status.maxLines=3
-   panel.addView(status,LinearLayout.LayoutParams(-1,-2))
    (surface.parent as FrameLayout).addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
    standaloneBar=panel
-   var lastX=0f;var lastY=0f
+   var lastX=0f;var lastY=0f;var lastSpan=0f;var lastCount=0
    surface.setOnTouchListener{_,event->
+    val count=event.pointerCount
+    val two=count>=2
+    val cx=if(two)(event.getX(0)+event.getX(1))*.5f else event.x
+    val cy=if(two)(event.getY(0)+event.getY(1))*.5f else event.y
+    val span=if(two)kotlin.math.hypot(event.getX(0)-event.getX(1),event.getY(0)-event.getY(1)) else 0f
     when(event.actionMasked){
-     MotionEvent.ACTION_DOWN->{lastX=event.x;lastY=event.y;true}
-     MotionEvent.ACTION_MOVE->{if(!loading&&!candidateImporting&&viewer.asset!=null){yaw=(yaw+(event.x-lastX)*.35f)%360f;pitch=(pitch+(event.y-lastY)*.25f).coerceIn(-85f,85f);spinning=false;pendingPose=true};lastX=event.x;lastY=event.y;true}
-     MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->true
-     else->true
+     MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_POINTER_UP->{lastCount=0}
+     MotionEvent.ACTION_MOVE->{
+      if(count==lastCount&&!modelBusy()&&!artCheckBusy&&viewer.asset!=null){
+       if(two){
+        if(lastSpan>3f&&span>3f)zoom=(zoom*span/lastSpan).coerceIn(.3f,2.5f)
+        val scale=2.4f/surface.height.coerceAtLeast(1)
+        panX=(panX+(cx-lastX)*scale).coerceIn(-1.5f,1.5f)
+        panY=(panY-(cy-lastY)*scale).coerceIn(-1.5f,1.5f)
+       }else{
+        yaw=(yaw+(cx-lastX)*.35f)%360f;pitch=(pitch+(cy-lastY)*.25f).coerceIn(-85f,85f)
+       }
+       spinning=false;pendingPose=true;pendingProjectSave=true;lastPoseChange=android.os.SystemClock.uptimeMillis()
+      }
+      lastCount=count
+     }
+     MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{lastCount=0}
     }
+    lastX=cx;lastY=cy;lastSpan=span;true
    }
   }
   if(viewer.asset==null){selected="full";importedFile=null;candidateMode=0}
@@ -1051,26 +1072,46 @@ class MainActivity : Activity() {
   if(active)appUpdates.start()
  }
  private fun showStandaloneSettings(){
-  val categories=arrayOf("模型与工程","画质与灯光","几何与材质","视角与构图","输出与备份","系统与更新")
-  android.app.AlertDialog.Builder(this).setTitle("设置").setItems(categories){_,i->
-   if(loading||candidateImporting||exportBusy||modelPickerOpen||eyePreparing)return@setItems
-   when(i){
-    0->standaloneMenu("模型与工程",arrayOf("导入模型 GLB","模型库","导入完整工程 ZIP","保存当前工程","恢复原角色")){n->when(n){0->Controls().send("modelImport","{}");1->showModelLibrary();2->beginProjectImport();3->saveProjectFromMenu();4->showAssetRecovery("原角色素材尚未恢复")}}
-    1->showLocalRenderSettings()
-    2->standaloneMenu("几何与材质",arrayOf("几何部件树","材质层与效果")){n->if(n==0)showGeometryLayers()else showLocalLayers()}
-    3->standaloneMenu("视角与构图",arrayOf("正面","侧面","背面","放大","缩小","自动旋转 / 停止","复位")){n->
-     when(n){0,1,2->{yaw=n*90f;pitch=0f;spinning=false};3->zoom=(zoom*1.15f).coerceAtMost(2.5f);4->zoom=(zoom/1.15f).coerceAtLeast(.3f);5->spinning=!spinning;6->{yaw=0f;pitch=0f;zoom=1f;panX=0f;panY=0f;spinning=false}}
-     applyTransform();saveLocalProject()
-    }
-    4->standaloneMenu("输出与备份",arrayOf("导出模型 GLB","导出完整工程 ZIP","渲染图片")){n->when(n){0->beginModelExport();1->beginProjectExport();2->chooseExport()}}
-    5->standaloneMenu("系统与更新",arrayOf("检查更新","恢复原角色素材")){n->
-     if(n==0){appUpdates.check(true);sync(manual=true)}else showAssetRecovery("原角色素材尚未恢复")
-    }
+  if(modelBusy()||artCheckBusy){showBusyModelNotice();return}
+  fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+  val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8))}
+  val scroll=ScrollView(this).apply{addView(panel)}
+  val dialog=android.app.AlertDialog.Builder(this).setTitle("工作台设置").setView(scroll).setNegativeButton("关闭",null).create()
+  fun group(title:String,items:List<Pair<String,()->Unit>>){
+   panel.addView(TextView(this).apply{text=title;textSize=15f;setTextColor(Color.rgb(160,192,238));setPadding(dp(4),dp(12),dp(4),dp(4))})
+   for(pair in items.chunked(2)){
+    val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+    panel.addView(row,LinearLayout.LayoutParams(-1,-2))
+    for((label,fn) in pair)row.addView(Button(this).apply{
+     text=label;isAllCaps=false;textSize=13f;minWidth=0;minimumWidth=0;minHeight=dp(48);setPadding(dp(4),dp(4),dp(4),dp(4))
+     setOnClickListener{if(!modelBusy()&&!artCheckBusy){dialog.dismiss();fn()}else showBusyModelNotice()}
+    },LinearLayout.LayoutParams(0,dp(52),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
+    if(pair.size==1)row.addView(android.view.View(this),LinearLayout.LayoutParams(0,dp(52),1f))
    }
-  }.setNegativeButton("关闭",null).show()
- }
- private fun standaloneMenu(title:String,items:Array<String>,fn:(Int)->Unit){
-  android.app.AlertDialog.Builder(this).setTitle(title).setItems(items){_,i->if(!loading&&!candidateImporting&&!exportBusy&&!modelPickerOpen&&!eyePreparing)fn(i)}.setNegativeButton("关闭",null).show()
+  }
+  fun poseChange(fn:()->Unit){fn();applyTransform();saveLocalProject()}
+  group("画质与材质",listOf(
+   "最高画质" to {if(viewer.asset!=null)maximumPreset()else status.text="请先导入模型"},
+   "画质与灯光" to {showLocalRenderSettings()},
+   "几何部件树" to {showGeometryLayers()},"材质层与效果" to {showLocalLayers()}))
+  group("视角与构图",listOf(
+   "正面" to {poseChange{yaw=0f;pitch=0f;spinning=false}},
+   "侧面" to {poseChange{yaw=90f;pitch=0f;spinning=false}},
+   "背面" to {poseChange{yaw=180f;pitch=0f;spinning=false}},
+   "复位视角" to {poseChange{yaw=0f;pitch=0f;zoom=1f;panX=0f;panY=0f;spinning=false}},
+   "放大" to {poseChange{zoom=(zoom*1.15f).coerceAtMost(2.5f)}},
+   "缩小" to {poseChange{zoom=(zoom/1.15f).coerceAtLeast(.3f)}},
+   "自动旋转 / 停止" to {poseChange{spinning=!spinning}}))
+  group("工程与输出",listOf(
+   "导入模型 GLB" to {Controls().send("modelImport","{}")},"模型库" to {showModelLibrary()},
+   "导入完整工程 ZIP" to {beginProjectImport()},"保存当前工程" to {saveProjectFromMenu()},
+   "导出模型 GLB" to {beginModelExport()},"导出完整工程 ZIP" to {beginProjectExport()},
+   "渲染图片" to {chooseExport()}))
+  group("系统与更新",listOf(
+   "检查更新" to {appUpdates.check(true);sync(manual=true)},
+   "恢复原角色素材" to {showAssetRecovery("原角色素材尚未恢复")}))
+  dialog.setOnShowListener{dialog.window?.setLayout(-1,(resources.displayMetrics.heightPixels*.82f).toInt())}
+  dialog.show()
  }
  private fun hideStandaloneControls(){
   standaloneBar?.let{panel->panel.removeView(status);(panel.parent as? android.view.ViewGroup)?.removeView(panel)}
@@ -4102,7 +4143,7 @@ function organizeWorkbench(){
  header b{font-size:14px;letter-spacing:.2px}header small{display:none}
  #settings{position:static;margin:0!important}
  #studioQuick{position:absolute;top:32px;left:10px;right:10px;z-index:7;display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:6px;pointer-events:none}
- #studioQuick button,#studioBottom button{margin:0!important;padding:10px 5px;min-height:40px;font-size:12px;white-space:nowrap;border-radius:9px}
+ #studioQuick button,#studioBottom button{margin:0!important;padding:8px 4px;min-height:48px;font-size:12px;white-space:nowrap;border-radius:9px;pointer-events:auto;touch-action:manipulation}
  #studioQuick button.primary{background:#285cab;border-color:#6090d9;font-weight:650}
  #studioQuick button:last-child{min-width:42px}
  #studioQuick button:active,#studioBottom button:active{background:#547bb5}
@@ -4128,6 +4169,18 @@ function organizeWorkbench(){
  #studioSections label:has(select){min-height:40px;line-height:28px}
  #studioSections input[type=range]{margin:7px 0 0}
  #studioSections .studioNote{grid-column:1/-1;color:#9caabd;font-size:11px;line-height:1.5;margin:3px 0 7px}
+ @media(orientation:portrait){
+  header{top:8px;left:12px;right:12px}
+  #studioQuick{position:static;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:4px 0 0}
+  footer{left:6px;right:6px;bottom:5px;padding-bottom:env(safe-area-inset-bottom,0px)}
+  #studioBottom{gap:5px}
+  #studioQuick button,#studioBottom button{min-height:48px}
+  #modelinfo,#status{max-height:1.4em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #panel{top:12px;left:6px;right:6px;width:auto;border-radius:14px 14px 0 0;display:none}
+  #studioTabs button{min-height:44px}
+  #studioSections .studioGroup button{min-height:48px}
+  #studioSections{height:calc(100% - 130px)}
+ }
  @media(orientation:landscape) and (max-height:500px){
   header{left:10px;top:8px;right:auto;max-width:22vw}header b{font-size:12px}
   #studioQuick{top:5px;left:24vw;right:8px;max-width:460px;margin-left:auto}
@@ -4144,8 +4197,8 @@ function organizeWorkbench(){
  const el=(tag,id,txt)=>{let n=document.createElement(tag);if(id)n.id=id;if(txt)n.textContent=txt;return n};
  const quick=el('div','studioQuick');document.body.appendChild(quick);
  modelImportButton.textContent='导入模型';modelExportButton.textContent='导出模型';modelLibraryButton.textContent='模型库';
- modelImportButton.classList.add('primary');modelExportButton.classList.add('primary');
- $('settings').textContent='⚙ 设置';quick.append(modelImportButton,modelExportButton,modelLibraryButton,$('settings'));
+ modelImportButton.classList.add('primary');
+ $('settings').textContent='⚙ 设置';quick.append(modelLibraryButton,modelImportButton,modelExportButton,$('settings'));
  const status=$('status'),modelinfo=$('modelinfo');
  const existing=Array.from(panel.children);
  const heading=el('div','studioSettingHead'),title=el('strong',null,'设置'),close=el('button',null,'关闭');
@@ -4181,7 +4234,13 @@ function organizeWorkbench(){
  tool('几何层',()=>{if($('model').value==='imported')send('geometryLayers');else openTab(0)});
  tool('材质层',()=>{if($('model').value==='imported')send('modelLayers');else openTab(2)});
  tool('最高画质',()=>send('maximum'));tool('渲染图片',()=>send('export'));
- footer.replaceChildren(bottom,modelinfo,status);
+ footer.replaceChildren(modelinfo,status,bottom);
+ const portrait=window.matchMedia('(orientation:portrait)');
+ function placeQuick(){
+  if(portrait.matches){if(quick.parentElement!==footer)footer.appendChild(quick)}
+  else if(quick.parentElement!==document.body)document.body.appendChild(quick);
+ }
+ placeQuick();portrait.addEventListener('change',placeQuick);
  // Respect the real footer height, including wrapped status and small-screen layouts.
  function fitPanel(){const r=footer.getBoundingClientRect();panel.style.bottom=Math.max(12,Math.ceil(window.innerHeight-r.top+6))+'px'}
  window.addEventListener('resize',fitPanel);
