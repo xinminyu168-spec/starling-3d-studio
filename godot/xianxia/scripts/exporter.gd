@@ -97,6 +97,8 @@ static func _scene_pack(main: Node, world: Node, key: String, out: String) -> bo
 	zp.start_file("snapshot.json")
 	zp.write_file(JSON.stringify(snap, "\t").to_utf8_buffer())
 	zp.close_file()
+	if main.get("placer") != null:
+		main.placer.pack_into(zp)   # 放置的物品和导入模型
 	zp.start_file("说明.txt")
 	zp.write_file(NOTE.to_utf8_buffer())
 	zp.close_file()

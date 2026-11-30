@@ -31,6 +31,11 @@ const SETTINGS := "user://settings.cfg"
 var joy: Control
 var hint: Label
 var veil: ColorRect
+var ui_layer: CanvasLayer
+var placer: XPlacer
+var place_button: Button
+var fps_label: Label
+var tap_start := {}             # 触点 → [位置, 时间]：识别「轻点」用于选中放置的物品
 
 var feet := Vector3.ZERO
 var vel_y := 0.0
@@ -77,6 +82,10 @@ func _ready() -> void:
 		quality = str(snap.get("quality", quality))
 	_setup_ui()
 	var start := 0
+	var cf2 := ConfigFile.new()
+	if snap == null and cf2.load(SETTINGS) == OK:   # 记住上次看的场景
+		start = clampi(int(cf2.get_value("app", "scene", 0)), 0, SCENES.size() - 1)
+		fps_label.visible = bool(cf2.get_value("view", "fps", false))
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--scene="):
 			start = clampi(int(a.substr(8)), 0, SCENES.size() - 1)
@@ -114,12 +123,18 @@ func _load_scene(i: int) -> void:
 	add_child(world)
 	world.build()
 	_apply_quality()
-	cam.fov = world.cam_fov
+	cam.fov = world.cam_fov + _fov_offset()
 	cam.far = world.cam_far
 	cam.near = world.cam_near
 	scene_button.text = world.title
 	var is_web := entry is Dictionary
 	mode_button.visible = not is_web   # 网页场景的视角、步行、飞行都在网页自己的界面里
+	place_button.visible = not is_web
+	if is_web:
+		mode = "fp"
+	var key := "" if is_web else String(entry).get_file().get_basename()
+	placer.attach(null if is_web else world, key)
+	_save_setting("app", "scene", i)
 	for a in world.actions:
 		var b := _pill(a[0])
 		b.custom_minimum_size = Vector2(0, 40)
@@ -173,6 +188,7 @@ func _pill(text: String) -> Button:
 
 func _setup_ui() -> void:
 	var layer := CanvasLayer.new()
+	ui_layer = layer
 	add_child(layer)
 	joy = Control.new()
 	joy.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -199,6 +215,30 @@ func _setup_ui() -> void:
 	settings_button.pressed.connect(func(): settings_panel.visible = not settings_panel.visible)
 	layer.add_child(settings_button)
 	_setup_settings(layer)
+	place_button = _pill("放置")
+	place_button.anchor_left = 1.0
+	place_button.anchor_right = 1.0
+	place_button.offset_left = -356
+	place_button.offset_right = -256
+	place_button.pressed.connect(func():
+		settings_panel.visible = false
+		placer.toggle_library())
+	layer.add_child(place_button)
+	placer = XPlacer.new()
+	add_child(placer)
+	placer.setup(self, layer)
+	fps_label = Label.new()
+	fps_label.anchor_left = 0.5
+	fps_label.anchor_right = 0.5
+	fps_label.offset_top = 30
+	fps_label.offset_left = -60
+	fps_label.offset_right = 60
+	fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fps_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
+	fps_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.5))
+	fps_label.add_theme_font_size_override("font_size", 15)
+	fps_label.visible = false
+	layer.add_child(fps_label)
 	action_box = VBoxContainer.new()
 	action_box.offset_left = 20
 	action_box.offset_top = 76
@@ -281,7 +321,7 @@ func _setup_settings(layer: CanvasLayer) -> void:
 	t2.add_theme_color_override("font_color", Color("#1C2B2E"))
 	t2.add_theme_font_size_override("font_size", 18)
 	box.add_child(t2)
-	for spec2 in [["导入网页场景（.html）", _import_scene], ["导出当前场景（场景包 + GLB）", _export_scene]]:
+	for spec2 in [["导入（网页场景 / 模型 / 图片）", _import_scene], ["导出当前场景（场景包 + GLB）", _export_scene]]:
 		var b2 := Button.new()
 		b2.text = spec2[0]
 		b2.focus_mode = Control.FOCUS_NONE
@@ -289,6 +329,48 @@ func _setup_settings(layer: CanvasLayer) -> void:
 		b2.add_theme_font_size_override("font_size", 15)
 		b2.pressed.connect(spec2[1])
 		box.add_child(b2)
+	var hint2 := Label.new()
+	hint2.text = "网页 .html　模型 .glb .gltf .fbx .obj .stl .ply\n图片 .png .jpg .webp .bmp .tga"
+	hint2.add_theme_color_override("font_color", Color(0.11, 0.17, 0.18, 0.7))
+	hint2.add_theme_font_size_override("font_size", 12)
+	hint2.custom_minimum_size = Vector2(320, 0)
+	box.add_child(hint2)
+	var t3 := Label.new()
+	t3.text = "工具"
+	t3.add_theme_color_override("font_color", Color("#1C2B2E"))
+	t3.add_theme_font_size_override("font_size", 18)
+	box.add_child(t3)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	box.add_child(grid)
+	for spec3 in [["截图", _screenshot], ["隐藏界面\n(双击恢复)", _hide_ui], ["帧率", _toggle_fps]]:
+		var b3 := Button.new()
+		b3.text = spec3[0]
+		b3.focus_mode = Control.FOCUS_NONE
+		b3.custom_minimum_size = Vector2(100, 44)
+		b3.add_theme_font_size_override("font_size", 15)
+		b3.pressed.connect(spec3[1])
+		grid.add_child(b3)
+	var fov_row := HBoxContainer.new()
+	var fl := Label.new()
+	fl.text = "视野"
+	fl.add_theme_color_override("font_color", Color("#1C2B2E"))
+	fov_row.add_child(fl)
+	var sl := HSlider.new()
+	sl.min_value = -20
+	sl.max_value = 30
+	sl.step = 1
+	sl.value = _fov_offset()
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.custom_minimum_size = Vector2(240, 36)
+	sl.value_changed.connect(func(v: float):
+		_save_setting("view", "fov_offset", v)
+		if world:
+			cam.fov = world.cam_fov + v)
+	fov_row.add_child(sl)
+	box.add_child(fov_row)
 	layer.add_child(settings_panel)
 	_style_quality_buttons()
 
@@ -390,6 +472,16 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventScreenDrag:
 		_on_drag(e)
 	elif e is InputEventMouseButton:
+		if e.double_click and not ui_layer.visible:
+			ui_layer.visible = true
+		if e.button_index == MOUSE_BUTTON_LEFT:
+			if e.pressed:
+				tap_start[-1] = [e.position, Time.get_ticks_msec()]
+			elif tap_start.has(-1):
+				var ts: Array = tap_start[-1]
+				tap_start.erase(-1)
+				if e.position.distance_to(ts[0]) < 6.0:
+					placer.try_select(e.position)
 		if e.pressed:
 			mouse_buttons |= 1 << e.button_index
 		else:
@@ -407,6 +499,17 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _on_touch(e: InputEventScreenTouch) -> void:
+	if not ui_layer.visible:
+		if e.double_tap:
+			ui_layer.visible = true   # 隐藏界面后，双击画面恢复
+		return
+	if e.pressed:
+		tap_start[e.index] = [e.position, Time.get_ticks_msec()]
+	elif tap_start.has(e.index):
+		var ts: Array = tap_start[e.index]
+		tap_start.erase(e.index)
+		if e.position.distance_to(ts[0]) < 14.0 and Time.get_ticks_msec() - int(ts[1]) < 350:
+			placer.try_select(e.position)
 	if e.pressed:
 		touches[e.index] = e.position
 		if mode != "god":
@@ -477,6 +580,8 @@ func _process(dt: float) -> void:
 		cam.look_at_from_position(Vector3(cam_override[0], cam_override[1], cam_override[2]),
 			Vector3(cam_override[3], cam_override[4], cam_override[5]), Vector3.UP)
 	world.tick(dt, cam)
+	if fps_label.visible:
+		fps_label.text = "%d FPS" % Engine.get_frames_per_second()
 	if shot_path != "":
 		shot_frames -= 1
 		if shot_frames == 0:
@@ -648,16 +753,21 @@ func _fly(dt: float, mv: Vector2, up: float) -> void:
 
 ## 地面高度：场景提供解析高度时用解析值（液面、潮痕高度场），否则向下打射线。depth = 往下找多深
 func _ground_at(p: Vector3, depth: float) -> Variant:
+	var best: Variant = null
 	if world.analytic_ground:
 		var h: Variant = world.ground_height(p.x, p.z)
-		if h == null or float(h) < p.y - depth or float(h) > p.y + 1.2 * world.body_scale:
-			return null
-		return h
+		if h != null and float(h) >= p.y - depth and float(h) <= p.y + 1.2 * world.body_scale:
+			best = h
+		if placer.items.is_empty():
+			return best
 	if space == null:
-		return null
+		return best
+	# 物理射线：场景本身的地面，以及放置的平台、台阶、建筑
 	var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.2 * world.body_scale, 0), p - Vector3(0, depth, 0))
 	var r := space.intersect_ray(q)
-	return r.position.y if r else null
+	if r and (best == null or r.position.y > float(best)):
+		return r.position.y
+	return best
 
 
 # ---------------------------------------------------------------- 截图（验证用）
@@ -692,19 +802,20 @@ func _load_imported() -> void:
 func _import_scene() -> void:
 	settings_panel.visible = false
 	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
-		DisplayServer.file_dialog_show("导入网页场景", "", "", false, DisplayServer.FILE_DIALOG_MODE_OPEN_FILE,
-			PackedStringArray(["*.html, *.htm ; 网页场景"]), _on_import_picked)
+		# 不设过滤：安卓上 .glb / .fbx 等没有标准 MIME 类型，设了反而选不中；选中后按扩展名或文件头识别
+		DisplayServer.file_dialog_show("导入网页场景 / 模型 / 图片", "", "", false, DisplayServer.FILE_DIALOG_MODE_OPEN_FILE,
+			PackedStringArray(), _on_import_picked)
 		return
-	# 退路：系统没有文件选择器时，读取「下载/仙阶场景」文件夹里的 .html
+	# 退路：系统没有文件选择器时，读取「下载/仙阶场景」文件夹里的全部可导入文件
 	var dir := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS).path_join("仙阶场景")
 	var d := DirAccess.open(dir)
 	var paths := PackedStringArray()
 	if d:
 		for f in d.get_files():
-			if f.ends_with(".html") or f.ends_with(".htm"):
+			if XImporter.kind_of(f.get_extension().to_lower()) != "":
 				paths.append(dir.path_join(f))
 	if paths.is_empty():
-		_notice("把网页场景（.html）放进「下载/仙阶场景」文件夹，再点一次导入")
+		_notice("把文件放进「下载/仙阶场景」文件夹，再点一次导入")
 		return
 	for p in paths:
 		_on_import_picked(true, PackedStringArray([p]), 0)
@@ -719,9 +830,23 @@ func _on_import_picked(ok: bool, paths: PackedStringArray, _filter: int) -> void
 		_notice("读取失败：%s" % src)
 		return
 	DirAccess.make_dir_recursive_absolute(IMPORTED)
+	var ext := src.get_extension().to_lower()
+	if XImporter.kind_of(ext) == "":
+		ext = XImporter.sniff(bytes)
+	var kind := XImporter.kind_of(ext)
+	if kind == "":
+		_notice("不支持这种文件。支持：网页 .html，模型 .glb .gltf .fbx .obj .stl .ply，图片 .png .jpg .webp")
+		return
 	var name := src.get_file().get_basename().uri_decode()
-	if name.is_empty() or name.contains("/") or name.contains(":"):
-		name = "导入场景_%d" % Time.get_unix_time_from_system()
+	if name.is_empty() or name.contains("/") or name.contains(":") or name.contains("%"):
+		name = "导入_%d" % Time.get_unix_time_from_system()
+	if kind != "web":
+		var res := XImporter.import_model(src, bytes, ext, name)
+		_notice(res.message)
+		if res.ok and placer.world != null:
+			placer.cache.erase(res.path)
+			placer.place("", res.path)   # 直接放到面前
+		return
 	var dst := IMPORTED + "/" + name + ".html"
 	var f := FileAccess.open(dst, FileAccess.WRITE)
 	f.store_buffer(bytes)
@@ -735,6 +860,52 @@ func _on_import_picked(ok: bool, paths: PackedStringArray, _filter: int) -> void
 		found = SCENES.size() - 1
 	_notice("已导入「%s」" % name)
 	_load_scene(found)
+
+
+func _save_setting(sec: String, k: String, v: Variant) -> void:
+	var cf := ConfigFile.new()
+	cf.load(SETTINGS)
+	cf.set_value(sec, k, v)
+	cf.save(SETTINGS)
+
+
+func _fov_offset() -> float:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS) == OK:
+		return float(cf.get_value("view", "fov_offset", 0.0))
+	return 0.0
+
+
+## 截图：先藏起界面，存到「图片/仙阶」（不能写就退回「下载/仙阶导出」或应用目录）
+func _screenshot() -> void:
+	settings_panel.visible = false
+	ui_layer.visible = false
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	ui_layer.visible = true
+	var stamp := Time.get_datetime_string_from_system().replace(":", "").replace("T", "_").replace("-", "")
+	var fname := "仙阶_%s_%s.png" % [world.title, stamp]
+	for base in [OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("仙阶"), OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS).path_join("仙阶导出"), OS.get_user_data_dir().path_join("screenshots")]:
+		if base.begins_with("/仙阶") or base == "仙阶":
+			continue
+		DirAccess.make_dir_recursive_absolute(base)
+		if img.save_png(base.path_join(fname)) == OK:
+			_notice("截图已保存：%s" % base.path_join(fname))
+			return
+	_notice("截图保存失败")
+
+
+func _hide_ui() -> void:
+	settings_panel.visible = false
+	ui_layer.visible = false
+	placer.deselect()
+
+
+func _toggle_fps() -> void:
+	fps_label.visible = not fps_label.visible
+	_save_setting("view", "fps", fps_label.visible)
+	settings_panel.visible = false
 
 
 func _notice(text: String) -> void:
