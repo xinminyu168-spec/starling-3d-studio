@@ -117,6 +117,9 @@ input[type="range"] { width: 100%; accent-color: var(--ochre); min-width: 0; }
   .brand .units { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { #load-bar { transition: none; } }
+.exp { display: flex; gap: 6px; flex-wrap: wrap; }
+.exp button { appearance: none; border: 1px solid var(--faint); border-radius: var(--r); min-height: 34px; padding: 0 12px; background: transparent; color: var(--ink); font: 500 13px var(--font-body); cursor: pointer; }
+.exp button:active { transform: scale(0.97); }
 </style>
 </head>
 <body>
@@ -143,6 +146,7 @@ input[type="range"] { width: 100%; accent-color: var(--ochre); min-width: 0; }
       <input id="wind" type="range" min="4" max="12" step="0.5" value="8">
       <output id="wind-val" for="wind">8.0 m/s</output>
     </div>
+    <div class="row"><span>导出</span><div class="exp" id="seg-export"><button type="button" data-k="instanced">GLB</button><button type="button" data-k="flat">兼容版</button><button type="button" data-k="protos">原型库</button></div></div>
     <p class="hint">太阳越低，光越暖、影子越长。风速同时改变沙纹漂移、跃移颗粒、流沙带和沙尘墙推进的速度。</p>
   </section>
   <nav class="bar" aria-label="场景控制">

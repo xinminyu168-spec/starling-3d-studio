@@ -14,6 +14,7 @@ import { WindField } from "./wind.js";
 import { makeGrains, makeDustSheets, ErosionEvents } from "./particles.js";
 import { Atmosphere, makeDustWall } from "./atmosphere.js";
 import { TIERS, ORDER, initialTier, Watchdog } from "./quality.js";
+import { buildExportScene, prototypeLibrary, exportGLB, download, toBase64 } from "./export.js";
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -367,8 +368,32 @@ async function boot() {
     requestAnimationFrame(frame);
   }
 
+  // 导出 GLB：沙丘、碎裂平台、全部岩柱（近景细分）、台地、碎石（近景细分），不受当前 LOD 和视距影响
+  const EXPORT_MATS = { Sand: { color: "#d6b285", rough: 0.9 }, PillarStone: { color: "#b98258", rough: 0.85 }, FractureStone: { color: "#c49064", rough: 0.8 }, DebrisStone: { color: "#a8754e", rough: 0.85 } };
+  function exportSceneWind(kind) {
+    if (kind === "protos") return prototypeLibrary([
+      ...geoNear.map((g, i) => ({ name: `Pillar_${i}`, geometry: g, material: "PillarStone", spec: EXPORT_MATS.PillarStone })),
+      ...dprotos.map((p, i) => ({ name: `Debris_${i}`, geometry: p.near, material: "DebrisStone", spec: EXPORT_MATS.DebrisStone })),
+    ], "WindErosion_Prototypes");
+    const tmp = new THREE.Scene();
+    const add = (geo, mat, mats, name) => { const m = new THREE.InstancedMesh(geo, mat, Math.max(1, mats.length)); mats.forEach((M, k) => m.setMatrixAt(k, M)); m.count = mats.length; m.name = name; if (mats.length) tmp.add(m); };
+    const t = terrain.clone(); t.name = "Dunes"; tmp.add(t);
+    const pl = platform.clone(); pl.name = "FracturedPlatform"; tmp.add(pl);
+    geoNear.forEach((g, i) => add(g, matPillar, pillars.map((p, k) => p.proto === i ? pillarMats[k] : null).filter(Boolean), `Pillar_${i}`));
+    butteMeshes.forEach((m, i) => { const mats = []; for (let k = 0; k < m.count; k++) { const M = new THREE.Matrix4(); m.getMatrixAt(k, M); mats.push(M); } add(geoButte[i], matPillar, mats, `Butte_${i}`); });
+    dprotos.forEach((p, i) => add(p.near, matDebris, debris.map((d, k) => d.proto === i ? debMats[k] : null).filter(Boolean), `Debris_${i}`));
+    return buildExportScene(tmp, { materials: EXPORT_MATS, flatten: kind === "flat", name: "WindErosion" });
+  }
+  async function exportFile(kind) { const root = exportSceneWind(kind); const buffer = await exportGLB(root); return { buffer, file: `wind-erosion_${kind}.glb`, stats: root.userData.stats }; }
+  document.querySelector("#seg-export")?.addEventListener("click", async e => {
+    const k = e.target.closest("button")?.dataset.k; if (!k) return;
+    toast("正在生成 GLB…");
+    try { const r = await exportFile(k); download(r.buffer, r.file); toast(`已导出 ${r.file}（${(r.buffer.byteLength / 1048576).toFixed(1)} MB）`); } catch (err) { console.error(err); toast("导出失败：" + err.message); }
+  });
+
   // 调试句柄：逐项开关各个通道，排查过曝、发灰
   window.__wind = {
+    async exportB64(kind = "instanced") { const r = await exportFile(kind); return { b64: toBase64(r.buffer), file: r.file, bytes: r.buffer.byteLength, stats: r.stats }; },
     THREE, renderer, scene, camera, controls, shared, cfg, dunes, wind, pillars, buttes, debris, erosion, atm, dust, grains, sheets, terrain, platform,
     get composer() { return composer; }, get tier() { return tierName; },
     toggle(name, on) {
