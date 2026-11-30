@@ -120,3 +120,36 @@ Build 46245338807 success; artifact 15302759623; ZIP app-debug.apk SHA256 3b2d30
 2026-11-29 补充：用户要求把两个 artifact 场景放进同一 App。现在的结构是 `godot/xianxia/scripts/main.gd`（外壳：两种视角加切换场景）、`scenes/{xianxia,desert,shattered}.gd`，数据在 `data/`。风蚀之境和碎域的几何由 `godot/xianxia/tools/*.mjs` 原样运行原作生成代码导出；着色器移植在 `shaders/desert|shattered`。容器内用 lavapipe 截图，并与 headless Chromium 渲染的原网页在同机位对照：风蚀之境几乎一致，碎域色调接近。仍未做真机帧率验证。
 2026-11-29 仙阶 APK 已直接发给用户（手机安装）：在容器内用 Godot 4.5.1 + 官方导出模板导出未签名包（提交 d6fe6cf 的源码），再用 uber-apk-signer 1.3.0 以临时调试密钥签名，v2/v3 签名与 zipalign 均已校验。文件 `仙阶-v1.0.apk`，32,180,305 字节，SHA-256 0b26d864980e40f7a00406c639a9062d771a68d36731fa491d88a2b900db83d8，包名 com.starling.xianxia，三个场景数据齐全。临时密钥没有入库（遵守不提交密钥的规定），所以下个版本若换了密钥，需要先卸载旧版再安装。
 2026-11-29 仙阶 v1.1（versionCode 2）：新增画质设置（高品质 / 流畅，保存在 user://settings.cfg）。高品质恢复了此前被删掉的全部效果：动态天空（Sky 增量更新）、原版光线步进沙尘墙与光束、风蚀掉渣与扬尘团、收尾暗角颗粒、碎域 FogExp2、仙阶 8 倍频。源码提交 047c0b4。用同一临时调试密钥签名（可覆盖升级 v1.0），文件 `仙阶-v1.1.apk`，32,205,653 字节，SHA-256 d71ddea31a188e56e6e8ea6595565b76d0d7ff7ac73f91c28477fcf9c5a7d1a1，v2/v3 签名已校验。风蚀之境的曝光与环境光已按同机位像素对照校准。仍未做真机帧率验证；临时密钥只在本会话容器里，没有入库。
+
+2026-11-30 仙阶 v2.0（versionCode 3，分支 `xianxia-v2`，从 `claude/new-session-9n8bct` 拉出，未建 PR）
+- **用户要求**：
+  1. 导入孢子之森、磁暴之域、潮痕之境；
+  2. 增加飞行；
+  3. 修复浮空场景走到缺口就掉下去；
+  4. 增加导出，要求导出效果与 App 一致。用户选择「场景包 + 烘焙 GLB」。
+- **用户明确反馈**：移植太慢，验证过的东西不要重复验证。所以潮痕之境改走「导入入口」：离线单文件网页 + WebView，不做移植。以后的新场景默认也走这个入口，哪个快、哪个效果好就用哪个。
+- **提交**：
+  - `240195f`：防坠落、飞行、场景按钮、movement 测试；
+  - `8c68b17`：孢子之森移植；
+  - `84413f0`：磁暴之域移植；
+  - `fb92cef`：网页导入入口、潮痕之境、场景包 + GLB 导出；
+  - 本次收尾提交：版本号、导出权限、`tide_glb.bin` 原样打包、README、本条交接。
+- **测试**（容器内）：
+  - `tests/movement.gd`：5 个原生场景都通过，在边缘不会坠落，飞行净空不小于 0.6 m。潮痕之境是网页场景，行走和飞行在网页内实现，不在这个测试里；
+  - `tests/export_test.gd`：6 个场景都能导出 zip 或 html 加 GLB；
+  - 磁暴之域的场景包解压后能用 Godot 独立运行；
+  - 孢子之森、磁暴之域已和 headless Chromium 渲染的原网页在同机位对照截图；
+  - 潮痕之境的单文件网页在 Chromium 里零报错。
+- **APK**：
+  - 构建：容器内 Godot 4.5.1 导出未签名包，用 uber-apk-signer 1.3.0 签名，签名密钥是新的仙阶密钥，只放在会话 scratchpad，没有入库；
+  - 文件 `仙阶-v2.0.apk`：38,393,399 字节，SHA-256 `9df006c7bdd099340b3a7b376064bf57f6a7b5501fb6150a3b78eab9961bde40`；
+  - 签名：v2/v3 签名和 zipalign 已校验，证书 SHA-256 `09973e0e0cf9b991972a8a1baf7228476fa30ed579337bf93ea9e1821306dd25`；
+  - 包信息：包名 `com.starling.xianxia`，版本 2.0.0（versionCode 3），minSdk 24；
+  - 内容：assets 里有 `data/spore`、`data/ferro`、`data/web/tide.html`、`data/web/tide_glb.bin`、`packs/*.zip`。
+  - 因为换了密钥，用户必须先卸载 v1.x。下个会话如果拿不到这把密钥，还得再卸载一次。
+- **未验证**：
+  - 真机运行，包括 Vulkan 帧率、发热、触控手感；
+  - WebView 在真机上的创建和层叠（`scenes/web.gd` 用 AndroidRuntime + JavaClassWrapper，容器里没有安卓环境）；
+  - 各厂商 ROM 上公共下载目录能否写入；
+  - GLB 在 Blender、Unity 里的实际效果。
+- 与星灵主 App（`com.xs.character.viewer`）的签名、清单、更新通道完全无关，没有改动。

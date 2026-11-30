@@ -39,7 +39,7 @@ static func export_scene(main: Node, world: Node) -> Dictionary:
 		var html: PackedByteArray = FileAccess.get_file_as_bytes(world.html_path)
 		_write(dir.path_join(title + ".html"), html)
 		files.append(title + ".html")
-		var glb_pre: String = String(world.html_path).get_basename() + ".glb"
+		var glb_pre: String = String(world.html_path).get_basename() + "_glb.bin"  # 原样打包（.glb 会被 Godot 导入转换，不能进 APK）
 		if FileAccess.file_exists(glb_pre):
 			_write(dir.path_join(title + ".glb"), FileAccess.get_file_as_bytes(glb_pre))
 			files.append(title + ".glb")
