@@ -44,6 +44,18 @@ jobs:
           grep -F "package: name='com.xs.character.viewer' versionCode='104' versionName='10.0.0'" /tmp/badging
           "$sdk/build-tools/35.0.0/zipalign" -c -P 16 4 native-v3/app/build/outputs/apk/debug/app-debug.apk
 
+      - name: Stage fresh-install APK
+        run: |
+          mkdir -p "$RUNNER_TEMP/godot-apk"
+          cp native-v3/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/godot-apk/Starling-Godot-V10.0.0.apk"
+          cd "$RUNNER_TEMP/godot-apk"
+          sha256sum Starling-Godot-V10.0.0.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Starling-Godot-V10.0.0-APK
+          path: ${{ runner.temp }}/godot-apk/
+          if-no-files-found: error
+
   pure-runtime:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -104,66 +116,34 @@ jobs:
           path: godot-diagnostic/
           if-no-files-found: warn
 
-  signed-device-candidate:
-    # Only owner-repository branch, after the actual independent runtime passed.
+  direct-apk:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'godot-project-state'
     needs: [replacement, pure-runtime]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/download-artifact@v4
         with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Build exact tested pure Godot candidate
-        run: |
-          bash native-v3/bootstrap.sh
-          python3 godot-migration/android/prepare-godot-only.py
-          bash godot-migration/android/build-with-network-retry.sh :app:assembleDebug
-      - name: Verify renderer, version, and existing signature; encrypt for device acceptance
+          name: Starling-Godot-V10.0.0-APK
+          path: apk
+      - name: Publish fresh-install APK as independent prerelease, never touch update manifest
         env:
-          SIGN_KEY: ${{ secrets.STARLING_MIGRATION_KEY_PK8_B64 || secrets.STARLING_SIGN_KEY_PK8_B64 }}
-          SIGN_CERT: ${{ secrets.STARLING_MIGRATION_CERT_DER_B64 || secrets.STARLING_SIGN_CERT_DER_B64 }}
-          PREVIEW_PASSWORD: ${{ secrets.STARLING_PREVIEW_ARCHIVE_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          [[ -n "$SIGN_KEY" && -n "$SIGN_CERT" && ${#PREVIEW_PASSWORD} -ge 20 ]] || { echo "::error::Existing signing or encrypted-preview credentials unavailable"; exit 1; }
-          umask 077
-          keydir="$(mktemp -d)"
-          trap 'rm -rf "$keydir"' EXIT
-          printf '%s' "$SIGN_KEY" | base64 -d > "$keydir/key.pk8"
-          printf '%s' "$SIGN_CERT" | base64 -d > "$keydir/cert.der"
-          cert=065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba
-          test "$(sha256sum "$keydir/cert.der" | cut -d' ' -f1)" = "$cert"
-          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0"
-          apk="$keydir/starling-godot-v104.apk"
-          "$sdk/apksigner" sign --key "$keydir/key.pk8" --cert "$keydir/cert.der" --alignment-preserved true --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out "$apk" native-v3/app/build/outputs/apk/debug/app-debug.apk
-          "$sdk/apksigner" verify --verbose --print-certs "$apk" > "$keydir/cert.txt"
-          grep -Fx "Signer #1 certificate SHA-256 digest: $cert" "$keydir/cert.txt"
-          "$sdk/aapt" dump badging "$apk" > "$keydir/badging"
-          grep -F "package: name='com.xs.character.viewer' versionCode='104' versionName='10.0.0'" "$keydir/badging"
-          "$sdk/zipalign" -c -P 16 4 "$apk"
-          python3 - "$apk" <<'PY'
-          import sys,zipfile
-          with zipfile.ZipFile(sys.argv[1]) as z:
-              names=z.namelist()
+          cd apk
+          sha256sum -c SHA256SUMS.txt
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('Starling-Godot-V10.0.0.apk') as z:
+              n=z.namelist()
               assert z.testzip() is None
-              assert 'lib/arm64-v8a/libgodot_android.so' in names
-              assert not any(n.startswith('lib/') and ('filament' in n.lower() or 'gltfio' in n.lower()) for n in names)
-              assert not any(b'Lcom/google/android/filament/' in z.read(n) for n in names if n.endswith('.dex'))
+              allowed={'assets/studio-controls.js','assets/studio_ibl.ktx','assets/project.godot','assets/viewer.gd','assets/viewer.tscn'}
+              assert {p for p in n if p.startswith('assets/') and not p.endswith('/')} <= allowed
+              assert 'lib/arm64-v8a/libgodot_android.so' in n
+              assert not any(p.startswith('lib/') and ('filament' in p.lower() or 'gltfio' in p.lower()) for p in n)
           PY
-          mkdir -p "$RUNNER_TEMP/godot-preview"
-          cd "$keydir"
-          sha256sum starling-godot-v104.apk > sha256.txt
-          printf '%s\n' "$GITHUB_SHA" > build-commit.txt
-          7z a -t7z -mhe=on "-p$PREVIEW_PASSWORD" "$RUNNER_TEMP/godot-preview/starling-godot-v104.7z" starling-godot-v104.apk sha256.txt build-commit.txt >/dev/null
-      - uses: actions/upload-artifact@v4
-        with:
-          name: starling-godot-v104-encrypted-device
-          path: ${{ runner.temp }}/godot-preview/*.7z
-          retention-days: 3
-          if-no-files-found: error
+          tag="godot-v10.0.0-fresh-${HEAD_SHA:0:7}"
+          gh release create "$tag" Starling-Godot-V10.0.0.apk SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --prerelease --title "V10.0.0 Godot fresh install" --notes "Standalone Godot test build, Android debug-signed. Not an in-place update. Back up local models and projects before uninstalling previous builds. No production update manifest change."
