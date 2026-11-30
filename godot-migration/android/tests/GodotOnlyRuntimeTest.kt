@@ -104,6 +104,18 @@ class GodotOnlyRuntimeTest {
         return x to y
     }
 
+    // JSONObject round-trip canonicalizes 1.0 as 1. Compare recursively,
+    // preserving exact numeric values and distinguishing strings and booleans.
+    private fun sameJson(a:Any?,b:Any?):Boolean = when {
+        a is Number && b is Number -> a.toDouble()==b.toDouble()
+        a is org.json.JSONObject && b is org.json.JSONObject ->
+            a.keys().asSequence().toSet()==b.keys().asSequence().toSet() &&
+            a.keys().asSequence().all{sameJson(a.get(it),b.get(it))}
+        a is org.json.JSONArray && b is org.json.JSONArray ->
+            a.length()==b.length() && (0 until a.length()).all{sameJson(a.get(it),b.get(it))}
+        else -> a==b
+    }
+
     @Test fun coldStartSavedProjectResetDiscardSaveAndReopen() {
         val file=ins.context.assets.open("fixture.glb").use{ModelFiles.install(ctx,it)}
         val hash=ModelFiles.digest(file)
@@ -179,7 +191,7 @@ class GodotOnlyRuntimeTest {
                         assertEquals(0.0,saved.getDouble("yaw"),0.0001)
                         assertEquals(1.0,saved.getDouble("zoom"),0.0001)
                         for(k in baseline.keys())if(k !in setOf("yaw","pitch","zoom","x","y"))
-                            assertEquals("Unrelated state changed: $k",baseline.get(k).toString(),saved.get(k).toString())
+                            assertTrue("Unrelated state changed: $k (${baseline.get(k)} -> ${saved.opt(k)})",saved.has(k) && sameJson(baseline.get(k),saved.get(k)))
                     }
                 }
             }
