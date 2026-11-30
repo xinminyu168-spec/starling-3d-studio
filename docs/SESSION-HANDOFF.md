@@ -135,10 +135,40 @@ Build98 (run 46249277534, artifact 15305411615) compiled; corrected native R6 A/
   - 页面内：路线 8 段被挡 0 次，净空违规 0 处，晶簇间距违规 0 处，拓扑 7/7；
   - 主画面三角形：最高档 15.2 万，流畅档 12.4 万；
   - 控制台零错误（SwiftShader）。
-- **GLB**：实例化版 2.9 MB、兼容版 9.6 MB、原型库 0.1 MB。用 GLTFLoader 重新载入核对过：28 个网格 + 14 组实例、1781 个实例、7 个材质槽、包围盒 720×39×480 m。文件不进 git。
+- **GLB**：实例化版 2.9 MB、兼容版 7.3 MB、原型库 0.1 MB。用 GLTFLoader 重新载入核对过：28 个网格 + 14 组实例、1781 个实例、7 个材质槽、包围盒 720×39×480 m。文件不进 git。
 - **技能**：`chengxuhua-changjing` 升到 v1.2。新增算法先行、「高度场 + EDT」、GLB 导出；新坑记录 37–43。
 - **未测 / 阻塞**：
   - 真机帧率、10 分钟路线、内存、发热；
   - GLB 在 Blender、Godot 里打开；
   - Artifact 沙箱里导出按钮不能下载；
   - APK 等用户确认画面后再做。
+
+### 四个主题的 GLB 导出（用户追加需求）— 2026-11-30
+- 公共模块 `js/export.js`：GLTFExporter 封装，四个主题共用同一份。
+  - 材质名映射成标准 PBR，跳过自写着色器的物体；
+  - 实例化版使用 `EXT_mesh_gpu_instancing`；
+  - 兼容版展开实例但保留索引；
+  - 另出原型库；
+  - 动态几何按 drawRange 截断。
+- 各分支提交（只加了导出按钮和导出函数，画面代码未改）：
+
+  | 分支 | 提交 |
+  |---|---|
+  | `wind-erosion` | `303ad46`、`f06be45`、`2ba0c08` |
+  | `spore-forest` | `bb4c1b3`、`23f79ff`。另外 `materials.js` 里给 `LOOK` 加了 export，用于菌菇顶点色 |
+  | `ferro-storm` | `23aedc5`。液面用 CPU 按同一套公式重建快照 |
+  | `tide-terraces` | `e9619d6`、`194872e` |
+
+- 产物：`starling-models.zip`，41 MB，共 12 个 GLB 和一份说明.txt。已通过 SendUserFile 发给用户，不进 git。
+
+  | 主题 | 实例化版 | 兼容版 | 原型库 |
+  |---|---|---|---|
+  | 潮痕之境 | 2.9 MB | 7.3 MB | 0.1 MB |
+  | 风蚀之境 | 3.0 MB | 18.7 MB | 0.34 MB |
+  | 孢子之森 | 2.4 MB | 40.1 MB | 0.64 MB |
+  | 磁暴之域 | 8.1 MB | 13.3 MB | 0.04 MB |
+
+- 验证：每份文件都用 GLTFLoader 在无头浏览器里重新载入，核对网格数、实例数、材质槽和包围盒，并截图对照。
+- 未测：在 Blender、Godot、Unity 里打开。
+- 限制：Artifact 沙箱不能下载，导出按钮只在本地打开网页时有效。
+- 重新导出的方法：在 scratchpad 的 `glb.js`（无头浏览器）里调用 `window.__xxx.exportB64(kind)`。

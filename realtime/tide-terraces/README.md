@@ -97,7 +97,7 @@ npm test     # 离线算法测试（Node 22）
 | 文件 | 内容 | 实测大小 |
 |---|---|---|
 | `tide-terraces_instanced.glb` | 全场景：地形 24 块 + 裙边 + 唇缘 + 桥 + 水面；晶柱、盐壳、远脊等 1781 个实例用 `EXT_mesh_gpu_instancing` | 2.9 MB |
-| `tide-terraces_flat.glb` | 同一场景，实例全部展开合并，不需要任何扩展 | 9.6 MB |
+| `tide-terraces_flat.glb` | 同一场景，实例全部展开合并（保留索引），不需要任何扩展 | 7.3 MB |
 | `tide-terraces_protos.glb` | 原型库：4 种晶柱、4 种盐壳、桥面板和立柱、4 种远脊，单位尺寸，排成一行 | 0.1 MB |
 
 - 地面颜色按导出时刻的潮位烘成一张约 1058×736 的贴图，包含盐壳、阶地奶油色、步道、积水、水下青色和湿痕。
