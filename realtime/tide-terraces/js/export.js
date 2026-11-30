@@ -12,7 +12,12 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 const KEEP = ["position", "normal", "uv", "color"];
 function cleanGeometry(g) {
   const out = new THREE.BufferGeometry();
-  for (const k of KEEP) if (g.attributes[k]) out.setAttribute(k, g.attributes[k].clone());
+  // 动态几何（如 Marching Cubes）只画前 drawRange.count 个顶点：按这个数截断
+  const n = !g.index && Number.isFinite(g.drawRange.count) ? Math.min(g.drawRange.count, g.attributes.position.count) : null;
+  for (const k of KEEP) {
+    const a = g.attributes[k]; if (!a) continue;
+    out.setAttribute(k, n !== null ? new THREE.BufferAttribute(a.array.slice(0, n * a.itemSize), a.itemSize, a.normalized) : a.clone());
+  }
   if (g.index) out.setIndex(g.index.clone());
   if (!out.attributes.normal) out.computeVertexNormals();
   if (out.attributes.uv && !out.attributes.normal) out.deleteAttribute("uv");
@@ -47,6 +52,7 @@ export function buildExportScene(scene, { materials = {}, include = () => true, 
     if (!spec && (mats[0]?.isShaderMaterial || mats[0]?.isRawShaderMaterial)) return;   // 天空、背景、粒子等自写着色器不导出
     const gfun = geometryFor.get(o);
     const geo = cleanGeometry(gfun ? gfun() : o.geometry);
+    if (!geo.attributes.position || geo.attributes.position.count === 0) return;
     const mat = pbr(mname || o.name, spec || { color: "#bbbbbb" }, !!geo.attributes.color);
     const tris = (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
     if (o.isInstancedMesh) {
@@ -55,7 +61,7 @@ export function buildExportScene(scene, { materials = {}, include = () => true, 
       const M = new THREE.Matrix4();
       if (flatten) {
         const parts = [];
-        for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, M); M.premultiply(o.matrixWorld); const g = geo.clone(); g.applyMatrix4(M); parts.push(g.index ? g.toNonIndexed() : g); }
+        for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, M); M.premultiply(o.matrixWorld); const g = geo.clone(); g.applyMatrix4(M); parts.push(g); }                     // 保留索引：展开后的文件小得多
         const merged = mergeGeometries(parts, false); const mesh = new THREE.Mesh(merged, mat); mesh.name = o.name || mname; root.add(mesh);
       } else {
         const im = new THREE.InstancedMesh(geo, mat, o.count);
