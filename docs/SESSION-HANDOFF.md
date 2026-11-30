@@ -119,3 +119,26 @@ Build98 (run 46249277534, artifact 15305411615) compiled; corrected native R6 A/
 2026-11-29 新增技能「程序化实时场景工坊」：`.claude/skills/chengxuhua-changjing/`（提交 `491b2f1`，分支 `spore-forest`），由风蚀之境与孢子之森提炼：八步流程与门禁、模块库（含出处路径）、踩坑记录 30 条、验收与测试、界面与交付模板、迭代记录 v1.0、可配置的截图与交互脚本（已对孢子之森实跑通过）。新主题完成后按技能文末规则追加迭代记录并升版本号。
 
 2026-11-30 磁暴之域·液态金属 网页实时版（独立作品，不属于星灵 App，按技能「程序化实时场景工坊」制作）：分支 `ferro-storm`（从 spore-forest 拉出），提交 `6f5301b`、`cffb6ff`，目录 `realtime/ferro-storm/`，种子 20261130。Artifact：https://claude.ai/artifact/UsNA5WSA5fjxDmghkGxrD4（版本 1，私有）。验证：场函数离线测试（无 NaN、近源有限、对称、反向抵消）、泊松最小间距违规 0 且可复现、体积误差 0、阶段截图、流畅档、`?nopost`、手机竖屏、交互测试零错误；主画面最高档 29.4 万三角形 / 13 次绘制，流畅档 15.7 万。未验证：真机帧率、10 分钟稳定、Marching Cubes 手机耗时、断网。技能升到 v1.1（迭代记录、模块库、踩坑记录已更新）。未改动 app-update-v2.json、签名、applicationId、更新通道或任何 PR。
+
+## 潮痕之境 · 盐晶回廊（TIDE-13，实时网页版）— 2026-11-30
+
+- **分支**：`tide-terraces`（从 `ferro-storm` 拉出）。没有建 PR，没有动星灵 App 的签名、applicationId、更新通道和 `app-update-v2.json`。
+- **提交**：
+  - `92397f4`：高度场、等值线、EDT、拓扑测试；
+  - `7052278`、`10081c6`：光照、水面、积水、立面、步道；
+  - `e9619d6`：GLB 导出和最终截图；
+  - 其后：README 和技能 v1.2。
+- **目录**：`realtime/tide-terraces/`（详细说明见其中的 README.md）。
+- **Artifact**：https://claude.ai/artifact/57pSpYcE3C6uFkrmasH6vi（私有）。
+- **测试**：
+  - `npm test`：13 项全部通过；
+  - 页面内：路线 8 段被挡 0 次，净空违规 0 处，晶簇间距违规 0 处，拓扑 7/7；
+  - 主画面三角形：最高档 15.2 万，流畅档 12.4 万；
+  - 控制台零错误（SwiftShader）。
+- **GLB**：实例化版 2.9 MB、兼容版 9.6 MB、原型库 0.1 MB。用 GLTFLoader 重新载入核对过：28 个网格 + 14 组实例、1781 个实例、7 个材质槽、包围盒 720×39×480 m。文件不进 git。
+- **技能**：`chengxuhua-changjing` 升到 v1.2。新增算法先行、「高度场 + EDT」、GLB 导出；新坑记录 37–43。
+- **未测 / 阻塞**：
+  - 真机帧率、10 分钟路线、内存、发热；
+  - GLB 在 Blender、Godot 里打开；
+  - Artifact 沙箱里导出按钮不能下载；
+  - APK 等用户确认画面后再做。
