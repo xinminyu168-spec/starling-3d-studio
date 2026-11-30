@@ -647,6 +647,68 @@ class GodotEmbeddingTest {
         }
     }
 
+    @Test fun preferredEngineRoutesExplicitLibraryOpenOnceAndFallsBack() {
+        val file=ins.context.assets.open("fixture.glb").use{ModelFiles.install(ctx,it)}
+        val hash=ModelFiles.digest(file)
+        val projects=ctx.getSharedPreferences("studio_model_projects",0)
+        val ui=ctx.getSharedPreferences("studio_ui",0)
+        val previous=projects.getString("lastModel",null)
+        val projectKey="project-"+file.name
+        val previousState=projects.getString(projectKey,null)
+        val hadPref=ui.contains("preferGodot")
+        val prevPref=ui.getBoolean("preferGodot",false)
+        val baseline=ProjectArchive.normalize(org.json.JSONObject().put("schema",1))
+        try{
+            assertTrue(ui.edit().putBoolean("preferGodot",true).commit())
+            assertTrue(projects.edit().putString("lastModel",file.name).putString(projectKey,baseline.toString()).commit())
+            ActivityScenario.launch(MainActivity::class.java).use{scenario->
+                fun loaded():Boolean{
+                    var ready=false
+                    if(scenario.state==Lifecycle.State.RESUMED)scenario.onActivity{a->
+                        fun read(n:String)=MainActivity::class.java.getDeclaredField(n).apply{isAccessible=true}.get(a)
+                        ready=read("loadedModelFile")==file && read("loading")==false && read("candidateImporting")==false
+                    }
+                    return ready
+                }
+                fun libraryOpen(){
+                    scenario.onActivity{a->
+                        MainActivity::class.java.getDeclaredMethod("openLibraryModel",File::class.java,Boolean::class.javaPrimitiveType!!)
+                            .apply{isAccessible=true}.invoke(a,file,false)
+                    }
+                }
+                waitFor("Original workspace startup not loaded"){loaded()}
+                assertTrue("Startup should stay in original workspace",shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty())
+                shell("logcat -c")
+                libraryOpen()
+                waitFor("Preferred route not taken"){markerLogs().contains("STARLING_GODOT_PREFERRED_ROUTE")}
+                waitFor("Preferred Godot did not render"){markerLogs().contains("STARLING_GODOT_ANDROID_FRAME_READY")}
+                val frame=captureFrame("preferred engine")
+                try{assertViewportContrast(frame,"preferred engine")}finally{frame.recycle()}
+                device.pressBack()
+                waitFor("Original activity not resumed"){scenario.state==Lifecycle.State.RESUMED}
+                waitFor("Godot preview did not terminate",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
+                waitFor("Original model did not recover"){loaded()}
+                SystemClock.sleep(1500)
+                assertTrue("Returning must not reopen Godot",shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty())
+                assertEquals(1,Regex("STARLING_GODOT_PREFERRED_ROUTE").findAll(markerLogs()).count())
+                assertTrue(ui.edit().putBoolean("preferGodot",false).commit())
+                shell("logcat -c")
+                libraryOpen()
+                SystemClock.sleep(1000)
+                assertTrue(loaded())
+                assertFalse(markerLogs().contains("STARLING_GODOT_PREFERRED_ROUTE"))
+                assertEquals(hash,ModelFiles.digest(file))
+            }
+        }finally{
+            val edit=projects.edit()
+            if(previous==null)edit.remove("lastModel")else edit.putString("lastModel",previous)
+            if(previousState==null)edit.remove(projectKey)else edit.putString(projectKey,previousState)
+            edit.commit()
+            if(hadPref)ui.edit().putBoolean("preferGodot",prevPref).commit()else ui.edit().remove("preferGodot").commit()
+            if(previousState==null && previous!=file.name)file.delete()
+        }
+    }
+
     @Test fun opensFrameAndReturnsWithoutMutatingModel() = exercise("fixture.glb",2,false)
     @Test fun loadsLargeRealGeometryAndRestoresOriginal() = exercise("large-fixture.glb",1,true)
 
