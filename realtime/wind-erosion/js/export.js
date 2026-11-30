@@ -61,7 +61,7 @@ export function buildExportScene(scene, { materials = {}, include = () => true, 
       const M = new THREE.Matrix4();
       if (flatten) {
         const parts = [];
-        for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, M); M.premultiply(o.matrixWorld); const g = geo.clone(); g.applyMatrix4(M); parts.push(g.index ? g.toNonIndexed() : g); }
+        for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, M); M.premultiply(o.matrixWorld); const g = geo.clone(); g.applyMatrix4(M); parts.push(g); }                     // 保留索引：展开后的文件小得多
         const merged = mergeGeometries(parts, false); const mesh = new THREE.Mesh(merged, mat); mesh.name = o.name || mname; root.add(mesh);
       } else {
         const im = new THREE.InstancedMesh(geo, mat, o.count);
