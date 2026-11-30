@@ -43,6 +43,10 @@ var fill_light: SpotLight3D
 var rim_light: SpotLight3D
 var studio_environment: Environment
 var look: Dictionary = {}
+var look_patch: Dictionary = {}
+var look_source: Dictionary = {}
+const LOOK_RANGES := {"exposure": [0.55,1.7], "key": [0.0,2.0], "ambient": [0.0,2.0], "rough": [0.65,1.6], "normal": [0.0,1.0], "reflect": [0.0,2.0], "lightProfile": [0.0,5.0]}
+const LOOK_FLAGS := ["flat", "cinematic", "portraitR4"]
 var tuning_skipped: int = 0
 
 # Tag the live importer nodes before Godot replaces ImporterMeshInstance3D.
@@ -139,6 +143,7 @@ func _make_studio_spot(position_offset: Vector3, tint: Color) -> SpotLight3D:
 	return light
 
 func apply_legacy_look(values: Dictionary) -> void:
+	look_source = values.duplicate(true)
 	look = {
 		"exposure": _bounded(values,"exposure",1.04,0.55,1.7),
 		"key": _bounded(values,"key",1.0,0.0,2.0),
@@ -170,6 +175,87 @@ func apply_legacy_look(values: Dictionary) -> void:
 	studio_environment.ambient_light_energy = 0.6 * clampf((2.0 if flat else float(look.ambient)) * (1.12 if r4 else 1.0),0.25,2.0) * exposure_ratio
 	_position_studio_spots()
 	_apply_native_tuning(values)
+
+# Validate the entire explicit edit before applying any change.
+func edit_look(patch: Dictionary) -> bool:
+	if not is_instance_valid(active_model) or patch.is_empty():
+		return false
+	var next := look_source.duplicate(true)
+	for field in patch:
+		var value: Variant = patch[field]
+		if LOOK_RANGES.has(field):
+			if not (value is int or value is float):
+				return false
+			var n := float(value)
+			var limits: Array = LOOK_RANGES[field]
+			if not is_finite(n) or n < limits[0] or n > limits[1]:
+				return false
+			if field == "lightProfile" and n != floorf(n):
+				return false
+			if field in ["rough","normal","reflect"] and (not material_supported or tuning_skipped > 0):
+				return false
+		elif field in LOOK_FLAGS:
+			if not value is bool:
+				return false
+		else:
+			return false
+		next[field] = value
+	apply_legacy_look(next)
+	for field in patch:
+		look_patch[field] = patch[field]
+	return true
+
+func _show_look() -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "灯光与基础材质"
+	dialog.get_ok_button().text = "应用"
+	dialog.add_cancel_button("取消")
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(420,520)
+	dialog.add_child(scroll)
+	var column := VBoxContainer.new()
+	scroll.add_child(column)
+	var controls: Dictionary = {}
+	var names := {"exposure":"曝光","key":"主光","ambient":"环境光","rough":"粗糙度","normal":"法线强度","reflect":"反射","lightProfile":"灯光方案","flat":"平光","cinematic":"电影光","portraitR4":"人像光"}
+	for field in LOOK_RANGES:
+		var label := Label.new()
+		label.text = names[field]
+		column.add_child(label)
+		var slider := HSlider.new()
+		var limits: Array = LOOK_RANGES[field]
+		slider.min_value = limits[0]
+		slider.max_value = limits[1]
+		slider.step = 1.0 if field == "lightProfile" else 0.01
+		slider.value = float(look[field])
+		slider.custom_minimum_size = Vector2(380,42)
+		slider.editable = not (field in ["rough","normal","reflect"] and (not material_supported or tuning_skipped > 0))
+		column.add_child(slider)
+		controls[field] = slider
+	for field in LOOK_FLAGS:
+		var flag := CheckButton.new()
+		flag.text = names[field]
+		flag.button_pressed = bool(look[field])
+		column.add_child(flag)
+		controls[field] = flag
+	if not material_supported or tuning_skipped > 0:
+		var note := Label.new()
+		note.text = "部分材质不兼容，保留原参数"
+		column.add_child(note)
+	dialog.confirmed.connect(func():
+		var patch: Dictionary = {}
+		for field in controls:
+			var control: Control = controls[field]
+			if control is HSlider and control.editable and not is_equal_approx(control.value,float(look[field])):
+				patch[field] = control.value
+			elif control is CheckButton and control.button_pressed != bool(look[field]):
+				patch[field] = control.button_pressed
+		if not patch.is_empty() and edit_look(patch):
+			_report_visibility_frame("LOOK_APPLIED")
+		dialog.queue_free()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
 
 func _position_studio_spots() -> void:
 	if not is_instance_valid(fill_light) or not is_instance_valid(rim_light):
@@ -267,6 +353,13 @@ func _add_preview_controls() -> void:
 	materials.disabled = not material_supported
 	materials.pressed.connect(_show_materials)
 	layer.add_child(materials)
+	var lighting := Button.new()
+	lighting.position = Vector2(184,114)
+	lighting.custom_minimum_size = Vector2(160,56)
+	lighting.text = "灯光材质"
+	lighting.disabled = last_error != OK
+	lighting.pressed.connect(_show_look)
+	layer.add_child(lighting)
 	save_view = Button.new()
 	save_view.position = Vector2(12, 180)
 	save_view.custom_minimum_size = Vector2(260, 56)
@@ -327,6 +420,8 @@ func write_pose_result(path: String, session: String) -> Error:
 		visibility["hiddenLayers"] = ids
 	if not visibility.is_empty():
 		envelope["visibility"] = visibility
+	if not look_patch.is_empty():
+		envelope["look"] = look_patch
 	out.store_string(JSON.stringify(envelope))
 	out.flush()
 	var result := out.get_error()
@@ -399,6 +494,7 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 	_index_source_materials(state)
 	geometry_changed = false
 	materials_changed = false
+	look_patch.clear()
 	hidden_nodes.clear()
 	solo_node = -1
 	apply_pose(pose)
@@ -825,5 +921,7 @@ func close_model() -> void:
 	visibility_supported = false
 	touches.clear()
 	gesture_changed = false
+	look_patch.clear()
+	look_source.clear()
 	active_id = ""
 	last_error = OK

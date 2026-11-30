@@ -194,6 +194,29 @@ func _run() -> void:
 		push_error("visibility patch incorrect: " + JSON.stringify(patch))
 		quit(1)
 		return
+	# Only explicitly edited compatible look fields may be written.
+	if viewer.edit_look({"exposure":1.5,"unknown":1}) or not viewer.look_patch.is_empty():
+		push_error("invalid look patch accepted")
+		quit(1)
+		return
+	if not viewer.edit_look({"exposure":1.5,"rough":0.9,"lightProfile":2,"flat":false}):
+		push_error("valid look patch rejected")
+		quit(1)
+		return
+	if viewer.look_source.get("effects",{}).get("0") != "metal" or viewer.look_source.get("layerStrengths",{}).get("0") != 1.0:
+		push_error("look edit lost existing effect or strength")
+		quit(1)
+		return
+	if viewer.write_pose_result(result_path,"test-session") != OK:
+		push_error("look save failed")
+		quit(1)
+		return
+	var with_look: Variant = JSON.parse_string(FileAccess.get_file_as_string(result_path))
+	var edited: Dictionary = with_look.get("look",{})
+	if edited.size()!=4 or edited.get("exposure")!=1.5 or edited.get("rough")!=0.9 or edited.get("lightProfile")!=2 or edited.get("flat")!=false:
+		push_error("explicit look fields incorrect")
+		quit(1)
+		return
 	# Restore the actual serialized patch against a fresh model instance.
 	if viewer.open_verified_glb(parts_hash + ".glb", parts_path) != OK or not viewer.apply_legacy_visibility(patch) or not viewer.apply_legacy_materials(patch):
 		push_error("serialized project state restore failed")

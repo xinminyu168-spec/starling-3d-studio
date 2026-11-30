@@ -51,13 +51,34 @@ object GodotPoseExchange {
             true
         }catch(_:Exception){false}
     }
+    private val lookBounds=mapOf("exposure" to (0.55 to 1.7),"key" to (0.0 to 2.0),"ambient" to (0.0 to 2.0),
+        "rough" to (0.65 to 1.6),"normal" to (0.0 to 1.0),"reflect" to (0.0 to 2.0),"lightProfile" to (0.0 to 5.0))
+    private val lookFlags=setOf("flat","cinematic","portraitR4")
+    internal fun mergeLook(target:JSONObject,patch:JSONObject):Boolean {
+        return try {
+            if(patch.length()==0 || patch.length()>lookBounds.size+lookFlags.size)return false
+            val checked=JSONObject()
+            for(key in patch.keys()){
+                val raw=patch.get(key)
+                val range=lookBounds[key]
+                if(range!=null){
+                    val n=(raw as? Number)?.toDouble()?:return false
+                    if(!n.isFinite() || n<range.first || n>range.second || (key=="lightProfile" && n!=kotlin.math.floor(n)))return false
+                    checked.put(key,n)
+                }else if(key in lookFlags && raw is Boolean)checked.put(key,raw)
+                else return false
+            }
+            for(key in checked.keys())target.put(key,checked.get(key))
+            true
+        }catch(_:Exception){false}
+    }
     fun consume(context:Context,token:String,model:String,baseline:String?,current:String?):JSONObject? {
         val path=resultFile(context,token)?:return null
         return try {
             if(baseline==null || baseline!=current || !path.isFile || path.length() !in 1L..131072L)return null
             val result=JSONObject(path.readText(Charsets.UTF_8))
             val fields=result.keys().asSequence().toSet()
-            if(fields!=setOf("schema","session","model","pose") && fields!=setOf("schema","session","model","pose","visibility"))return null
+            if(!fields.containsAll(setOf("schema","session","model","pose")) || fields.any{it !in setOf("schema","session","model","pose","visibility","look")})return null
             if(result.optInt("schema",-1)!=1 || result.optString("session")!=token || result.optString("model")!=model)return null
             val pose=result.getJSONObject("pose")
             if(pose.keys().asSequence().toSet()!=bounds.keys)return null
@@ -92,6 +113,7 @@ object GodotPoseExchange {
                 if(defaultSlot)materialCount++
                 if(!mergeVisibility(merged,result.getJSONObject("visibility"),doc.optJSONArray("nodes")?.length()?:0,materialCount))return null
             }
+            if(result.has("look") && !mergeLook(merged,result.getJSONObject("look")))return null
             merged
         }catch(_:Exception){null}
         finally { path.delete(); File(path.absolutePath+".part").delete() }
