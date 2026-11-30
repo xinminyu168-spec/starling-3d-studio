@@ -168,7 +168,7 @@ class GodotOnlyRuntimeTest {
                         returned(scenario)
                         assertEquals(baseline.toString(),current().toString())
                         shell("logcat -c")
-                        val button=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text(name)),10000)
+                        val button=device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.desc("打开素材 "+name)),10000)
                         assertNotNull("Saved model not in original library",button)
                         button.click()
                     }else{

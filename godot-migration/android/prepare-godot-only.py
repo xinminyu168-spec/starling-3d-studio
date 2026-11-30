@@ -16,6 +16,10 @@ gradle=app/'build.gradle'
 lines=gradle.read_text().splitlines()
 lines=[line for line in lines if 'com.google.android.filament:' not in line and 'externalNativeBuild' not in line and 'ndkVersion' not in line]
 gradle.write_text('\n'.join(lines)+'\n')
+# Reserve a new version only for the independent candidate, not production.
+s=gradle.read_text()
+assert s.count('versionCode 103')==1 and s.count("versionName '9.9.1'")==1
+gradle.write_text(s.replace('versionCode 103','versionCode 104').replace("versionName '9.9.1'","versionName '10.0.0'"))
 assert 'com.google.android.filament:' not in gradle.read_text()
 assert 'org.godotengine:godot:' in gradle.read_text()
 # Only the standalone renderer has no simultaneous Filament allocation.

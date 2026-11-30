@@ -79,7 +79,7 @@ class MainActivity : Activity() {
         list.removeAllViews()
         for(file in ModelFiles.list(this)){
             val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-            row.addView(Button(this).apply{text=title(file);setOnClickListener{if(!busy)openModel(file)}},LinearLayout.LayoutParams(0,-2,1f))
+            row.addView(Button(this).apply{isAllCaps=false;text=title(file);contentDescription="打开素材 "+title(file);setOnClickListener{if(!busy)openModel(file)}},LinearLayout.LayoutParams(0,-2,1f))
             row.addView(Button(this).apply{text="管理";setOnClickListener{if(!busy)manage(file)}})
             list.addView(row)
         }
