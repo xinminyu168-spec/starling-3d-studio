@@ -18,4 +18,9 @@ lines=[line for line in lines if 'com.google.android.filament:' not in line and 
 gradle.write_text('\n'.join(lines)+'\n')
 assert 'com.google.android.filament:' not in gradle.read_text()
 assert 'org.godotengine:godot:' in gradle.read_text()
+# Only the standalone renderer has no simultaneous Filament allocation.
+budget=java/'GodotPreviewBudget.kt'
+s=budget.read_text()
+assert s.count('64_000_000L')==1
+budget.write_text(s.replace('64_000_000L','150_000_000L').replace('Godot 实验阶段仅支持 64 MB 以下素材','仅支持 150 MB 以内的 GLB'))
 print('GODOT_ONLY_CANDIDATE_OVERLAY_READY')

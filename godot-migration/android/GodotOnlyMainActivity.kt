@@ -44,13 +44,19 @@ class MainActivity : Activity() {
         fun button(label:String,action:()->Unit){root.addView(Button(this).apply{text=label;setOnClickListener{if(!busy)action()}})}
         button("导入 GLB"){pick(IMPORT_GLB,"*/*")}
         button("导入工程 ZIP"){pick(IMPORT_ZIP,"application/zip")}
-        button("打开原角色素材"){background("正在准备原角色素材"){
-            StudioAssets.cachePackagedAssets(this)
-            val source=StudioAssets.file(this,"mobile.glb")
-            val file=source.inputStream().use{ModelFiles.install(this,it)}
-            if(!ui.contains("model-name-"+file.name))check(ui.edit().putString("model-name-"+file.name,"原角色 · 轻量.glb").commit())
-            runOnUiThread{if(!isDestroyed){refresh();openModel(file)}}
-        }}
+        button("打开原角色素材"){
+            AlertDialog.Builder(this).setTitle("原角色素材").setItems(arrayOf("原始完整模型","轻量模型","原分区模型")){_,i->
+                val names=arrayOf("full.glb","mobile.glb","native_full.glb")
+                val labels=arrayOf("原角色 · 完整.glb","原角色 · 轻量.glb","原角色 · 分区.glb")
+                background("正在准备原角色素材"){
+                    StudioAssets.cachePackagedAssets(this)
+                    val source=StudioAssets.file(this,names[i])
+                    val file=source.inputStream().use{ModelFiles.install(this,it)}
+                    if(!ui.contains("model-name-"+file.name))check(ui.edit().putString("model-name-"+file.name,labels[i]).commit())
+                    runOnUiThread{if(!isDestroyed)list.post{if(!isDestroyed&&!busy)openModel(file)}}
+                }
+            }.setNegativeButton("取消",null).show()
+        }
         button("回收站"){trashDialog()}
         button("检查更新"){updates.check(true)}
         val scroll=ScrollView(this)
@@ -163,7 +169,7 @@ class MainActivity : Activity() {
                 val merged=GodotPoseExchange.consume(this,token,id,raw,projects.getString(key,null))
                 if(merged!=null){
                     if(projects.edit().putString(key,merged.toString()).putString("lastModel",id).commit())
-                        notice("工程已保存")
+                        {android.util.Log.i("StarlingEngine","STARLING_GODOT_ONLY_COMMITTED");notice("工程已保存")}
                     else notice("工程保存失败")
                 }else status.text="已返回模型库 · 未写入编辑结果"
             }

@@ -15,5 +15,7 @@ trap collect EXIT
 apk_dir=native-v3/app/build/outputs/apk
 adb install -r "$apk_dir/debug/app-debug.apk"
 adb install -r -t "$apk_dir/androidTest/debug/app-debug-androidTest.apk"
-adb shell am instrument -w -e class com.starling.filament.GodotEmbeddingTest com.xs.character.viewer.test/androidx.test.runner.AndroidJUnitRunner | tee godot-diagnostic/instrumentation.txt
-grep -F 'OK (9 tests)' godot-diagnostic/instrumentation.txt
+class_name="${1:-GodotEmbeddingTest}"
+count="${2:-9}"
+adb shell am instrument -w -e class "com.starling.filament.$class_name" com.xs.character.viewer.test/androidx.test.runner.AndroidJUnitRunner | tee godot-diagnostic/instrumentation.txt
+grep -F "OK ($count tests)" godot-diagnostic/instrumentation.txt

@@ -37,6 +37,7 @@ var save_view: Button
 var parts_button: Button
 var materials_button: Button
 var look_button: Button
+var reset_button: Button
 var geometry_changed: bool = false
 var materials_changed: bool = false
 var key_light: DirectionalLight3D
@@ -133,6 +134,7 @@ func _ready() -> void:
 			_report_control_center("PARTS", parts_button)
 			_report_control_center("MATERIALS", materials_button)
 			_report_control_center("LOOK", look_button)
+			_report_control_center("RESET", reset_button)
 			print("STARLING_GODOT_ANDROID_FRAME_READY")
 
 # Compatibility renderer uses normalized energy rather than Filament lux/candela.
@@ -341,9 +343,13 @@ func _add_preview_controls() -> void:
 	back.pressed.connect(func(): get_tree().quit())
 	bar.add_child(back)
 	var reset := Button.new()
+	reset_button = reset
 	reset.text = "复位"
 	reset.custom_minimum_size = Vector2(80, 56)
-	reset.pressed.connect(func(): apply_pose({}))
+	reset.pressed.connect(func():
+		apply_pose({})
+		_report_visibility_frame("POSE_RESET")
+	)
 	bar.add_child(reset)
 	var title := Label.new()
 	title.text = "Godot 预览" if last_error == OK else "模型加载失败"
