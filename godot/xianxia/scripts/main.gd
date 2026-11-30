@@ -747,7 +747,15 @@ func _fly(dt: float, mv: Vector2, up: float) -> void:
 	var gn: Variant = _ground_at(nxt, 400.0)
 	if gn != null and nxt.y < float(gn):
 		nxt.y = float(gn)  # 眼睛始终在地面以上 eye 米
-	nxt.y = minf(nxt.y, world.fly_ceiling)
+	nxt.y = clampf(nxt.y, maxf(world.fly_floor, world.respawn_y + 2.0 * world.body_scale), world.fly_ceiling)
+	# 水平范围：不飞出场景（离场景中心超过全局视角最大距离的 0.8 倍就挡住）
+	var c0: Vector3 = world.god_target
+	var off := Vector2(nxt.x - c0.x, nxt.z - c0.z)
+	var lim: float = world.god_max_dist * 0.8
+	if off.length() > lim:
+		off = off.normalized() * lim
+		nxt.x = c0.x + off.x
+		nxt.z = c0.z + off.y
 	feet = nxt
 
 

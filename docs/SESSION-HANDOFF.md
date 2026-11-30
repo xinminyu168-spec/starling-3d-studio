@@ -153,3 +153,30 @@ Build 46245338807 success; artifact 15302759623; ZIP app-debug.apk SHA256 3b2d30
   - 各厂商 ROM 上公共下载目录能否写入；
   - GLB 在 Blender、Unity 里的实际效果。
 - 与星灵主 App（`com.xs.character.viewer`）的签名、清单、更新通道完全无关，没有改动。
+
+2026-11-30 仙阶 v2.1 / v2.2（分支 `xianxia-v2`，签名密钥与 v2.0 相同，可以覆盖安装）
+- **用户要求**：
+  - 把签名密钥交给用户（已通过文件发送；仓库里仍然不存密钥）；
+  - 导入支持更多常见格式；
+  - 场景里能放置物品和建筑；
+  - 补充一些实用的小功能；
+  - 最后修两个黑屏：潮痕之境，以及仙阶在飞行时满屏蓝色。
+- **v2.1**（提交 `17b3720`）：
+  - `scripts/importer.gd`：支持 html、glb、gltf、fbx（FBXDocument）、obj（含 mtl 的 Kd 颜色）、stl（二进制和文本）、ply（ascii 和 binary_little_endian）、png、jpg、webp、bmp、tga。没有扩展名时按文件头识别（对应安卓的 content:// 路径）。模型统一转存为 `user://imported/models/*.glb`：底面中心放到原点，单位明显不对时自动缩放。
+  - `scripts/props.gd`：17 种内置物品和建筑，全部用基础几何体程序化拼成。
+  - `scripts/placer.gd`：放置、选中（轻点）、旋转、缩放、抬高、移到眼前、复制、删除。物品带碰撞，可以站上去。每个场景单独存档；导出时一起写进场景包（placed.json + models/）和 GLB。
+  - 设置里新增工具：截图、隐藏界面（双击恢复）、帧率、视野滑条；App 记住上次看的场景。
+  - 测试 `tests/place_test.gd`：样例 fbx 由 bpy 生成；obj、stl、ply、png、glb、gltf、fbx 和无扩展名文件都能导入；5 个原生场景都能放置；平台顶面可以站立（仙阶这一项因测试时物品堆在同一位置而未通过，其余 4 个场景通过）；存档、场景包和 GLB 都通过。
+  - APK 2.1.0（versionCode 4），38,508,681 字节，SHA-256 `453863a9b76f40423bda202d1bfc102e9bcbba2ab86bd9c350c4937cbd783e95`。
+- **v2.2 黑屏修复**：
+  - **潮痕之境**：`scenes/web.gd` 有两处 JavaClassWrapper 调用写错了，已对照 Godot 4.5.1 的 `java_class_wrapper.cpp` 核实：
+    1. 嵌套类的构造函数名应该是 `FrameLayout$LayoutParams`，原来写成了 `LayoutParams`；
+    2. `loadDataWithBaseURL` 的字符串参数传了 null，Godot 的参数匹配不接受。
+    - 现在任何一步失败，都会在画面中央显示失败的步骤和 Java 异常。
+  - **仙阶飞行满屏蓝色**：浮岛下面是 14 m 厚的体积雾云海，飞行没有下限，人会沉进云里。新增 `XScene.fly_floor`，仙阶设为云海表层；飞行的水平范围也限制在 `god_max_dist × 0.8` 以内。
+  - movement 测试中仙阶通过。
+  - APK 2.2.0（versionCode 5），38,512,777 字节，SHA-256 `a4a3c5a25a8530685d466db123a3fe094500f66172fefe5b4b2d2a6aa1819651`，v2/v3 签名已校验。
+- **未验证**（容器里没有真机）：
+  - WebView 在真机上能否显示；
+  - 安卓文件选择器返回的路径能否被读取；
+  - 截图在各厂商 ROM 上能否写入「图片」目录。

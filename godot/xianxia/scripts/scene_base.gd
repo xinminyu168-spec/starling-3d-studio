@@ -18,6 +18,7 @@ var god_max_dist := 900.0
 var cam_fov := 50.0
 var cam_far := 4000.0
 var fly_ceiling := 400.0
+var fly_floor := -INF          # 飞行最低高度：下面是云海、虚空的场景用它挡住，免得飞进去满屏只剩雾色
 var body_scale := 1.0          # 漫游身体尺度：微观场景（孢子之森）里人只有几厘米高，半径、台阶、落差都按它缩放
 var cam_near := 0.1
 var fly_speed := Vector2(3.0, 20.0)  # 飞行速度范围（随离地高度变化）

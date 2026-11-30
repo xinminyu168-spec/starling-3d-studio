@@ -48,21 +48,54 @@ func _open() -> void:
 	# 顶部留出仙阶按钮栏（逻辑 80 px，按实际缩放换算成像素，再加刘海安全区）
 	var scale := float(DisplayServer.window_get_size().y) / get_viewport().get_visible_rect().size.y
 	var top := int(80.0 * scale) + DisplayServer.get_display_safe_area().position.y
+	# 注意（已对照 Godot 4.5.1 java_class_wrapper.cpp 核实）：
+	# · 构造函数名 = 类全名按「.」切开的最后一段：WebView 是 "WebView"，嵌套类是 "FrameLayout$LayoutParams"；
+	# · 字符串参数不接受 null（参数匹配要求 is_string），historyUrl 传空串；
+	# · 只有类里自己声明的方法被包装，继承来的方法由 JavaObject 沿父类逐级查找。
 	activity.runOnUiThread(rt.createRunnableFromGodotCallable(func():
 		var WebView := JavaClassWrapper.wrap("android.webkit.WebView")
-		var wv: Variant = WebView.WebView(activity)
+		var wv: Variant = WebView.call("WebView", activity) if WebView else null
+		if wv == null:
+			_fail.call_deferred("创建浏览器", _java_error())
+			return
 		var st: Variant = wv.getSettings()
-		st.setJavaScriptEnabled(true)
-		st.setDomStorageEnabled(true)
-		st.setMediaPlaybackRequiresUserGesture(false)
+		if st != null:
+			st.setJavaScriptEnabled(true)
+			st.setDomStorageEnabled(true)
+			st.setMediaPlaybackRequiresUserGesture(false)
 		var LP := JavaClassWrapper.wrap("android.widget.FrameLayout$LayoutParams")
-		var lp: Variant = LP.LayoutParams(-1, -1)
+		var lp: Variant = LP.call("FrameLayout$LayoutParams", -1, -1) if LP else null
+		if lp == null:
+			_fail.call_deferred("布局参数", _java_error())
+			return
 		lp.setMargins(0, top, 0, 0)
 		activity.addContentView(wv, lp)
-		wv.loadDataWithBaseURL("https://xianxia.local/", html, "text/html", "utf-8", null)
+		var e1 := _java_error()
+		if e1 != "":
+			_fail.call_deferred("加入画面", e1)
+			return
+		wv.loadDataWithBaseURL("https://xianxia.local/", html, "text/html", "utf-8", "")
+		var e2 := _java_error()
+		if e2 != "":
+			_fail.call_deferred("载入场景", e2)
+			return
 		webview = wv
+		_ok.call_deferred()
 	))
+
+
+func _java_error() -> String:
+	var ex: Variant = JavaClassWrapper.get_exception()
+	return "" if ex == null else str(ex)
+
+
+func _ok() -> void:
 	note.text = ""
+
+
+## 失败时在画面中央显示失败的步骤和 Java 异常，方便截图反馈
+func _fail(step: String, err: String) -> void:
+	note.text = "「%s」打开失败（%s）\n%s" % [title, step, err if err != "" else "没有返回对象"]
 
 
 func _exit_tree() -> void:

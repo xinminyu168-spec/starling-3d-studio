@@ -126,6 +126,7 @@ func _clouds() -> void:
 	fv.material = XLib.sm("res://shaders/cloud.gdshader", {"coverage": float(c.coverage), "box_size": size,
 		"wind": Vector3(c.wind[0], c.wind[1], c.wind[2])})
 	add_child(fv)
+	fly_floor = float(c.center[1]) + size.y * 0.8   # 只能掠过云海表层，不能沉进云里
 
 
 func _environment() -> void:
