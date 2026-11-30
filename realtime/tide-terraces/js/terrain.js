@@ -160,6 +160,8 @@ export class Terrain {
     const k = j * this.nx + i;
     return { k, dc: this.DC[k], u: this.U[k], s: this.pathSamples[this.nearSample[k]], shelf: this.shelf[k] };
   }
+  // 地面贴图坐标（导出用）：覆盖高度栅格，网格外夹到边缘
+  uvOf(x, y) { const W = (this.nx - 1) * this.cell, H = (this.ny - 1) * this.cell; return [clamp((x - this.x0) / W, 0, 1), clamp((y - this.y0) / H, 0, 1)]; }
   // 行走：步道桥面优先，其余取地形；池区不可走（防跌入深池）
   walkInfo(wx, wz) {
     const x = wx, y = -wz, n = this.nearest(x, y), half = this.cfg.path.width / 2;

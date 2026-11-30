@@ -17,17 +17,17 @@ export function terrainChunks(T, mat, step = 0.5) {
   const group = new THREE.Group(); group.name = "Terrain";
   const [x0, x1] = T.cfg.world.x, [y0, y1] = T.cfg.world.y, cs = 20;
   for (let cy = y0; cy < y1; cy += cs) for (let cx = x0; cx < x1; cx += cs) {
-    const n = Math.round(cs / step), pos = [], nor = [], idx = [];
+    const n = Math.round(cs / step), pos = [], nor = [], idx = [], uv = [];
     for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
       const x = cx + i * step, y = cy + j * step, h = T.heightM(x, y), nn = normalAt(T, x, y);
-      pos.push(x, h, -y); nor.push(nn.x, nn.y, nn.z);
+      pos.push(x, h, -y); nor.push(nn.x, nn.y, nn.z); uv.push(...T.uvOf(x, y));
     }
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1;
       idx.push(a, b, c, b, d, c);
     }
     const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
     g.computeBoundingSphere();
     const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.castShadow = true; m.name = `chunk_${(cx - x0) / cs}_${(cy - y0) / cs}`;
     group.add(m);
@@ -43,12 +43,12 @@ export function terrainSkirt(T, mat) {
   for (let x = x1; x > x0; x -= step) P0.push([x, y1]);
   for (let y = y1; y > y0; y -= step) P0.push([x0, y]);
   const rings = [[1, 1], [1.012, 1], [1.03, 2], [1.06, 2], [1.1, 4], [1.18, 4], [1.3, 8], [1.5, 8], [1.85, 16], [2.4, 16], [3.2, 32], [4.4, 32], [6, 32]];
-  const pos = [], nor = [], idx = [], start = [];
+  const pos = [], nor = [], idx = [], start = [], uv = [];
   for (const [s, f] of rings) {
     start.push(pos.length / 3);
     for (let i = 0; i < P0.length; i += f) {
       const x = P0[i][0] * s, y = P0[i][1] * s, h = T.heightM(x, y), nn = normalAt(T, x, y, s > 1.2 ? 2 : 0.25);
-      pos.push(x, h, -y); nor.push(nn.x, nn.y, nn.z);
+      pos.push(x, h, -y); nor.push(nn.x, nn.y, nn.z); uv.push(...T.uvOf(x, y));
     }
   }
   const tri = (a, b, c) => {                                          // 自动保证朝上
@@ -65,7 +65,7 @@ export function terrainSkirt(T, mat) {
     }
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
   g.computeBoundingSphere();
   const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.name = "TerrainSkirt";
   return m;
@@ -325,4 +325,28 @@ export function heightTexture(T) {
   // 纹素中心对齐：uv = (m - x0 + cell/2) / (n·cell)
   const bounds = new THREE.Vector4(T.x0 - T.cell / 2, T.y0 - T.cell / 2, T.nx * T.cell, T.ny * T.cell);
   return { tex, bounds };
+}
+
+// 导出用：把地面颜色烘成一张贴图（导出时刻的潮位）。规则和着色器一致：盐壳、阶地奶油色、步道、积水、水下青色、湿痕。
+// 盐壳多边形和细裂纹是逐像素着色器细节，这里只烘大尺度颜色（贴图 0.125 m 一像素）。
+export function bakeTerrainAlbedo(T, tide, scale = 2) {
+  const W = (T.nx - 1) * scale, H = (T.ny - 1) * scale, cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(W, H), d = img.data, half = T.cfg.path.width / 2, noise = new Noise(T.cfg.seed + 5);
+  const lin2s = v => Math.round(255 * Math.min(1, v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055));
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+    const x = T.x0 + (px + 0.5) / scale * T.cell, y = T.y0 + (py + 0.5) / scale * T.cell;
+    const h = T.sampleGrid(T.H, x, y), u = T.sampleGrid(T.U, x, y), dc = T.sampleGrid(T.DC, x, y), pud = T.sampleGrid(T.P, x, y);
+    const n = 0.92 + 0.1 * (0.5 + 0.5 * noise.fbm2(x * 0.35, y * 0.35, 3));
+    let c = [0.815 * n, 0.76 * n, 0.58 * n];
+    const inPool = smoothstep(-0.05, 0.12, u) * 0.5; c = c.map((v, i) => lerp(v, [0.78, 0.7, 0.52][i], inPool));
+    const path = 1 - smoothstep(half - 0.15, half + 0.35, dc); c = c.map((v, i) => lerp(v, [0.6, 0.55, 0.45][i], path * 0.9));
+    if (pud > -50 && h < pud && pud > tide + 0.01) c = c.map((v, i) => v * [0.72, 0.9, 0.88][i]);
+    if (h < tide) { const wd = tide - h; c = c.map((v, i) => v * 0.9 * Math.exp(-wd * [1.1, 0.32, 0.38][i])); }
+    else { const wet = 1 - smoothstep(tide, tide + 0.25, h); c = c.map((v, i) => lerp(v, lerp(v * 0.6, [0.178, 0.3, 0.262][i], 0.3), wet)); }
+    const k = ((H - 1 - py) * W + px) * 4;                               // 画布第 0 行在上：贴图 v 向上
+    d[k] = lin2s(c[0]); d[k + 1] = lin2s(c[1]); d[k + 2] = lin2s(c[2]); d[k + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.name = "TerrainAlbedo";
+  return tex;
 }

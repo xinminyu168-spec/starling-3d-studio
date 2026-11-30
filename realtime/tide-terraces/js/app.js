@@ -5,7 +5,8 @@ import { clamp } from "./noise.js";
 import { Terrain } from "./terrain.js";
 import { topologyCheck, tideLevel } from "./topology.js";
 import { shared, terrainMaterial, lipMaterial, crystalMaterial, crustMaterial, timberMaterial, ridgeMaterial } from "./materials.js";
-import { terrainChunks, terrainSkirt, lipMeshes, crystalColumns, saltCrust, bridge, farRidges, heightTexture } from "./objects.js";
+import { terrainChunks, terrainSkirt, lipMeshes, crystalColumns, saltCrust, bridge, farRidges, heightTexture, bakeTerrainAlbedo } from "./objects.js";
+import { buildExportScene, prototypeLibrary, exportGLB, download, toBase64 } from "./export.js";
 import { Atmosphere } from "./sky.js";
 import { Water } from "./water.js";
 import { Dust } from "./dust.js";
@@ -164,6 +165,13 @@ async function boot() {
   tog("#tog-wet", on => { shared.uWetOn.value = on ? 1 : 0; });
   tog("#tog-dof", on => { dofWanted = on; if (post) post.p.dofOn = on && tier.dof > 0 && !walking; });
   tog("#tog-stats", on => { statsEl.hidden = !on; });
+  // 导出 GLB：实例化版（小）、兼容版（展开实例）、原型库
+  async function doExport(kind) {
+    toast("正在生成 GLB…"); await yieldUI();
+    try { const r = await exportScene(kind); download(r.buffer, r.file); toast(`已导出 ${r.file}（${(r.buffer.byteLength / 1048576).toFixed(1)} MB）`); }
+    catch (e) { console.error(e); toast("导出失败：" + e.message); }
+  }
+  $("#seg-export").addEventListener("click", e => { const k = e.target.closest("button")?.dataset.k; if (k) doExport(k); });
   const tideSlider = $("#tide");
   tideSlider.addEventListener("input", e => { tideT = Number(e.target.value) * cfg.tide.period; });
   const showTide = h => { $("#tide-val").textContent = `${h.toFixed(2)} m`; };
@@ -270,7 +278,32 @@ async function boot() {
     requestAnimationFrame(frame);
   }
 
+  // 导出：材质名 → 标准 PBR；地面颜色按当前潮位烘成贴图
+  async function exportScene(kind) {
+    const h = shared.uTide.value;
+    const albedo = bakeTerrainAlbedo(T, h);
+    const MATS = {
+      Terrain: { color: "#ffffff", rough: 0.78, map: albedo }, Lip: { color: "#e6dcc0", rough: 0.6 }, Crystal: { color: "#e8e3d4", rough: 0.3 },
+      Crust: { color: "#dfd6bb", rough: 0.75 }, Timber: { color: "#7a756b", rough: 0.85 }, Ridge: { color: "#7d8d8a", rough: 0.9 },
+      Water: { color: "#5fa6a3", rough: 0.05, opacity: 0.78 },
+    };
+    let root;
+    if (kind === "protos") {
+      const list = [
+        ...cols.meshes.map(m => ({ name: m.name, geometry: m.geometry, material: "Crystal", spec: MATS.Crystal })),
+        ...crust.meshes.map(m => ({ name: m.name, geometry: m.geometry, material: "Crust", spec: MATS.Crust })),
+        ...br.group.children.map(m => ({ name: m.name + "_unit", geometry: m.geometry, material: "Timber", spec: MATS.Timber })),
+        ...ridges.map(m => ({ name: m.name, geometry: m.geometry, material: "Ridge", spec: MATS.Ridge, scale: 3 })),
+      ];
+      root = prototypeLibrary(list, "TIDE-13_Prototypes");
+    } else root = buildExportScene(scene, { materials: MATS, flatten: kind === "flat", name: "TIDE-13", include: o => o.name !== "SaltDust" });
+    const buffer = await exportGLB(root);
+    albedo.dispose();
+    return { buffer, file: `tide-terraces_${kind}.glb`, stats: root.userData.stats, tide: +h.toFixed(3) };
+  }
+
   window.__tide = {
+    async exportB64(kind = "instanced") { const r = await exportScene(kind); return { b64: toBase64(r.buffer), file: r.file, bytes: r.buffer.byteLength, stats: r.stats, tide: r.tide }; },
     THREE, renderer, scene, camera, controls, shared, cfg, T, cols, crust, br, ridges, water, atmo, walker, lips, contours, get post() { return post; }, buildMs,
     toggle(name, on) {
       if (post && ["dofOn", "bloomOn", "taa", "fxaa"].includes(name)) { post.p[name] = on ?? !post.p[name]; post.resetHistory(); return post.p[name]; }

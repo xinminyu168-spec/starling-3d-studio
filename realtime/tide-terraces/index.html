@@ -186,7 +186,8 @@ input[type="range"] { width: 100%; accent-color: var(--amber); min-width: 0; }
     <h3>设置</h3>
     <div class="row"><span>画质</span><div class="seg" id="seg-tier"><button type="button" data-t="high">最高</button><button type="button" data-t="mid">中</button><button type="button" data-t="low">流畅</button></div></div>
     <div class="row"><span>效果</span><div class="seg"><button type="button" class="tog" id="tog-dof" aria-pressed="true">景深</button><button type="button" class="tog" id="tog-stats" aria-pressed="false">读数</button></div></div>
-    <p class="hint">「步行」进入第一人称：眼高 1.65 m，步速 3 m/s，只能走步道、桥和池外的盐原。走近 A–G 节点会显示信息。</p>
+    <div class="row"><span>导出</span><div class="seg" id="seg-export"><button type="button" data-k="instanced">GLB</button><button type="button" data-k="flat">兼容版</button><button type="button" data-k="protos">原型库</button></div></div>
+    <p class="hint">「步行」进入第一人称：眼高 1.65 m，步速 3 m/s，只能走步道、桥和池外的盐原。走近 A–G 节点会显示信息。导出的 GLB 是当前潮位下的静态快照（米制、Y 向上）；裂纹、湿线动画、粒子和后期只在实时版里。</p>
   </section>
   <nav class="bar" aria-label="场景控制">
     <button id="btn-view" type="button"><span class="lbl">视角</span> <span class="val" id="view-name">潮井</span></button>
