@@ -659,6 +659,14 @@ class GodotEmbeddingTest {
         val prevPref=ui.getBoolean("preferGodot",false)
         val baseline=ProjectArchive.normalize(org.json.JSONObject().put("schema",1))
         try{
+            assertNull(GodotCompatibility.rejection(file))
+            val synthetic=org.json.JSONObject().put("meshes",org.json.JSONArray().put(org.json.JSONObject()
+                .put("primitives",org.json.JSONArray().put(org.json.JSONObject()))))
+            assertNull(GodotCompatibility.rejection(synthetic))
+            for(field in listOf("extensionsUsed","extensionsRequired","animations","skins","cameras")){
+                val unsupported=org.json.JSONObject(synthetic.toString()).put(field,org.json.JSONArray().put("test"))
+                assertNotNull("Unsupported field accepted: $field",GodotCompatibility.rejection(unsupported))
+            }
             assertTrue(ui.edit().putBoolean("preferGodot",true).commit())
             assertTrue(projects.edit().putString("lastModel",file.name).putString(projectKey,baseline.toString()).commit())
             ActivityScenario.launch(MainActivity::class.java).use{scenario->
@@ -697,6 +705,20 @@ class GodotEmbeddingTest {
                 SystemClock.sleep(1000)
                 assertTrue(loaded())
                 assertFalse(markerLogs().contains("STARLING_GODOT_PREFERRED_ROUTE"))
+                // Restore an existing advanced-effect project from disk, not a test-only routing flag.
+                val advanced=org.json.JSONObject(checkNotNull(projects.getString(projectKey,null)))
+                    .put("effects",org.json.JSONObject().put("0","skin"))
+                assertTrue(projects.edit().putString(projectKey,advanced.toString()).commit())
+                assertTrue(ui.edit().putBoolean("preferGodot",true).commit())
+                scenario.recreate()
+                waitFor("Advanced project did not restore"){loaded()}
+                shell("logcat -c")
+                libraryOpen()
+                waitFor("Advanced effect was not rejected"){markerLogs().contains("STARLING_GODOT_PREFERRED_REJECTED:effects")}
+                assertFalse(markerLogs().contains("STARLING_GODOT_PREFERRED_ROUTE"))
+                assertTrue(loaded())
+                assertTrue(shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty())
+                assertEquals("skin",org.json.JSONObject(checkNotNull(projects.getString(projectKey,null))).getJSONObject("effects").getString("0"))
                 assertEquals(hash,ModelFiles.digest(file))
             }
         }finally{

@@ -13,10 +13,12 @@ class GodotPreviewActivity : GodotActivity() {
         val file = ModelFiles.find(this, id)
         val session = intent.getStringExtra("pose_session").orEmpty()
         val resultFile = GodotPoseExchange.resultFile(this, session)
+        val preferred = intent.getBooleanExtra("preferred",false)
         val pose = runCatching { JSONObject(intent.getStringExtra("pose") ?: "{}") }.getOrDefault(JSONObject())
         val valid = runCatching {
             require(file != null && resultFile != null && GodotPreviewBudget.rejection(this, file) == null)
             ModelFiles.verifyStored(file)
+            if(preferred)require(GodotCompatibility.rejection(file)==null)
             true
         }.getOrDefault(false)
         // GodotActivity consumes its standard command line extra; no external path accepted.
@@ -75,7 +77,7 @@ class GodotPreviewActivity : GodotActivity() {
                 }
             }
             safePose.put("hiddenLayers",layers)
-            intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString(), resultFile.absolutePath, session))
+            intent.putExtra(EXTRA_COMMAND_LINE_PARAMS, arrayOf("--", "starling-preview", id, file.absolutePath, safePose.toString(), resultFile.absolutePath, session, if(preferred) "preferred" else "manual"))
         }
         super.onCreate(savedInstanceState)
         if (!valid) returnToWorkspace()

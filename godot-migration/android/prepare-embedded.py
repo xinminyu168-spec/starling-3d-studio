@@ -42,13 +42,18 @@ replace(java/'MainActivity.kt', ' private fun showStandaloneSettings(){', ''' pr
   if(!active||isFinishing||isDestroyed||loadedModelFile!=requested||importedFile!=requested||
      selected!="imported"||modelBusy()||!prefs.getBoolean("preferGodot",false))return
   if(layerEffects.values.any{it !in listOf("eye","metal")}){
+   android.util.Log.i("StarlingEngine","STARLING_GODOT_PREFERRED_REJECTED:effects")
    Toast.makeText(this,"该工程使用未迁移材质效果，保留原引擎",Toast.LENGTH_SHORT).show();return
   }
   GodotPreviewBudget.rejection(this,requested)?.let{reason->
    Toast.makeText(this,reason+"，保留原引擎",Toast.LENGTH_SHORT).show();return
   }
+  GodotCompatibility.rejection(requested)?.let{reason->
+   android.util.Log.i("StarlingEngine","STARLING_GODOT_PREFERRED_REJECTED:source")
+   Toast.makeText(this,reason+"，保留原引擎",Toast.LENGTH_LONG).show();return
+  }
   android.util.Log.i("StarlingEngine","STARLING_GODOT_PREFERRED_ROUTE")
-  openGodotPreview()
+  openGodotPreview(true)
  }
  private var godotResumeFile:File?=null
  private var godotPoseSession:String?=null
@@ -70,9 +75,10 @@ replace(java/'MainActivity.kt', ' private fun showStandaloneSettings(){', ''' pr
   if(!file.isFile){status.text="原素材不存在，请从模型库重新选择";return}
   selectLocalModel(file)
   if(!load(file))status.text="返回工作台后模型加载失败，请重新打开原素材"
-  else if(saved)Toast.makeText(this,"Godot 视角已保存",Toast.LENGTH_SHORT).show()
+  else if(saved)Toast.makeText(this,"Godot 工程已保存",Toast.LENGTH_SHORT).show()
  }
- private fun openGodotPreview(){
+ private fun openGodotPreview(){openGodotPreview(false)}
+ private fun openGodotPreview(preferred:Boolean){
   val file=importedFile
   if(file==null||selected!="imported"||loadedModelFile!=file||modelBusy()){
    Toast.makeText(this,"请先打开本地素材",Toast.LENGTH_SHORT).show();return
@@ -97,7 +103,7 @@ replace(java/'MainActivity.kt', ' private fun showStandaloneSettings(){', ''' pr
   status.text="正在切换 Godot 引擎"
   android.util.Log.i("StarlingEngine","STARLING_FILAMENT_MODEL_RELEASED")
   try{
-   startActivity(Intent(this,GodotPreviewActivity::class.java).putExtra("model_id",file.name).putExtra("pose",pose).putExtra("pose_session",session))
+   startActivity(Intent(this,GodotPreviewActivity::class.java).putExtra("model_id",file.name).putExtra("pose",pose).putExtra("pose_session",session).putExtra("preferred",preferred))
   }catch(e:Exception){
    restoreAfterGodot()
    Toast.makeText(this,"Godot 启动失败，已尝试恢复原模型",Toast.LENGTH_LONG).show()
@@ -118,7 +124,7 @@ replace(java/'MainActivity.kt', '   syncLoadedModel()\n   if(selected=="imported
 replace(java/'MainActivity.kt', ' private fun failModelSwitch(reason:String,restoring:Boolean=false){', ''' private fun failModelSwitch(reason:String,restoring:Boolean=false){
   godotPreferredFile=null''')
 replace(java/'MainActivity.kt', 'override fun onResume() { super.onResume(); active=true; lastPreviewFrame=0L;', 'override fun onResume() { super.onResume(); active=true; restoreAfterGodot(); lastPreviewFrame=0L;')
-for name in ['GodotPreviewActivity.kt','GodotPreviewBudget.kt','GodotPoseExchange.kt']:
+for name in ['GodotPreviewActivity.kt','GodotPreviewBudget.kt','GodotPoseExchange.kt','GodotCompatibility.kt']:
     shutil.copyfile(root/'godot-migration/android'/name,java/name)
 assets=app/'src/main/assets'
 for name in ['project.godot','viewer.gd','viewer.tscn']:

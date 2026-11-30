@@ -96,7 +96,8 @@ func _ready() -> void:
 	add_child(env)
 	apply_legacy_look({})
 	var args := OS.get_cmdline_user_args()
-	if args.size() == 6 and args[0] == "starling-preview":
+	if args.size() in [6,7] and args[0] == "starling-preview":
+		var preferred := args.size() == 7 and args[6] == "preferred"
 		pose_result_path = args[4]
 		pose_session = args[5]
 		var result := open_verified_glb(args[1], args[2])
@@ -117,6 +118,10 @@ func _ready() -> void:
 			print("STARLING_GODOT_ANDROID_MODEL_READY")
 		else:
 			push_error("STARLING_GODOT_ANDROID_MODEL_FAILED:" + str(result))
+		if preferred and (result != OK or not visibility_supported or not material_supported or tuning_skipped > 0):
+			print("STARLING_GODOT_PREFERRED_RUNTIME_REJECTED")
+			get_tree().quit()
+			return
 		_add_preview_controls()
 		if result == OK:
 			await RenderingServer.frame_post_draw
