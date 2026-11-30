@@ -9,6 +9,7 @@ class_name XImporter
 const MODEL_EXT := ["glb", "gltf", "fbx", "obj", "stl", "ply"]
 const IMAGE_EXT := ["png", "jpg", "jpeg", "webp", "bmp", "tga"]
 const WEB_EXT := ["html", "htm"]
+const AUDIO_EXT := ["mp3", "ogg", "wav"]
 const MODELS := "user://imported/models"
 
 
@@ -31,6 +32,12 @@ static func sniff(bytes: PackedByteArray) -> String:
 		return "bmp"
 	if head.begins_with("ply"):
 		return "ply"
+	if head.begins_with("ID3") or (bytes[0] == 0xFF and (bytes[1] & 0xE0) == 0xE0):
+		return "mp3"
+	if head.begins_with("OggS"):
+		return "ogg"
+	if head.begins_with("RIFF") and head.substr(8, 4) == "WAVE":
+		return "wav"
 	var low := head.strip_edges().to_lower()
 	if low.begins_with("<!doctype html") or low.begins_with("<html"):
 		return "html"
@@ -54,6 +61,8 @@ static func kind_of(ext: String) -> String:
 		return "model"
 	if ext in IMAGE_EXT:
 		return "image"
+	if ext in AUDIO_EXT:
+		return "audio"
 	return ""
 
 

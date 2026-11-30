@@ -6,8 +6,8 @@ extends Node3D
 ## 全局：单指旋转，双指缩放与平移。桌面：WASD 移动，Q / E 下降 / 上升，鼠标拖动环顾。
 
 ## 场景列表：原生场景是脚本路径；网页场景（导入入口）是 {"web": 单文件 HTML, "title": 名字}，在安卓内置浏览器里原样运行
-var SCENES := ["res://scenes/xianxia.gd", "res://scenes/desert.gd", "res://scenes/shattered.gd",
-	"res://scenes/spore.gd", "res://scenes/ferro.gd", {"web": "res://data/web/tide.html", "title": "潮痕之境"}]
+## v2.4 起移除「仙阶」和「潮痕之境」（真机上仙阶整屏只剩雾色、用户不满意两者的美术）；代码仍在仓库里，潮痕可以通过导入 .html 再加回来
+var SCENES := ["res://scenes/desert.gd", "res://scenes/shattered.gd", "res://scenes/spore.gd", "res://scenes/ferro.gd"]
 const IMPORTED := "user://imported"
 const MODES := ["fp", "fly", "god"]
 const MODE_NAMES := {"fp": "漫游", "fly": "飞行", "god": "全局"}
@@ -345,6 +345,7 @@ func _setup_ui() -> void:
 	# 底部面板
 	for id in ["scenes", "settings", "light", "bookmarks"]:
 		var sh := XUI.Sheet.new({"scenes": "场景", "settings": "设置", "light": "光照与时间", "bookmarks": "机位"}[id])
+		sh.closed.connect(_on_sheet_closed)
 		layer.add_child(sh)
 		sheets[id] = sh
 	settings_panel = sheets.settings
@@ -406,6 +407,8 @@ func _toggle_sheet(id: String) -> void:
 		return
 	_close_sheets()
 	placer.deselect()
+	if world.has_method("set_overlay_visible"):
+		world.set_overlay_visible(false)   # 网页盖在画面最上层：开面板时先藏起来，否则面板被挡住、无法切换场景
 	match id:
 		"scenes": _fill_scene_sheet()
 		"light": _fill_light_sheet()
@@ -414,6 +417,11 @@ func _toggle_sheet(id: String) -> void:
 	await get_tree().process_frame
 	sh.lift = dock.size.y + 8.0 if dock.visible else 0.0   # 面板浮在 Dock 上方，Dock 保持可点
 	sh.show_sheet(_view(), bottom_inset)
+
+
+func _on_sheet_closed() -> void:
+	if world and world.has_method("set_overlay_visible") and not _any_sheet_open():
+		world.set_overlay_visible(true)
 
 
 func _any_sheet_open() -> bool:
@@ -471,7 +479,7 @@ func _build_settings_sheet() -> void:
 	b.add_child(XUI.section("场景与文件"))
 	var imp := XUI.button("导入…", "tonal", 15)
 	imp.pressed.connect(_import_scene)
-	b.add_child(XUI.row("导入", imp, "网页 .html · 模型 .glb .gltf .fbx .obj .stl .ply · 图片 .png .jpg .webp .bmp .tga"))
+	b.add_child(XUI.row("导入", imp, "网页 .html · 模型 .glb .gltf .fbx .obj .stl .ply · 图片 .png .jpg .webp · 音乐 .mp3 .ogg .wav"))
 	var exp := XUI.button("导出…", "tonal", 15)
 	exp.pressed.connect(_export_scene)
 	b.add_child(XUI.row("导出当前场景", exp, "场景包（效果一致）+ 烘焙 GLB"))
@@ -499,6 +507,15 @@ func _build_settings_sheet() -> void:
 	b.add_child(XUI.row("背景音乐", _switch("music", _get_setting("audio", "music", false), func(on):
 		audio.set_music(on)
 		_save_setting("audio", "music", on))))
+	var mus := HBoxContainer.new()
+	mus.add_theme_constant_override("separation", 8)
+	var pick := XUI.button("选择音乐…", "tonal", 15)
+	pick.pressed.connect(_import_scene)
+	mus.add_child(pick)
+	var builtin := XUI.button("内置", "tonal", 15)
+	builtin.pressed.connect(func(): _notice(audio.clear_custom_music()))
+	mus.add_child(builtin)
+	b.add_child(XUI.row("自己的音乐", mus, "支持 .mp3 .ogg .wav，循环播放"))
 	b.add_child(XUI.row("环境音", _switch("ambient", _get_setting("audio", "ambient", false), func(on):
 		audio.set_ambient(on)
 		_save_setting("audio", "ambient", on)), "风声、林间虫鸣、电磁嗡鸣（随场景）"))
@@ -1165,8 +1182,21 @@ func _load_imported() -> void:
 			SCENES.append({"web": IMPORTED + "/" + f, "title": f.get_basename()})
 
 
+const ALL_FILES := "android.permission.MANAGE_EXTERNAL_STORAGE"
+
+## 安卓：系统文件选择器会把选中的文件换成真实路径（/storage/emulated/0/...），
+## 读别的 App 下载的文件需要「允许管理所有文件」权限；没有就先引导授权，否则读取会失败。
+func _has_file_access() -> bool:
+	return OS.get_name() != "Android" or OS.get_granted_permissions().has(ALL_FILES)
+
+
 func _import_scene() -> void:
 	_close_sheets()
+	if not _has_file_access():
+		_toast_now("请在打开的设置页里打开「允许管理所有文件」，返回后再点一次导入", 6.0)
+		await get_tree().create_timer(0.6).timeout
+		OS.request_permissions()
+		return
 	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
 		# 不设过滤：安卓上 .glb / .fbx 等没有标准 MIME 类型，设了反而选不中；选中后按扩展名或文件头识别
 		DisplayServer.file_dialog_show("导入网页场景 / 模型 / 图片", "", "", false, DisplayServer.FILE_DIALOG_MODE_OPEN_FILE,
@@ -1189,11 +1219,12 @@ func _import_scene() -> void:
 
 func _on_import_picked(ok: bool, paths: PackedStringArray, _filter: int) -> void:
 	if not ok or paths.is_empty():
+		_notice("没有拿到文件。请从「文件 / 下载」里选择，不要从相册或聊天记录里选")
 		return
 	var src := paths[0]
 	var bytes := FileAccess.get_file_as_bytes(src)
 	if bytes.is_empty():
-		_notice("读取失败：%s" % src)
+		_notice("读取失败：%s\n（%s）" % [src, "请确认已允许「管理所有文件」" if not _has_file_access() else error_string(FileAccess.get_open_error())])
 		return
 	DirAccess.make_dir_recursive_absolute(IMPORTED)
 	var ext := src.get_extension().to_lower()
@@ -1206,12 +1237,21 @@ func _on_import_picked(ok: bool, paths: PackedStringArray, _filter: int) -> void
 	var name := src.get_file().get_basename().uri_decode()
 	if name.is_empty() or name.contains("/") or name.contains(":") or name.contains("%"):
 		name = "导入_%d" % Time.get_unix_time_from_system()
+	if kind == "audio":
+		_notice(audio.set_custom_music(bytes, ext))
+		return
 	if kind != "web":
+		_toast_now("正在导入「%s」……" % name, 20.0)
+		await get_tree().process_frame
 		var res := XImporter.import_model(src, bytes, ext, name)
-		_notice(res.message)
 		if res.ok and placer.world != null:
 			placer.cache.erase(res.path)
-			placer.place("", res.path)   # 直接放到面前
+			placer.place("", res.path)   # 直接放到面前，并选中（底部出现编辑条）
+			_notice("已导入「%s」，放在你面前；可以旋转、缩放、移动" % name)
+		elif res.ok:
+			_notice("已导入「%s」。切到其他场景后，在「放置 → 我的模型」里使用" % name)
+		else:
+			_notice(res.message)
 		return
 	var dst := IMPORTED + "/" + name + ".html"
 	var f := FileAccess.open(dst, FileAccess.WRITE)
@@ -1269,6 +1309,10 @@ var _toast_tw: Tween
 ## 底部提示条：淡入，停留，淡出
 func _toast_now(text: String, secs: float = 3.0) -> void:
 	hint.text = text
+	var w := minf(hint.get_minimum_size().x + 36.0, _view().x - 32.0)
+	toast.offset_left = -w * 0.5
+	toast.offset_right = w * 0.5
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if hint.get_minimum_size().x + 36.0 > _view().x - 32.0 else TextServer.AUTOWRAP_OFF
 	toast.reset_size()
 	if _toast_tw:
 		_toast_tw.kill()

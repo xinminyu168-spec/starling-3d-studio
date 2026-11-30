@@ -22,7 +22,7 @@ func _check(ok: bool, what: String) -> void:
 
 func _run() -> void:
 	for i in 3: await process_frame
-	DirAccess.remove_absolute("user://placed/xianxia.json")
+	DirAccess.remove_absolute("user://placed/desert.json")
 	main._load_scene(0)
 	for i in 3: await process_frame
 	var dir := "user://test_in"
@@ -65,7 +65,7 @@ func _run() -> void:
 	files.append("document_1234")
 	for f in files:
 		var n0: int = main.placer.items.size()
-		main._on_import_picked(true, PackedStringArray([ProjectSettings.globalize_path(dir + "/" + f)]), 0)
+		await main._on_import_picked(true, PackedStringArray([ProjectSettings.globalize_path(dir + "/" + f)]), 0)
 		var n1: int = main.placer.items.size()
 		var ok: bool = n1 == n0 + 1
 		var info := ""
@@ -75,7 +75,7 @@ func _run() -> void:
 			ok = box.size.length() > 0.1 and box.size.length() < 120.0
 		_check(ok, "导入 %s%s" % [f, info])
 	# --- 每个原生场景放全部内置物品
-	for si in [0, 1, 2, 3, 4]:
+	for si in range(main.SCENES.size()):
 		main._load_scene(si)
 		for i in 3: await process_frame
 		var before: int = main.placer.items.size()
@@ -90,7 +90,7 @@ func _run() -> void:
 		var pn: Node3D = main.placer.items[-1].node
 		pn.position.y += 1.0 * main.world.body_scale
 		if si == 0:
-			pn.position += Vector3(-6.0, 0, 0)   # 仙阶：前方已堆着导入测试的 8 个模型，平台挪开再测
+			pn.position += Vector3(-6.0, 0, 0)   # 第一个场景：前方已堆着导入测试的模型，平台挪开再测
 		await physics_frame
 		await physics_frame
 		var top: float = pn.position.y + 0.3 * main.world.body_scale
@@ -107,7 +107,7 @@ func _run() -> void:
 	await process_frame
 	main._load_scene(0)
 	await process_frame
-	_check(main.placer.items.size() == files.size() + 1, "仙阶：存档恢复 %d 个物品" % main.placer.items.size())
+	_check(main.placer.items.size() == files.size() + 1, "第一个场景：存档恢复 %d 个物品" % main.placer.items.size())
 	# --- 导出
 	var r: Dictionary = await XExporter.export_scene(main, main.world)
 	for f in r.files:

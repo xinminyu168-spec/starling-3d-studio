@@ -20,12 +20,74 @@ var ambient_on := false
 var key := ""
 var thread: Thread
 var cache := {}
+var custom: AudioStream = null
 
 
 func _ready() -> void:
 	for p in [music, ambient]:
 		p.volume_db = -80.0
 		add_child(p)
+	_load_custom()
+
+
+const CUSTOM := "user://music"
+
+
+## 自己的音乐（.mp3 .ogg .wav）：存一份到 user://music/，之后优先播放它
+func set_custom_music(bytes: PackedByteArray, ext: String) -> String:
+	var st := _decode(bytes, ext)
+	if st == null:
+		return "这个音乐文件读不了（支持 .mp3 .ogg .wav）"
+	clear_custom_music()
+	DirAccess.make_dir_recursive_absolute(CUSTOM)
+	var f := FileAccess.open(CUSTOM.path_join("bgm." + ext), FileAccess.WRITE)
+	f.store_buffer(bytes)
+	f.close()
+	custom = st
+	music_on = true
+	music.stream = null
+	_refresh()
+	return "已设为背景音乐，循环播放"
+
+
+func clear_custom_music() -> String:
+	var d := DirAccess.open(CUSTOM)
+	if d:
+		for f in d.get_files():
+			d.remove(f)
+	custom = null
+	music.stream = null
+	_refresh()
+	return "已换回内置音乐"
+
+
+static func _decode(bytes: PackedByteArray, ext: String) -> AudioStream:
+	match ext:
+		"mp3":
+			var m := AudioStreamMP3.new()
+			m.data = bytes
+			m.loop = true
+			return m if m.get_length() > 0.0 else null
+		"ogg":
+			var o := AudioStreamOggVorbis.load_from_buffer(bytes)
+			if o:
+				o.loop = true
+			return o
+		"wav":
+			var w := AudioStreamWAV.load_from_buffer(bytes)
+			if w:
+				w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+				w.loop_end = int(w.get_length() * w.mix_rate)
+			return w
+	return null
+
+
+func _load_custom() -> void:
+	var d := DirAccess.open(CUSTOM)
+	if d:
+		for f in d.get_files():
+			custom = _decode(FileAccess.get_file_as_bytes(CUSTOM.path_join(f)), f.get_extension())
+			return
 
 
 func set_scene(k: String) -> void:
@@ -65,10 +127,12 @@ func _process(_d: float) -> void:
 
 
 func _apply(pair: Array) -> void:
-	if music.stream != pair[0]:
-		music.stream = pair[0]
-		ambient.stream = pair[1]
+	var ms: AudioStream = custom if custom else pair[0]
+	if music.stream != ms:
+		music.stream = ms
 		music.play()
+	if ambient.stream != pair[1]:
+		ambient.stream = pair[1]
 		ambient.play()
 	_fade(music, music_on)
 	_fade(ambient, ambient_on)
@@ -77,7 +141,8 @@ func _apply(pair: Array) -> void:
 func _fade(p: AudioStreamPlayer, on: bool) -> void:
 	if on and not p.playing and p.stream:
 		p.play()
-	create_tween().tween_property(p, "volume_db", -10.0 if on else -80.0, 1.2)
+	var vol := -8.0 if (p == music and custom) else (-9.0 if p == music else -12.0)
+	create_tween().tween_property(p, "volume_db", vol if on else -80.0, 1.5)
 
 
 func _synth(k: String) -> Array:
@@ -101,37 +166,53 @@ static func _wav(samples: PackedFloat32Array) -> AudioStreamWAV:
 	return w
 
 
-## 铺底：四个和弦各 4 s，每个和弦 3 个音、每音两个略微失谐的正弦；首尾相接无缝（和弦包络在循环点为零交叉淡化）
+## 内置音乐：温暖的慢铺底（长音和弦，低频为主，没有尖锐音色）+ 四路梳状混响，32 s 无缝循环。
+## 每个音 = 正弦基音 + 很弱的二次谐波，两路轻微失谐形成合唱感；和弦 8 s 一换，前后各 3 s 交叉淡化。
 static func _music(root: float, seed: int) -> AudioStreamWAV:
-	var n := RATE * 16
+	var n := RATE * 32
 	var s := PackedFloat32Array()
 	s.resize(n)
-	var penta := [0, 2, 4, 7, 9, 12, 14, 16]
-	var chords := [[0, 4, 7], [5, 7, 12], [3, 7, 9], [0, 4, 9]]   # 五声音阶里的级数
+	var chords := [[0, 7, 16], [5, 12, 21], [9, 16, 24], [7, 14, 23]]   # 大和弦开放排列：I、IV、vi、V 的柔和转位
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
+	var base := root * 0.5
 	for ci in 4:
-		var t0 := ci * 4.0
-		for deg in chords[ci]:
-			var f := root * pow(2.0, penta[deg % penta.size()] / 12.0)
-			for det in [0.997, 1.003]:
+		var t0 := ci * 8.0 - 3.0
+		var dur := 14.0
+		for semi in chords[ci]:
+			var f: float = base * pow(2.0, float(semi) / 12.0)
+			var amp: float = 0.06 / (1.0 + float(semi) / 24.0)
+			for det in [0.996, 1.004]:
 				var ph := rng.randf() * TAU
 				var w: float = TAU * f * float(det) / RATE
-				# 和弦覆盖 t0-1 .. t0+5（与前后和弦交叉），按循环取模
-				for j in int(6.0 * RATE):
-					var tt := (t0 - 1.0) + j / float(RATE)
-					var env := sin(PI * j / (6.0 * RATE))
-					env = env * env * 0.05
-					var idx := posmod(int(tt * RATE), n)
-					s[idx] += sin(ph + w * j) * env
-	# 钟片：随机五声音阶高音，指数衰减
-	for b in 7:
-		var t := rng.randf_range(0.5, 15.0)
-		var f := root * 4.0 * pow(2.0, penta[rng.randi() % penta.size()] / 12.0)
-		var w := TAU * f / RATE
-		for j in int(2.5 * RATE):
-			var idx := posmod(int(t * RATE) + j, n)
-			s[idx] += sin(w * j) * exp(-j / (0.5 * RATE)) * 0.045
+				var cnt := int(dur * RATE)
+				var start := int(t0 * RATE)
+				for j in cnt:
+					var x := j / float(cnt)
+					var env := sin(PI * x)
+					env = env * env * amp
+					var a := ph + w * j
+					s[posmod(start + j, n)] += (sin(a) + 0.18 * sin(2.0 * a)) * env
+	# 混响：四路梳状滤波（首尾相接循环，所以循环点也有尾音）
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for d in [[1557, 0.72], [1617, 0.7], [1491, 0.74], [1422, 0.71]]:
+		var buf := PackedFloat32Array()
+		buf.resize(n)
+		var dl: int = int(d[0] * RATE / 22050.0 * 3.0)
+		var g: float = d[1]
+		for pass_i in 2:   # 两遍，让循环点的尾音也稳定
+			for i in n:
+				buf[i] = s[i] + buf[posmod(i - dl, n)] * g
+		for i in n:
+			out[i] += buf[i] * 0.12
+	# 柔和低通
+	var lp := 0.0
+	for pass_i in 2:
+		for i in n:
+			lp += (s[i] * 0.6 + out[i] - lp) * 0.18
+			if pass_i == 1:
+				s[i] = lp
 	return _wav(s)
 
 

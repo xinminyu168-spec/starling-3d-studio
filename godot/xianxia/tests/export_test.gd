@@ -8,7 +8,7 @@ func _initialize() -> void:
 func _run() -> void:
 	for i in 3: await process_frame
 	var bad := 0
-	var list := [0, 1, 2, 3, 4, 5]
+	var list := range(main.SCENES.size())
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--scenes="):
 			list = Array(a.substr(9).split(",")).map(func(s): return int(s))

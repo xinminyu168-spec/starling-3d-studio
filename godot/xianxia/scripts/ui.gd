@@ -223,7 +223,8 @@ class Switch extends Control:
 		queue_redraw()
 
 	func _gui_input(e: InputEvent) -> void:
-		if (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT) or (e is InputEventScreenTouch and e.pressed):
+		# 只认鼠标按下：触屏会同时产生触摸和模拟鼠标两个事件，两个都认会切换两次 = 没反应
+		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 			set_on(not on)
 			accept_event()
 
@@ -402,6 +403,7 @@ static func _knob_texture() -> ImageTexture:
 
 ## 底部面板（bottom sheet）：顶部抓手、标题、右侧「完成」；内容可滚动
 class Sheet extends PanelContainer:
+	signal closed
 	var body: VBoxContainer
 	var title_label: Label
 	var open := false
@@ -445,10 +447,14 @@ class Sheet extends PanelContainer:
 		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		col.add_child(sc)
+		var pad := MarginContainer.new()
+		pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pad.add_theme_constant_override("margin_right", 18)   # 给滚动条留位，右侧控件不被遮住
+		sc.add_child(pad)
 		body = VBoxContainer.new()
 		body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		body.add_theme_constant_override("separation", 4)
-		sc.add_child(body)
+		pad.add_child(body)
 		visible = false
 		sc.custom_minimum_size = Vector2(0, 80)
 		sc.set_meta("is_sheet_scroll", true)
@@ -458,7 +464,7 @@ class Sheet extends PanelContainer:
 
 	func fit(view: Vector2, bottom_inset: float) -> void:
 		custom_minimum_size.x = minf(560.0, view.x - 24.0)
-		var sc: ScrollContainer = body.get_parent()
+		var sc: ScrollContainer = body.get_parent().get_parent()
 		var want := body.get_combined_minimum_size().y
 		sc.custom_minimum_size.y = clampf(want, 60.0, minf(max_h, view.y * 0.62))
 		size = Vector2(custom_minimum_size.x, 0)
@@ -485,7 +491,9 @@ class Sheet extends PanelContainer:
 		var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 		tw.tween_property(self, "position:y", target_y + 60.0, 0.2)
 		tw.tween_property(self, "modulate:a", 0.0, 0.2)
-		tw.chain().tween_callback(func(): visible = false)
+		tw.chain().tween_callback(func():
+			visible = false
+			closed.emit())
 
 	func clear() -> void:
 		for c in body.get_children():

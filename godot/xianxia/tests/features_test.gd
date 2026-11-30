@@ -19,7 +19,7 @@ func _check(ok: bool, what: String) -> void:
 func _run() -> void:
 	for i in 3: await process_frame
 	# --- 光照：每个原生场景 日出 / 正午 / 日落 / 恢复
-	for si in [0, 1, 2, 3, 4]:
+	for si in range(main.SCENES.size()):
 		main._load_scene(si)
 		for i in 2: await process_frame
 		var w = main.world
@@ -46,7 +46,7 @@ func _run() -> void:
 		_check(main.sheets[id].open and main.sheets[id].body.get_child_count() > 0, "面板「%s」打开且有内容" % id)
 	main._close_sheets()
 	# --- 机位书签 + 环游
-	main._save_setting("bookmarks", "xianxia", [])
+	main._save_setting("bookmarks", main._scene_key(), [])
 	main._fill_bookmark_sheet()
 	var add: Button = main.sheets.bookmarks.body.get_child(0)
 	add.pressed.emit()
@@ -65,7 +65,7 @@ func _run() -> void:
 	_check(main.touring and main.cam.global_position.distance_to(p0) > 0.01 and main.tour_path.size() == 2, "环游沿机位移动")
 	main._stop_tour()
 	_check(not main.touring and main.ui_layer.visible and main.mode == "god", "停止环游，界面恢复")
-	main._save_setting("bookmarks", "xianxia", [])
+	main._save_setting("bookmarks", main._scene_key(), [])
 	main._start_tour()
 	for i in 10: await process_frame
 	_check(main.touring, "没有机位时绕场景环游")
@@ -82,7 +82,7 @@ func _run() -> void:
 	print("[feat] gif ", ProjectSettings.globalize_path(res[0]) if not String(res[0]).begins_with("/") else res[0])
 	# --- 音频合成
 	var t0 := Time.get_ticks_msec()
-	var pair: Array = main.audio._synth("xianxia")
+	var pair: Array = main.audio._synth("desert")
 	var ms := Time.get_ticks_msec() - t0
 	var mw: AudioStreamWAV = pair[1][0]
 	var aw: AudioStreamWAV = pair[1][1]
@@ -103,6 +103,25 @@ func _run() -> void:
 	pl._delete()
 	pl.snap_grid = false
 	pl.align_slope = false
+	# --- 自己的音乐（wav）
+	var tmpw := "user://test_music.wav"
+	mw.save_to_wav(tmpw)
+	var msg: String = main.audio.set_custom_music(FileAccess.get_file_as_bytes(tmpw), "wav")
+	_check(msg.begins_with("已设为") and main.audio.custom != null, "导入自己的音乐：%s" % msg)
+	main.audio.clear_custom_music()
+	_check(main.audio.custom == null, "换回内置音乐")
+	# --- 开关：一次点击只切换一次（触屏会同时产生触摸和模拟鼠标事件）
+	var sw: XUI.Switch = main.switches.fps
+	var before_on := sw.on
+	var mb := InputEventMouseButton.new()
+	mb.pressed = true
+	mb.button_index = MOUSE_BUTTON_LEFT
+	var tt := InputEventScreenTouch.new()
+	tt.pressed = true
+	sw._gui_input(tt)
+	sw._gui_input(mb)
+	_check(sw.on != before_on, "开关：触摸 + 模拟鼠标只切换一次")
+	sw.set_on(before_on)
 	# --- 时间文字
 	_check(main._tod_text(0.0) == "06:00" and main._tod_text(1.0) == "18:00", "时间文字 06:00–18:00")
 	print("[feat] RESULT ", "PASS" if bad == 0 else "FAIL %d" % bad)

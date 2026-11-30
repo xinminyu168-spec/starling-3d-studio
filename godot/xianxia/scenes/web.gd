@@ -114,3 +114,13 @@ func _exit_tree() -> void:
 
 func snapshot() -> Dictionary:
 	return {"html": html_path}
+
+
+## 打开底部面板时先把网页藏起来（网页在 Godot 画面之上，会挡住面板），收起后再显示
+func set_overlay_visible(v: bool) -> void:
+	if webview == null or not Engine.has_singleton("AndroidRuntime"):
+		return
+	var rt: Object = Engine.get_singleton("AndroidRuntime")
+	var wv: Variant = webview
+	rt.getActivity().runOnUiThread(rt.createRunnableFromGodotCallable(func():
+		wv.setVisibility(0 if v else 8)))   # View.VISIBLE = 0，View.GONE = 8
