@@ -193,7 +193,7 @@ const GROWTH_BEGIN = /* glsl */`
   vPart = aPart; vCap = aCap; vThick = aThick; vG = gg; vI = vec4(aInst.zw, aInst2.xw); vLocal = position - aTip * step(.5, aPart);`;
 
 // 物种外观（sRGB 色值，着色器里转线性）
-const LOOK = {
+export const LOOK = {
   amber:      { capA: [0.3, 0.16, 0.07], capB: [0.8, 0.56, 0.3], under: [0.88, 0.78, 0.62], stemA: [0.45, 0.3, 0.18], stemB: [0.86, 0.74, 0.56], rough: [0.34, 0.42, 0.5], trans: [1.0, 0.66, 0.3], tk: 1.0 },
   glow:       { capA: [0.6, 0.6, 0.48], capB: [0.86, 0.86, 0.74], under: [0.88, 0.9, 0.8], stemA: [0.6, 0.6, 0.5], stemB: [0.86, 0.86, 0.76], rough: [0.36, 0.42, 0.5], trans: [0.85, 0.95, 0.7], tk: 1.0 },
   parasol:    { capA: [0.42, 0.29, 0.19], capB: [0.9, 0.85, 0.74], under: [0.95, 0.93, 0.87], stemA: [0.5, 0.38, 0.27], stemB: [0.88, 0.82, 0.72], rough: [0.46, 0.5, 0.56], trans: [1.0, 0.85, 0.6], tk: 0.55 },

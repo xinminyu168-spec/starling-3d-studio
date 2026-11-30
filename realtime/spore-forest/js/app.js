@@ -15,6 +15,8 @@ import { Post } from "./post.js";
 import { makeDew } from "./dew.js";
 import { Spores } from "./spores.js";
 import { Ambience } from "./audio.js";
+import { LOOK } from "./materials.js";
+import { buildExportScene, prototypeLibrary, exportGLB, download, toBase64 } from "./export.js";
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -435,7 +437,60 @@ async function boot() {
     requestAnimationFrame(frame);
   }
 
+  // ---------- 导出 GLB ----------
+  // 菌菇导出成熟形态（菌盖全开）；颜色按部位（菌柄 / 菌盖 / 菌褶）和物种外观烘进顶点色；苔藓、草、落叶按根→尖烘顶点色。
+  // 每株菌盖的轮廓起伏、张开度、摆动、透光、夜光只在实时版里。
+  const s2l = v => Math.pow(v, 2.2), mixC = (a, b, t) => a.map((v, i) => s2l(v + (b[i] - v) * t)), sst = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  function fungusColored(geo, key) {
+    const L = LOOK[key], g = geo.clone(), n = g.attributes.position.count, col = new Float32Array(n * 3), part = g.attributes.aPart, cap = g.attributes.aCap;
+    for (let i = 0; i < n; i++) {
+      const pt = part ? part.getX(i) : 1, u = cap ? cap.getY(i) : 0;
+      const c = pt < 0.5 ? mixC(L.stemA, L.stemB, sst(0, 0.7, u)) : pt < 1.5 ? mixC(L.capA, L.capB, sst(0, 0.9, u)) : L.under.map(s2l);
+      col.set(c, i * 3);
+    }
+    g.setAttribute("color", new THREE.BufferAttribute(col, 3)); return g;
+  }
+  function plantColored(geo, mat) {
+    const u = mat.userData.uniforms, g = geo.clone(), n = g.attributes.position.count, col = new Float32Array(n * 3), aH = g.attributes.aH;
+    const base = [u.uBase.value.r, u.uBase.value.g, u.uBase.value.b], tip = [u.uTip.value.r, u.uTip.value.g, u.uTip.value.b];
+    for (let i = 0; i < n; i++) col.set(mixC(base, tip, sst(0, 1, aH ? aH.getX(i) : 1)), i * 3);
+    g.setAttribute("color", new THREE.BufferAttribute(col, 3)); return g;
+  }
+  const EXPORT_MATS = { Soil: { color: "#3a2a1e", rough: 0.9 }, WetRock: { color: "#5a5650", rough: 0.55 }, Mycelium: { color: "#e8e2d2", rough: 0.6 },
+    Fungus: { color: "#ffffff", rough: 0.45 }, Moss: { color: "#ffffff", rough: 0.75 }, Sporophyte: { color: "#ffffff", rough: 0.6 }, Leaf: { color: "#ffffff", rough: 0.7, doubleSide: true }, GrassBlade: { color: "#ffffff", rough: 0.6, doubleSide: true } };
+  function exportSceneSpore(kind) {
+    if (kind === "protos") return prototypeLibrary([
+      ...SPECIES_KEYS.map(k => ({ name: `Fungus_${k}`, geometry: fungusColored(bank[k].near, k), material: "Fungus", spec: EXPORT_MATS.Fungus, scale: 4 })),
+      ...mossProtos.map((g, i) => ({ name: `Moss_${i}`, geometry: plantColored(g, matMoss), material: "Moss", spec: EXPORT_MATS.Moss, scale: 4 })),
+      ...rockProtos.map((r, i) => ({ name: `Rock_${i}`, geometry: r.near, material: "WetRock", spec: EXPORT_MATS.WetRock })),
+      ...leafProtos.map((g, i) => ({ name: `Leaf_${i}`, geometry: plantColored(g, matLeaf), material: "Leaf", spec: EXPORT_MATS.Leaf, scale: 4 })),
+      ...grassProtos.map((g, i) => ({ name: `Grass_${i}`, geometry: plantColored(g, matGrass), material: "GrassBlade", spec: EXPORT_MATS.GrassBlade })),
+    ], "SporeForest_Prototypes");
+    const tmp = new THREE.Scene(), M = new THREE.Matrix4();
+    const inst = (geo, matName, mats, name) => { if (!mats.length) return; const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ name: matName }), mats.length); mats.forEach((x, k) => m.setMatrixAt(k, x)); m.count = mats.length; m.name = name; tmp.add(m); };
+    const g0 = ground.clone(); g0.name = "Ground"; tmp.add(g0);
+    scene.children.filter(o => o.isMesh && !o.isInstancedMesh && o.material === matRock).forEach((o, i) => { const c = o.clone(); c.name = `HeroRock_${i}`; tmp.add(c); });
+    rockMeshes.forEach((m, i) => { const mats = []; for (let k = 0; k < m.count; k++) { m.getMatrixAt(k, M); mats.push(M.clone()); } inst(m.geometry, "WetRock", mats, `Rocks_${i}`); });
+    for (const key of SPECIES_KEYS) inst(fungusColored(bank[key].near, key), "Fungus", fungi.filter(f => f.species === key).map(f => f.matrix), `Fungus_${key}`);
+    mossProtos.forEach((g, p) => inst(plantColored(g, matMoss), "Moss", mossAll.map((o, i) => o.proto === p ? mossMat4[i] : null).filter(Boolean), `Moss_${p}`));
+    inst(plantColored(sporMesh.geometry, sporMesh.material), "Sporophyte", sporMat4, "Sporophytes");
+    extras.children.forEach((m, i) => {
+      if (!m.isInstancedMesh || mossMeshes.includes(m) || m === sporMesh) return;
+      const mats = []; for (let k = 0; k < m.count; k++) { m.getMatrixAt(k, M); mats.push(M.clone()); }
+      inst(plantColored(m.geometry, m.material), m.material.name, mats, `${m.material.name}_${i}`);
+    });
+    const my = mycMesh.clone(); my.name = "Mycelium"; tmp.add(my);
+    return buildExportScene(tmp, { materials: EXPORT_MATS, flatten: kind === "flat", name: "SporeForest" });
+  }
+  async function exportFile(kind) { const root = exportSceneSpore(kind); const buffer = await exportGLB(root); return { buffer, file: `spore-forest_${kind}.glb`, stats: root.userData.stats }; }
+  $("#seg-export")?.addEventListener("click", async e => {
+    const k = e.target.closest("button")?.dataset.k; if (!k) return;
+    toast("正在生成 GLB…");
+    try { const r = await exportFile(k); download(r.buffer, r.file); toast(`已导出 ${r.file}（${(r.buffer.byteLength / 1048576).toFixed(1)} MB）`); } catch (err) { console.error(err); toast("导出失败：" + err.message); }
+  });
+
   window.__spore = {
+    async exportB64(kind = "instanced") { const r = await exportFile(kind); return { b64: toBase64(r.buffer), file: r.file, bytes: r.buffer.byteLength, stats: r.stats }; },
     THREE, renderer, scene, camera, controls, shared, cfg, terrain, fungi, rocks, bank, light, dew, myc, fungusMeshes, presets,
     get tier() { return tierName; },
     preset: i => goPreset(i, true),
