@@ -130,6 +130,7 @@ func build() -> void:
 	god_pitch = -asin(d.y / god_dist)
 	god_max_dist = 14.0
 	actions = [["时段：晨光", _cycle_tod], ["重新生长", _regrow]]
+	tod_is_cycle = true
 
 
 func _textures() -> void:
@@ -491,6 +492,11 @@ func _cycle_tod(btn: Button) -> void:
 	tod_index = (tod_index + 1) % 4
 	tod_target = tod_index / 3.0
 	btn.text = "时段：" + TOD_NAMES[tod_index]
+
+
+## 光照面板：滑条直接驱动原作的时段插值（0 晨光 → 1/3 正午 → 2/3 黄昏 → 1 夜）；恢复原始 = 回到当前时段按钮的设定
+func set_time_of_day(t: float) -> void:
+	tod_target = tod_index / 3.0 if t < 0.0 else t
 
 
 func _regrow(_btn: Button) -> void:

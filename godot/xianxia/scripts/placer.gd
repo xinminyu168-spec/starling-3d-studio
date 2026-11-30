@@ -21,74 +21,57 @@ var edit_label: Label
 var cache := {}        # glb 路径 → 已解析的节点模板
 
 
+var sheet: XUI.Sheet
+var snap_grid := false     # 吸附网格：落点对齐 1 m（按身体尺度缩放）网格，旋转按 15° 一档
+var align_slope := false   # 贴合坡度：物品的竖直方向对齐地面法线
+
+
 func setup(m: Node, layer: CanvasLayer) -> void:
 	main = m
-	lib_panel = _panel()
-	lib_panel.anchor_top = 1.0
-	lib_panel.anchor_bottom = 1.0
-	lib_panel.anchor_right = 1.0
-	lib_panel.offset_left = 20
-	lib_panel.offset_right = -260
-	lib_panel.offset_top = -118
-	lib_panel.offset_bottom = -20
-	var sc := ScrollContainer.new()
-	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	lib_panel.add_child(sc)
-	lib_box = HBoxContainer.new()
-	lib_box.add_theme_constant_override("separation", 8)
-	sc.add_child(lib_box)
-	lib_panel.visible = false
-	layer.add_child(lib_panel)
-
-	edit_bar = _panel()
-	edit_bar.anchor_top = 1.0
-	edit_bar.anchor_bottom = 1.0
-	edit_bar.anchor_left = 0.5
-	edit_bar.anchor_right = 0.5
-	edit_bar.offset_top = -96
-	edit_bar.offset_bottom = -20
+	sheet = XUI.Sheet.new("放置")
+	sheet.max_h = 420.0
+	layer.add_child(sheet)
+	snap_grid = bool(main._get_setting("place", "grid", false))
+	align_slope = bool(main._get_setting("place", "slope", false))
+	edit_bar = XUI.glass_panel(26, 8)
+	edit_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	edit_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	edit_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	edit_bar.offset_bottom = -(12.0 + main.bottom_inset)
+	edit_bar.offset_top = edit_bar.offset_bottom
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	row.add_theme_constant_override("separation", 4)
 	edit_bar.add_child(row)
-	edit_label = Label.new()
-	edit_label.add_theme_color_override("font_color", Color("#1C2B2E"))
-	edit_label.add_theme_font_size_override("font_size", 15)
+	edit_label = XUI.label("", 15, false, true)
+	edit_label.custom_minimum_size = Vector2(0, 44)
+	edit_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(edit_label)
 	for spec in [["↺", func(): _rot(1)], ["↻", func(): _rot(-1)], ["放大", func(): _scale(1.15)], ["缩小", func(): _scale(1 / 1.15)],
-			["抬高", func(): _lift(1)], ["降低", func(): _lift(-1)], ["移到眼前", _bring], ["复制", _dup], ["删除", _delete], ["完成", deselect]]:
-		var b := _btn(spec[0])
+			["抬高", func(): _lift(1)], ["降低", func(): _lift(-1)], ["移到眼前", _bring], ["复制", _dup]]:
+		var b := XUI.button(spec[0], "plain", 15)
 		b.pressed.connect(spec[1])
 		row.add_child(b)
+	var del := XUI.button("删除", "destructive", 15)
+	del.pressed.connect(_delete)
+	row.add_child(del)
+	var done := XUI.button("完成", "filled", 15)
+	done.pressed.connect(deselect)
+	row.add_child(done)
 	edit_bar.visible = false
 	layer.add_child(edit_bar)
 
 
-func _panel() -> PanelContainer:
-	var p := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.93, 0.95, 0.94, 0.9)
-	sb.set_corner_radius_all(16)
-	sb.border_color = Color("#B8863B")
-	sb.set_border_width_all(1)
-	sb.set_content_margin_all(10)
-	p.add_theme_stylebox_override("panel", sb)
-	return p
-
-
 func _btn(t: String) -> Button:
-	var b := Button.new()
-	b.text = t
-	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(64, 52)
-	b.add_theme_font_size_override("font_size", 16)
+	var b := XUI.button(t, "tonal", 15)
+	b.custom_minimum_size = Vector2(88, 48)
 	return b
 
 
 # ---------------------------------------------------------------- 场景切换与存档
 func attach(w: Node3D, k: String) -> void:
 	deselect()
-	lib_panel.visible = false
+	if sheet:
+		sheet.close()
 	items.clear()
 	world = w
 	key = k
@@ -163,40 +146,73 @@ func pack_into(zp: ZIPPacker) -> void:
 
 
 # ---------------------------------------------------------------- 物品库
-func toggle_library() -> void:
-	if world == null:
-		return
-	lib_panel.visible = not lib_panel.visible
-	if lib_panel.visible:
-		_fill_library()
-
-
-func _fill_library() -> void:
-	for c in lib_box.get_children():
-		c.queue_free()
-	var imp := _btn("＋导入模型")
-	imp.pressed.connect(func(): main._import_scene())
-	lib_box.add_child(imp)
+func fill_library() -> void:
+	sheet.clear()
+	var opts := HBoxContainer.new()
+	opts.add_theme_constant_override("separation", 16)
+	var g := XUI.Switch.new(snap_grid)
+	g.toggled.connect(func(on):
+		snap_grid = on
+		main._save_setting("place", "grid", on))
+	var r1 := XUI.row("吸附网格", g)
+	r1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	opts.add_child(r1)
+	var sl := XUI.Switch.new(align_slope)
+	sl.toggled.connect(func(on):
+		align_slope = on
+		main._save_setting("place", "slope", on))
+	var r2 := XUI.row("贴合坡度", sl)
+	r2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	opts.add_child(r2)
+	sheet.body.add_child(opts)
+	sheet.body.add_child(XUI.section("建筑与物品 · 点一下放到面前"))
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	sheet.body.add_child(grid)
+	for e in XProps.LIB:
+		var b := _btn(e[1])
+		var id: String = e[0]
+		b.pressed.connect(func():
+			sheet.close()
+			place(id, ""))
+		grid.add_child(b)
+	sheet.body.add_child(XUI.section("我的模型"))
+	var grid2 := GridContainer.new()
+	grid2.columns = 3
+	grid2.add_theme_constant_override("h_separation", 8)
+	grid2.add_theme_constant_override("v_separation", 8)
+	sheet.body.add_child(grid2)
+	var imp := XUI.button("＋ 导入模型或图片", "filled", 15)
+	imp.custom_minimum_size = Vector2(0, 48)
+	imp.pressed.connect(func():
+		sheet.close()
+		main._import_scene())
+	grid2.add_child(imp)
 	var d := DirAccess.open(MODELS)
 	if d:
 		for f in d.get_files():
 			if f.ends_with(".glb"):
-				var b := _btn("◆" + f.get_basename())
+				var b := _btn(f.get_basename())
+				b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				b.custom_minimum_size = Vector2(150, 48)
 				var p := MODELS.path_join(f)
-				b.pressed.connect(func(): place("", p))
-				lib_box.add_child(b)
-	for e in XProps.LIB:
-		var b := _btn(e[1])
-		var id: String = e[0]
-		b.pressed.connect(func(): place(id, ""))
-		lib_box.add_child(b)
+				b.pressed.connect(func():
+					sheet.close()
+					place("", p))
+				grid2.add_child(b)
 
 
 func place(id: String, glb: String) -> void:
 	if world == null:
 		return
 	var bs: float = world.body_scale
-	var xf := Transform3D(Basis(Vector3.UP, main.yaw if main.mode != "god" else main.g_yaw).scaled(Vector3.ONE * bs), _front_point([]))
+	var yw: float = main.yaw if main.mode != "god" else main.g_yaw
+	if snap_grid:
+		yw = snappedf(yw, PI / 12.0)
+	var hit := _front_hit([])
+	var xf := Transform3D(_orient(Basis(Vector3.UP, yw), hit[1]).scaled(Vector3.ONE * bs), hit[0])
 	var n := _spawn(id, glb, xf)
 	if n == null:
 		main._notice("模型读取失败")
@@ -206,8 +222,36 @@ func place(id: String, glb: String) -> void:
 	save()
 
 
+## 贴合坡度：把竖直方向转到地面法线（只在打开「贴合坡度」时）
+func _orient(b: Basis, normal: Vector3) -> Basis:
+	if not align_slope or normal.length() < 0.5 or normal.dot(Vector3.UP) < 0.2:
+		return b
+	return Basis(Quaternion(Vector3.UP, normal.normalized())) * b
+
+
+## 落点 + 法线；吸附网格时把落点对齐网格后重新找地面
+func _front_hit(exclude: Array) -> Array:
+	var p := _front_point(exclude)
+	var n := _last_normal
+	if snap_grid:
+		var g: float = world.body_scale
+		var q := Vector3(snappedf(p.x, g), p.y, snappedf(p.z, g))
+		var space: PhysicsDirectSpaceState3D = main.get_world_3d().direct_space_state
+		var rq := PhysicsRayQueryParameters3D.create(q + Vector3.UP * 3.0 * g, q - Vector3.UP * 6.0 * g)
+		rq.exclude = exclude
+		var r := space.intersect_ray(rq)
+		if r:
+			q.y = r.position.y
+			n = r.normal
+		p = q
+	return [p, n]
+
+
+var _last_normal := Vector3.UP
+
 ## 你面前的落点：漫游 / 飞行时是视线前方 5 个身位的地面；全局视角时是画面中心看到的表面
 func _front_point(exclude: Array) -> Vector3:
+	_last_normal = Vector3.UP
 	var cam: Camera3D = main.cam
 	var bs: float = world.body_scale
 	var space: PhysicsDirectSpaceState3D = main.get_world_3d().direct_space_state
@@ -216,6 +260,7 @@ func _front_point(exclude: Array) -> Vector3:
 		q.exclude = exclude
 		var r := space.intersect_ray(q)
 		if r:
+			_last_normal = r.normal
 			return r.position
 		return main.g_target
 	var fwd := -cam.global_basis.z
@@ -226,6 +271,7 @@ func _front_point(exclude: Array) -> Vector3:
 	q2.exclude = exclude
 	var r2 := space.intersect_ray(q2)
 	if r2:
+		_last_normal = r2.normal
 		return r2.position
 	if world.analytic_ground:
 		var h: Variant = world.ground_height(p.x, p.z)
@@ -300,14 +346,17 @@ func try_select(screen: Vector2) -> bool:
 func deselect() -> void:
 	selected = -1
 	if edit_bar:
+		if edit_bar.visible and main.world and main.world.get("html_path") == null:
+			main.dock.visible = true
 		edit_bar.visible = false
 
 
 func _show_edit() -> void:
 	var it: Dictionary = items[selected]
-	edit_label.text = " " + (XProps.title_of(it.id) if it.glb == "" else String(it.glb).get_file().get_basename()) + " "
+	edit_label.text = "  " + (XProps.title_of(it.id) if it.glb == "" else String(it.glb).get_file().get_basename()) + "  "
 	edit_bar.visible = true
-	lib_panel.visible = false
+	sheet.close()
+	main.dock.visible = false   # 编辑时底部换成编辑条（同一位置，避免两排按钮）
 
 
 func _cur() -> Node3D:
@@ -338,7 +387,12 @@ func _lift(dir: int) -> void:
 func _bring() -> void:
 	var n := _cur()
 	if n:
-		n.position = _front_point(_bodies(n))
+		var hit := _front_hit(_bodies(n))
+		n.position = hit[0]
+		if align_slope:
+			var s0 := n.scale
+			var yb := Basis(Vector3.UP, atan2(n.basis.z.x, n.basis.z.z))
+			n.basis = _orient(yb, hit[1]).scaled(s0)
 		save()
 
 

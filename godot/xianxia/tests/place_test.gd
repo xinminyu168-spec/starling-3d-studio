@@ -89,6 +89,8 @@ func _run() -> void:
 		main.placer.place("platform", "")
 		var pn: Node3D = main.placer.items[-1].node
 		pn.position.y += 1.0 * main.world.body_scale
+		if si == 0:
+			pn.position += Vector3(-6.0, 0, 0)   # 仙阶：前方已堆着导入测试的 8 个模型，平台挪开再测
 		await physics_frame
 		await physics_frame
 		var top: float = pn.position.y + 0.3 * main.world.body_scale

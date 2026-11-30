@@ -24,8 +24,7 @@ var mode := "fp"
 var mode_button: Button
 var scene_button: Button
 var settings_button: Button
-var settings_panel: PanelContainer
-var quality_buttons := {}
+var settings_panel: Control
 var quality := "high"
 const SETTINGS := "user://settings.cfg"
 var joy: Control
@@ -86,6 +85,11 @@ func _ready() -> void:
 	if snap == null and cf2.load(SETTINGS) == OK:   # 记住上次看的场景
 		start = clampi(int(cf2.get_value("app", "scene", 0)), 0, SCENES.size() - 1)
 		fps_label.visible = bool(cf2.get_value("view", "fps", false))
+		switches.fps.on = fps_label.visible
+		switches.fps.t = 1.0 if fps_label.visible else 0.0
+		gyro_on = bool(cf2.get_value("view", "gyro", false))
+		audio.music_on = bool(cf2.get_value("audio", "music", false))
+		audio.ambient_on = bool(cf2.get_value("audio", "ambient", false))
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--scene="):
 			start = clampi(int(a.substr(8)), 0, SCENES.size() - 1)
@@ -129,16 +133,18 @@ func _load_scene(i: int) -> void:
 	scene_button.text = world.title
 	var is_web := entry is Dictionary
 	mode_button.visible = not is_web   # 网页场景的视角、步行、飞行都在网页自己的界面里
-	place_button.visible = not is_web
+	mode_wrap.visible = not is_web
+	dock.visible = not is_web          # 网页覆盖在画面上，Dock 会被挡住；网页场景用网页自己的界面
 	if is_web:
 		mode = "fp"
 	var key := "" if is_web else String(entry).get_file().get_basename()
 	placer.attach(null if is_web else world, key)
+	audio.set_scene(key)
+	_close_sheets()
 	_save_setting("app", "scene", i)
 	for a in world.actions:
-		var b := _pill(a[0])
+		var b := XUI.glass_button(a[0], 15)
 		b.custom_minimum_size = Vector2(0, 40)
-		b.add_theme_font_size_override("font_size", 15)
 		b.pressed.connect(a[1].bind(b))
 		action_box.add_child(b)
 	_respawn()
@@ -164,29 +170,53 @@ func _respawn() -> void:
 	safe_feet = feet
 
 
-# ---------------------------------------------------------------- 界面
-func _pill(text: String) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.focus_mode = Control.FOCUS_NONE
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.93, 0.95, 0.94, 0.72)
-	sb.set_corner_radius_all(23)
-	sb.border_color = Color("#B8863B")
-	sb.set_border_width_all(1)
-	sb.content_margin_left = 18
-	sb.content_margin_right = 18
-	for st in ["normal", "hover", "pressed", "focus"]:
-		b.add_theme_stylebox_override(st, sb)
-	for st in ["font_color", "font_hover_color", "font_pressed_color"]:
-		b.add_theme_color_override(st, Color("#1C2B2E"))
-	b.add_theme_font_size_override("font_size", 18)
-	b.offset_top = 20
-	b.offset_bottom = 66
-	return b
+# ---------------------------------------------------------------- 界面（设计规范见 scripts/ui.gd：Apple HIG + Material 3）
+## 布局：左上「场景」胶囊（点开是场景列表）+ 场景专属按钮；右上「漫游 / 飞行 / 全局」分段控件；
+## 底部居中 Dock：放置、机位、光照、环游、录制、设置；细节都在底部面板里；结果用底部提示条反馈。
+var dock: PanelContainer
+var dock_items := {}
+var sheets := {}
+var mode_seg: XUI.Segmented
+var mode_wrap: PanelContainer
+var quality_seg: XUI.Segmented
+var toast: PanelContainer
+var top_inset := 0.0
+var bottom_inset := 0.0
+var side_inset := 0.0
+var rec_layer: CanvasLayer
+var rec_button: Button
+var recorder: XRecorder
+var audio: XAudio
+var gyro_on := false
+var touring := false
+var tour_t := 0.0
+var tour_path := []        # [[位置, yaw, pitch]]：机位环游的路点
+var light_slider: HSlider
+var light_label: Label
+var switches := {}
+
+
+func _view() -> Vector2:
+	return get_viewport().get_visible_rect().size
+
+
+## 刘海、状态栏、手势条的安全区（逻辑像素）
+func _update_insets() -> void:
+	if not OS.has_feature("mobile"):
+		top_inset = 0.0
+		bottom_inset = 0.0
+		side_inset = 0.0
+		return
+	var win := Vector2(DisplayServer.window_get_size())
+	var k := _view().y / maxf(win.y, 1.0)
+	var sa := DisplayServer.get_display_safe_area()
+	top_inset = maxf(sa.position.y * k, 26.0)
+	bottom_inset = maxf((win.y - sa.end.y) * k, 8.0)
+	side_inset = maxf(sa.position.x, win.x - sa.end.x) * k
 
 
 func _setup_ui() -> void:
+	_update_insets()
 	var layer := CanvasLayer.new()
 	ui_layer = layer
 	add_child(layer)
@@ -195,209 +225,303 @@ func _setup_ui() -> void:
 	joy.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	joy.draw.connect(_draw_joystick)
 	layer.add_child(joy)
-	mode_button = _pill("全局")
-	mode_button.anchor_left = 1.0
-	mode_button.anchor_right = 1.0
-	mode_button.offset_left = -132
-	mode_button.offset_right = -20
-	mode_button.pressed.connect(_toggle_mode)
-	layer.add_child(mode_button)
-	scene_button = _pill("仙阶")
-	scene_button.offset_left = 20
-	scene_button.offset_right = 170
-	scene_button.pressed.connect(_switch_scene)
+	var top := 12.0 + top_inset
+	var side := 16.0 + side_inset
+	# 左上：场景胶囊
+	scene_button = XUI.glass_button("仙阶")
+	scene_button.position = Vector2(side, top)
+	scene_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	scene_button.add_theme_constant_override("h_separation", 0)
+	var chev := XUI.Icon.new("chevron", XUI.LABEL2)
+	chev.custom_minimum_size = Vector2(18, 18)
+	chev.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	chev.position = Vector2(-30, -9)
+	scene_button.add_child(chev)
+	for st in ["normal", "hover", "pressed"]:
+		var sb: StyleBoxFlat = scene_button.get_theme_stylebox(st).duplicate()
+		sb.content_margin_left = 18
+		sb.content_margin_right = 38
+		scene_button.add_theme_stylebox_override(st, sb)
+	scene_button.pressed.connect(func(): _toggle_sheet("scenes"))
 	layer.add_child(scene_button)
-	settings_button = _pill("设置")
-	settings_button.anchor_left = 1.0
-	settings_button.anchor_right = 1.0
-	settings_button.offset_left = -244
-	settings_button.offset_right = -144
-	settings_button.pressed.connect(func(): settings_panel.visible = not settings_panel.visible)
-	layer.add_child(settings_button)
-	_setup_settings(layer)
-	place_button = _pill("放置")
-	place_button.anchor_left = 1.0
-	place_button.anchor_right = 1.0
-	place_button.offset_left = -356
-	place_button.offset_right = -256
-	place_button.pressed.connect(func():
-		settings_panel.visible = false
-		placer.toggle_library())
-	layer.add_child(place_button)
-	placer = XPlacer.new()
-	add_child(placer)
-	placer.setup(self, layer)
-	fps_label = Label.new()
-	fps_label.anchor_left = 0.5
-	fps_label.anchor_right = 0.5
-	fps_label.offset_top = 30
+	action_box = VBoxContainer.new()
+	action_box.position = Vector2(side, top + 56)
+	action_box.add_theme_constant_override("separation", 8)
+	layer.add_child(action_box)
+	# 右上：视角分段控件
+	mode_wrap = XUI.glass_panel(24, 3)
+	mode_seg = XUI.Segmented.new(["漫游", "飞行", "全局"], 0)
+	mode_seg.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	mode_seg.changed.connect(func(i): _set_mode(MODES[i]))
+	mode_wrap.add_child(mode_seg)
+	mode_wrap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	mode_wrap.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	mode_wrap.position = Vector2(_view().x - side - 236, top)
+	mode_wrap.custom_minimum_size = Vector2(236, 0)
+	mode_wrap.offset_left = -side - 236
+	mode_wrap.offset_right = -side
+	mode_wrap.offset_top = top
+	layer.add_child(mode_wrap)
+	mode_button = Button.new()   # 兼容旧代码：可见性跟随分段控件
+	mode_button.visibility_changed.connect(func(): mode_wrap.visible = mode_button.visible)
+	# 顶部中间：帧率
+	fps_label = XUI.label("", 13, false, true)
+	fps_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.92))
+	fps_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
+	fps_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	fps_label.offset_top = top + 12
 	fps_label.offset_left = -60
 	fps_label.offset_right = 60
 	fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	fps_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
-	fps_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.5))
-	fps_label.add_theme_font_size_override("font_size", 15)
 	fps_label.visible = false
 	layer.add_child(fps_label)
-	action_box = VBoxContainer.new()
-	action_box.offset_left = 20
-	action_box.offset_top = 76
-	action_box.add_theme_constant_override("separation", 8)
-	layer.add_child(action_box)
+	# 底部 Dock
+	dock = XUI.glass_panel(28, 6)
+	var drow := HBoxContainer.new()
+	drow.add_theme_constant_override("separation", 2)
+	dock.add_child(drow)
+	for spec in [["place", "cube", "放置"], ["bookmarks", "bookmark", "机位"], ["light", "sun", "光照"],
+			["tour", "orbit", "环游"], ["record", "record", "录制"], ["settings", "gear", "设置"]]:
+		var b := XUI.dock_item(spec[1], spec[2])
+		var id: String = spec[0]
+		b.pressed.connect(func(): _dock_pressed(id))
+		drow.add_child(b)
+		dock_items[id] = b
+	dock.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	dock.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	dock.offset_bottom = -(12.0 + bottom_inset)
+	dock.offset_top = dock.offset_bottom
+	layer.add_child(dock)
+	place_button = dock_items.place
+	settings_button = dock_items.settings
+	# 飞行升降：右下竖排两个圆形玻璃按钮
 	fly_panel = HBoxContainer.new()
-	fly_panel.anchor_left = 1.0
-	fly_panel.anchor_right = 1.0
-	fly_panel.anchor_top = 1.0
-	fly_panel.anchor_bottom = 1.0
-	fly_panel.offset_left = -236
-	fly_panel.offset_right = -20
-	fly_panel.offset_top = -150
-	fly_panel.offset_bottom = -82
-	fly_panel.add_theme_constant_override("separation", 16)
-	for spec in [["降", -1.0], ["升", 1.0]]:
-		var b := _pill(spec[0])
-		b.custom_minimum_size = Vector2(100, 64)
-		b.add_theme_font_size_override("font_size", 22)
+	var fcol := VBoxContainer.new()
+	fcol.add_theme_constant_override("separation", 12)
+	fly_panel.add_child(fcol)
+	for spec in [["up", 1.0], ["down", -1.0]]:
+		var b := XUI.glass_button("")
+		b.custom_minimum_size = Vector2(60, 60)
+		for st in ["normal", "hover", "pressed"]:
+			var sb: StyleBoxFlat = b.get_theme_stylebox(st).duplicate()
+			sb.set_corner_radius_all(30)
+			b.add_theme_stylebox_override(st, sb)
+		(b.get_child(0) as ColorRect).material.set_shader_parameter("radius", 30.0)
+		var ic := XUI.Icon.new(spec[0])
+		ic.set_anchors_preset(Control.PRESET_FULL_RECT)
+		b.add_child(ic)
 		b.button_down.connect(func(): fly_up = spec[1])
 		b.button_up.connect(func(): fly_up = 0.0)
-		fly_panel.add_child(b)
+		fcol.add_child(b)
+	fly_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	fly_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	fly_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	fly_panel.offset_right = -side
+	fly_panel.offset_bottom = -(100.0 + bottom_inset)
+	fly_panel.offset_left = fly_panel.offset_right
+	fly_panel.offset_top = fly_panel.offset_bottom
 	fly_panel.visible = false
 	layer.add_child(fly_panel)
-	hint = Label.new()
-	hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	hint.offset_top = -64
-	hint.offset_left = -240
-	hint.offset_right = 240
+	# 提示条
+	toast = XUI.glass_panel(20, 0)
+	var tsb: StyleBoxFlat = toast.get_theme_stylebox("panel").duplicate()
+	tsb.content_margin_left = 18
+	tsb.content_margin_right = 18
+	tsb.content_margin_top = 10
+	tsb.content_margin_bottom = 10
+	toast.add_theme_stylebox_override("panel", tsb)
+	hint = XUI.label("", 15)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
-	hint.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.35))
-	hint.add_theme_font_size_override("font_size", 16)
-	layer.add_child(hint)
+	toast.add_child(hint)
+	toast.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	toast.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	toast.offset_bottom = -(96.0 + bottom_inset)
+	toast.offset_top = toast.offset_bottom
+	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast.modulate.a = 0.0
+	layer.add_child(toast)
+	# 底部面板
+	for id in ["scenes", "settings", "light", "bookmarks"]:
+		var sh := XUI.Sheet.new({"scenes": "场景", "settings": "设置", "light": "光照与时间", "bookmarks": "机位"}[id])
+		layer.add_child(sh)
+		sheets[id] = sh
+	settings_panel = sheets.settings
+	_build_settings_sheet()
+	placer = XPlacer.new()
+	add_child(placer)
+	placer.setup(self, layer)
+	sheets["place"] = placer.sheet
 	veil = ColorRect.new()
 	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	veil.color = Color(0.05, 0.06, 0.08, 0.0)
 	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(veil)
+	# 录制中：只留一个红色停止胶囊（单独一层，隐藏主界面时也在）
+	rec_layer = CanvasLayer.new()
+	rec_layer.layer = 5
+	rec_layer.visible = false
+	add_child(rec_layer)
+	rec_button = XUI.glass_button("●  0:00   停止", 15)
+	rec_button.add_theme_color_override("font_color", XUI.RED)
+	rec_button.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	rec_button.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	rec_button.offset_top = top
+	rec_button.pressed.connect(_stop_record)
+	rec_layer.add_child(rec_button)
+	recorder = XRecorder.new()
+	add_child(recorder)
+	audio = XAudio.new()
+	add_child(audio)
+	get_viewport().size_changed.connect(func():
+		for k in sheets:
+			if sheets[k].open:
+				sheets[k].fit(_view(), bottom_inset + sheets[k].lift))
 
 
-func _setup_settings(layer: CanvasLayer) -> void:
-	## 设置面板：画质两档。高品质 = 所有效果全开；流畅 = 降低分辨率与特效数量、更省电。
-	settings_panel = PanelContainer.new()
-	settings_panel.anchor_left = 1.0
-	settings_panel.anchor_right = 1.0
-	settings_panel.offset_left = -380
-	settings_panel.offset_right = -20
-	settings_panel.offset_top = 78
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.93, 0.95, 0.94, 0.92)
-	sb.set_corner_radius_all(18)
-	sb.border_color = Color("#B8863B")
-	sb.set_border_width_all(1)
-	sb.set_content_margin_all(16)
-	settings_panel.add_theme_stylebox_override("panel", sb)
-	settings_panel.visible = false
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
-	settings_panel.add_child(box)
-	var title := Label.new()
-	title.text = "画质"
-	title.add_theme_color_override("font_color", Color("#1C2B2E"))
-	title.add_theme_font_size_override("font_size", 18)
-	box.add_child(title)
-	for spec in [["high", "高品质", "所有效果全开：动态天空、体积沙尘与光束、风蚀掉渣、全部粒子、阴影与屏幕空间反射"],
-			["low", "流畅", "降低渲染分辨率与粒子数量、沙尘步数，关闭部分后期，更省电不卡顿"]]:
-		var b := Button.new()
-		b.text = "%s\n%s" % [spec[1], spec[2]]
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+func _dock_pressed(id: String) -> void:
+	match id:
+		"tour":
+			_close_sheets()
+			_start_tour()
+		"record":
+			_close_sheets()
+			_start_record()
+		"place":
+			_toggle_sheet("place")
+		_:
+			_toggle_sheet(id)
+
+
+func _close_sheets() -> void:
+	for k in sheets:
+		sheets[k].close()
+
+
+func _toggle_sheet(id: String) -> void:
+	var sh: XUI.Sheet = sheets[id]
+	if sh.open:
+		sh.close()
+		return
+	_close_sheets()
+	placer.deselect()
+	match id:
+		"scenes": _fill_scene_sheet()
+		"light": _fill_light_sheet()
+		"bookmarks": _fill_bookmark_sheet()
+		"place": placer.fill_library()
+	await get_tree().process_frame
+	sh.lift = dock.size.y + 8.0 if dock.visible else 0.0   # 面板浮在 Dock 上方，Dock 保持可点
+	sh.show_sheet(_view(), bottom_inset)
+
+
+func _any_sheet_open() -> bool:
+	for k in sheets:
+		if sheets[k].open:
+			return true
+	return false
+
+
+## 触点是否落在界面上（落在界面上的触摸不驱动摇杆和视角）
+func _ui_hit(p: Vector2) -> bool:
+	if not ui_layer.visible:
+		return rec_layer.visible and rec_button.get_global_rect().has_point(p)
+	var ctrls: Array = [dock, scene_button, mode_wrap, fly_panel, action_box, placer.edit_bar]
+	for k in sheets:
+		ctrls.append(sheets[k])
+	for c in ctrls:
+		if c is Control and (c as Control).is_visible_in_tree() and (c as Control).get_global_rect().grow(6).has_point(p):
+			return true
+	return false
+
+
+func _fill_scene_sheet() -> void:
+	var sh: XUI.Sheet = sheets.scenes
+	sh.clear()
+	for i in SCENES.size():
+		var e: Variant = SCENES[i]
+		var t: String = e.title if e is Dictionary else _scene_title(e)
+		var b := XUI.button(("✓  " if i == scene_index else "     ") + t, "plain", 17)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(320, 0)
-		b.add_theme_font_size_override("font_size", 15)
-		b.pressed.connect(func(): _set_quality(spec[0]))
-		box.add_child(b)
-		quality_buttons[spec[0]] = b
-	var t2 := Label.new()
-	t2.text = "场景"
-	t2.add_theme_color_override("font_color", Color("#1C2B2E"))
-	t2.add_theme_font_size_override("font_size", 18)
-	box.add_child(t2)
-	for spec2 in [["导入（网页场景 / 模型 / 图片）", _import_scene], ["导出当前场景（场景包 + GLB）", _export_scene]]:
-		var b2 := Button.new()
-		b2.text = spec2[0]
-		b2.focus_mode = Control.FOCUS_NONE
-		b2.custom_minimum_size = Vector2(320, 44)
-		b2.add_theme_font_size_override("font_size", 15)
-		b2.pressed.connect(spec2[1])
-		box.add_child(b2)
-	var hint2 := Label.new()
-	hint2.text = "网页 .html　模型 .glb .gltf .fbx .obj .stl .ply\n图片 .png .jpg .webp .bmp .tga"
-	hint2.add_theme_color_override("font_color", Color(0.11, 0.17, 0.18, 0.7))
-	hint2.add_theme_font_size_override("font_size", 12)
-	hint2.custom_minimum_size = Vector2(320, 0)
-	box.add_child(hint2)
-	var t3 := Label.new()
-	t3.text = "工具"
-	t3.add_theme_color_override("font_color", Color("#1C2B2E"))
-	t3.add_theme_font_size_override("font_size", 18)
-	box.add_child(t3)
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	box.add_child(grid)
-	for spec3 in [["截图", _screenshot], ["隐藏界面\n(双击恢复)", _hide_ui], ["帧率", _toggle_fps]]:
-		var b3 := Button.new()
-		b3.text = spec3[0]
-		b3.focus_mode = Control.FOCUS_NONE
-		b3.custom_minimum_size = Vector2(100, 44)
-		b3.add_theme_font_size_override("font_size", 15)
-		b3.pressed.connect(spec3[1])
-		grid.add_child(b3)
-	var fov_row := HBoxContainer.new()
-	var fl := Label.new()
-	fl.text = "视野"
-	fl.add_theme_color_override("font_color", Color("#1C2B2E"))
-	fov_row.add_child(fl)
-	var sl := HSlider.new()
-	sl.min_value = -20
-	sl.max_value = 30
-	sl.step = 1
-	sl.value = _fov_offset()
-	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sl.custom_minimum_size = Vector2(240, 36)
+		b.custom_minimum_size = Vector2(0, 50)
+		if i == scene_index:
+			b.add_theme_color_override("font_color", XUI.ACCENT)
+		var idx := i
+		b.pressed.connect(func():
+			sh.close()
+			_switch_to(idx))
+		sh.body.add_child(b)
+
+
+const SCENE_TITLES := {"xianxia": "仙阶", "desert": "风蚀之境", "shattered": "碎域", "spore": "孢子之森", "ferro": "磁暴之域"}
+func _scene_title(path: String) -> String:
+	return SCENE_TITLES.get(path.get_file().get_basename(), path.get_file().get_basename())
+
+
+func _build_settings_sheet() -> void:
+	var b: VBoxContainer = sheets.settings.body
+	b.add_child(XUI.section("画质"))
+	quality_seg = XUI.Segmented.new(["高品质", "流畅"], 0 if quality == "high" else 1)
+	quality_seg.changed.connect(func(i): _set_quality("high" if i == 0 else "low"))
+	b.add_child(quality_seg)
+	var qd := XUI.label("高品质：全部效果。流畅：降低分辨率与粒子数量，更省电。", 13, true)
+	qd.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.add_child(qd)
+	b.add_child(XUI.section("场景与文件"))
+	var imp := XUI.button("导入…", "tonal", 15)
+	imp.pressed.connect(_import_scene)
+	b.add_child(XUI.row("导入", imp, "网页 .html · 模型 .glb .gltf .fbx .obj .stl .ply · 图片 .png .jpg .webp .bmp .tga"))
+	var exp := XUI.button("导出…", "tonal", 15)
+	exp.pressed.connect(_export_scene)
+	b.add_child(XUI.row("导出当前场景", exp, "场景包（效果一致）+ 烘焙 GLB"))
+	b.add_child(XUI.section("画面"))
+	var shot := XUI.button("截图", "tonal", 15)
+	shot.pressed.connect(_screenshot)
+	b.add_child(XUI.row("截图", shot, "存到「图片/仙阶」"))
+	var hide := XUI.button("隐藏", "tonal", 15)
+	hide.pressed.connect(_hide_ui)
+	b.add_child(XUI.row("隐藏界面", hide, "双击画面恢复"))
+	b.add_child(XUI.row("显示帧率", _switch("fps", fps_label.visible if fps_label else false, func(on):
+		fps_label.visible = on
+		_save_setting("view", "fps", on))))
+	var sl := XUI.slider(-20, 30, 1, _fov_offset())
+	sl.custom_minimum_size.x = 220
 	sl.value_changed.connect(func(v: float):
 		_save_setting("view", "fov_offset", v)
 		if world:
 			cam.fov = world.cam_fov + v)
-	fov_row.add_child(sl)
-	box.add_child(fov_row)
-	layer.add_child(settings_panel)
-	_style_quality_buttons()
+	b.add_child(XUI.row("视野", sl))
+	b.add_child(XUI.section("体感与声音"))
+	b.add_child(XUI.row("陀螺仪看景", _switch("gyro", _get_setting("view", "gyro", false), func(on):
+		gyro_on = on
+		_save_setting("view", "gyro", on)), "转动手机环顾四周"))
+	b.add_child(XUI.row("背景音乐", _switch("music", _get_setting("audio", "music", false), func(on):
+		audio.set_music(on)
+		_save_setting("audio", "music", on))))
+	b.add_child(XUI.row("环境音", _switch("ambient", _get_setting("audio", "ambient", false), func(on):
+		audio.set_ambient(on)
+		_save_setting("audio", "ambient", on)), "风声、林间虫鸣、电磁嗡鸣（随场景）"))
 
 
-func _style_quality_buttons() -> void:
-	for k in quality_buttons:
-		var b: Button = quality_buttons[k]
-		var sb := StyleBoxFlat.new()
-		var on: bool = k == quality
-		sb.bg_color = Color("#1C2B2E") if on else Color(1, 1, 1, 0.6)
-		sb.set_corner_radius_all(12)
-		sb.set_content_margin_all(12)
-		for st in ["normal", "hover", "pressed", "focus"]:
-			b.add_theme_stylebox_override(st, sb)
-		var fc := Color("#F2EFE6") if on else Color("#1C2B2E")
-		for st in ["font_color", "font_hover_color", "font_pressed_color"]:
-			b.add_theme_color_override(st, fc)
+func _switch(id: String, initial: bool, cb: Callable) -> XUI.Switch:
+	var s := XUI.Switch.new(initial)
+	s.toggled.connect(cb)
+	switches[id] = s
+	return s
+
+
+func _get_setting(sec: String, k: String, def: Variant) -> Variant:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS) == OK:
+		return cf.get_value(sec, k, def)
+	return def
 
 
 func _set_quality(q: String) -> void:
 	quality = q
-	var cf := ConfigFile.new()
-	cf.set_value("graphics", "quality", q)
-	cf.save(SETTINGS)
-	_style_quality_buttons()
+	_save_setting("graphics", "quality", q)
 	_apply_quality()
-	settings_panel.visible = false
 
 
 func _apply_quality() -> void:
@@ -427,40 +551,248 @@ func _set_mode(m: String) -> void:
 	fly_vel = Vector3.ZERO
 	if m == "fp" and prev == "fly":
 		vel_y = 0.0  # 从飞行落回地面：下面有地就落下去，没有就回到最近的安全点（见 _walk）
-	elif m == "fly" and prev == "god":
-		pass
 	_apply_mode()
 
 
 func _switch_scene() -> void:
+	_switch_to((scene_index + 1) % SCENES.size())
+
+
+func _switch_to(i: int) -> void:
 	## 淡出 → 换场景 → 淡入，掩盖加载停顿
+	_stop_tour()
 	var tw := create_tween()
-	tw.tween_property(veil, "color:a", 1.0, 0.25)
-	tw.tween_callback(func(): _load_scene((scene_index + 1) % SCENES.size()))
-	tw.tween_property(veil, "color:a", 0.0, 0.45)
+	tw.tween_property(veil, "color:a", 1.0, 0.22)
+	tw.tween_callback(func(): _load_scene(i))
+	tw.tween_property(veil, "color:a", 0.0, 0.4)
 
 
 func _apply_mode() -> void:
-	mode_button.text = MODE_NAMES[mode] + " ›"
-	fly_panel.visible = mode == "fly"
+	mode_seg.select(MODES.find(mode), false)
+	fly_panel.visible = mode == "fly" and mode_button.visible
 	joy_index = -1
 	look_index = -1
 	move_vec = Vector2.ZERO
 	touches.clear()
-	hint.text = {"fp": "左侧拖动行走 · 右侧拖动环顾", "fly": "左侧拖动飞行 · 右侧环顾 · 右下升降", "god": "单指旋转 · 双指缩放与平移"}[mode]
-	hint.modulate.a = 1.0
-	var tw := create_tween()
-	tw.tween_interval(3.0)
-	tw.tween_property(hint, "modulate:a", 0.0, 1.2)
+	if mode_button.visible:
+		_notice({"fp": "左侧拖动行走 · 右侧拖动环顾", "fly": "左侧拖动飞行 · 右侧环顾 · 右下升降", "god": "单指旋转 · 双指缩放与平移"}[mode])
 	joy.queue_redraw()
 
 
 func _draw_joystick() -> void:
 	if mode == "god" or joy_index == -1:
 		return
-	joy.draw_circle(joy_center, 64.0, Color(1, 1, 1, 0.14))
-	joy.draw_arc(joy_center, 64.0, 0, TAU, 48, Color(1, 1, 1, 0.45), 2.0, true)
-	joy.draw_circle(joy_pos, 26.0, Color(1, 1, 1, 0.55))
+	joy.draw_circle(joy_center, 64.0, Color(1, 1, 1, 0.12))
+	joy.draw_arc(joy_center, 64.0, 0, TAU, 64, Color(1, 1, 1, 0.5), 1.5, true)
+	joy.draw_circle(joy_pos + Vector2(0, 2), 27.0, Color(0, 0, 0, 0.12))
+	joy.draw_circle(joy_pos, 26.0, Color(1, 1, 1, 0.85))
+
+
+# ---------------------------------------------------------------- 光照与时间
+func _fill_light_sheet() -> void:
+	var sh: XUI.Sheet = sheets.light
+	sh.clear()
+	var v: float = world.get_meta("tod", 0.5)
+	light_label = XUI.label("", 15, true)
+	light_slider = XUI.slider(0.0, 1.0, 0.005, v)
+	light_slider.value_changed.connect(func(t: float):
+		world.set_meta("tod", t)
+		world.set_time_of_day(t)
+		light_label.text = _tod_text(t))
+	light_label.text = _tod_text(v) if world.has_meta("tod") else "原始光照"
+	sh.body.add_child(XUI.row("时间", light_label))
+	sh.body.add_child(light_slider)
+	var marks := HBoxContainer.new()
+	for m in (["晨光", "正午", "黄昏", "夜"] if world.tod_is_cycle else ["日出", "正午", "日落"]):
+		var l := XUI.label(m, 12, true)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		marks.add_child(l)
+	sh.body.add_child(marks)
+	var reset := XUI.button("恢复原始光照", "tonal", 15)
+	reset.pressed.connect(func():
+		world.remove_meta("tod")
+		world.set_time_of_day(-1.0)
+		light_slider.set_value_no_signal(0.5)
+		light_label.text = "原始光照")
+	sh.body.add_child(reset)
+
+
+func _tod_text(t: float) -> String:
+	if world.tod_is_cycle:
+		return ["晨光", "正午", "黄昏", "夜"][clampi(int(round(t * 3.0)), 0, 3)]
+	var hrs := 6.0 + t * 12.0
+	return "%02d:%02d" % [int(hrs), int(fmod(hrs, 1.0) * 60.0)]
+
+
+# ---------------------------------------------------------------- 机位书签
+func _scene_key() -> String:
+	var e: Variant = SCENES[scene_index]
+	return "web" if e is Dictionary else String(e).get_file().get_basename()
+
+
+func _bookmarks() -> Array:
+	return _get_setting("bookmarks", _scene_key(), [])
+
+
+func _fill_bookmark_sheet() -> void:
+	var sh: XUI.Sheet = sheets.bookmarks
+	sh.clear()
+	var add := XUI.button("＋ 保存当前机位", "filled", 16)
+	add.custom_minimum_size = Vector2(0, 48)
+	add.pressed.connect(func():
+		var bm := _bookmarks()
+		bm.append({"mode": mode, "feet": [feet.x, feet.y, feet.z], "yaw": yaw, "pitch": pitch,
+			"god": [g_target.x, g_target.y, g_target.z, g_yaw, g_pitch, g_dist], "name": "机位 %d" % (bm.size() + 1)})
+		_save_setting("bookmarks", _scene_key(), bm)
+		_notice("已保存「机位 %d」" % bm.size())
+		_fill_bookmark_sheet()
+		sheets.bookmarks.fit(_view(), bottom_inset + sheets.bookmarks.lift))
+	sh.body.add_child(add)
+	var bms := _bookmarks()
+	if bms.is_empty():
+		var l := XUI.label("还没有机位。走到喜欢的位置、转到喜欢的角度，点上面保存。保存两个以上，「环游」会沿着机位依次飞过。", 13, true)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sh.body.add_child(l)
+	for i in bms.size():
+		var bm: Dictionary = bms[i]
+		var go := XUI.button("前往", "tonal", 15)
+		var idx := i
+		go.pressed.connect(func():
+			sh.close()
+			_goto_bookmark(_bookmarks()[idx]))
+		var del := XUI.button("删除", "destructive", 15)
+		del.pressed.connect(func():
+			var all := _bookmarks()
+			all.remove_at(idx)
+			_save_setting("bookmarks", _scene_key(), all)
+			_fill_bookmark_sheet()
+			sheets.bookmarks.fit(_view(), bottom_inset + sheets.bookmarks.lift))
+		var acc := HBoxContainer.new()
+		acc.add_theme_constant_override("separation", 8)
+		acc.add_child(go)
+		acc.add_child(del)
+		sh.body.add_child(XUI.row(str(bm.get("name", "机位")), acc, MODE_NAMES.get(str(bm.mode), "")))
+
+
+func _goto_bookmark(bm: Dictionary) -> void:
+	var tw := create_tween()
+	tw.tween_property(veil, "color:a", 0.85, 0.18)
+	tw.tween_callback(func():
+		var f: Array = bm.feet
+		feet = Vector3(f[0], f[1], f[2])
+		safe_feet = feet
+		yaw = bm.yaw
+		pitch = bm.pitch
+		var g: Array = bm.god
+		g_target = Vector3(g[0], g[1], g[2])
+		g_yaw = g[3]
+		g_pitch = g[4]
+		g_dist = g[5]
+		_set_mode(str(bm.mode)))
+	tw.tween_property(veil, "color:a", 0.0, 0.35)
+
+
+# ---------------------------------------------------------------- 自动环游
+## 有两个以上机位：沿机位依次平滑飞过（每段 7 s，循环）；否则绕场景中心缓慢环绕。轻点画面停止。
+func _start_tour() -> void:
+	if touring:
+		_stop_tour()
+		return
+	tour_path.clear()
+	for bm in _bookmarks():
+		var p: Vector3
+		var yw: float
+		var pt: float
+		if str(bm.mode) == "god":
+			var g: Array = bm.god
+			var b := Basis(Vector3.UP, g[3]) * Basis(Vector3.RIGHT, g[4])
+			p = Vector3(g[0], g[1], g[2]) + b * Vector3(0, 0, g[5])
+			yw = g[3]
+			pt = g[4]
+		else:
+			var f: Array = bm.feet
+			p = Vector3(f[0], f[1], f[2]) + Vector3(0, world.eye, 0)
+			yw = bm.yaw
+			pt = bm.pitch
+		tour_path.append([p, yw, pt])
+	touring = true
+	tour_t = 0.0
+	ui_layer.visible = false
+	_toast_now("环游中 · 轻点画面停止")
+
+
+func _stop_tour() -> void:
+	if not touring:
+		return
+	touring = false
+	ui_layer.visible = true
+	if tour_path.size() < 2:
+		return
+	# 停在当前机位：转成全局视角，免得落在半空
+	var b := cam.global_basis
+	g_yaw = atan2(-b.z.x, -b.z.z) + PI
+	g_pitch = clampf(asin(clampf(b.z.y, -1, 1)) * -1.0, deg_to_rad(-88), deg_to_rad(10))
+	g_dist = 20.0 * world.body_scale
+	g_target = cam.global_position - (Basis(Vector3.UP, g_yaw) * Basis(Vector3.RIGHT, g_pitch)) * Vector3(0, 0, g_dist)
+	_set_mode("god")
+
+
+func _tour_step(dt: float) -> void:
+	tour_t += dt
+	if tour_path.size() >= 2:
+		var seg := 7.0
+		var n := tour_path.size()
+		var u := fmod(tour_t / seg, float(n))
+		var i := int(u)
+		var k := smoothstep(0.0, 1.0, u - i)
+		var p0: Vector3 = tour_path[(i - 1 + n) % n][0]
+		var p1: Vector3 = tour_path[i][0]
+		var p2: Vector3 = tour_path[(i + 1) % n][0]
+		var p3: Vector3 = tour_path[(i + 2) % n][0]
+		var pos := _catmull(p0, p1, p2, p3, u - i)
+		var yw := lerp_angle(float(tour_path[i][1]), float(tour_path[(i + 1) % n][1]), k)
+		var pt := lerpf(float(tour_path[i][2]), float(tour_path[(i + 1) % n][2]), k)
+		cam.global_transform = Transform3D(Basis(Vector3.UP, yw) * Basis(Vector3.RIGHT, pt), pos)
+	else:
+		var a := world.god_yaw + tour_t * deg_to_rad(5.0)
+		var pt2 := world.god_pitch + sin(tour_t * 0.15) * deg_to_rad(6.0)
+		var d: float = world.god_dist * (0.85 + 0.1 * sin(tour_t * 0.1))
+		var b := Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, pt2)
+		cam.global_transform = Transform3D(b, world.god_target + b * Vector3(0, 0, d))
+
+
+static func _catmull(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) -> Vector3:
+	var t2 := t * t
+	var t3 := t2 * t
+	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+
+
+# ---------------------------------------------------------------- 录制 GIF
+func _start_record() -> void:
+	if recorder.recording:
+		_stop_record()
+		return
+	ui_layer.visible = false
+	rec_layer.visible = true
+	recorder.on_tick = func(s: float): rec_button.text = "●  %d:%02d   停止" % [int(s) / 60, int(s) % 60]
+	recorder.on_done = _record_done
+	recorder.start()
+
+
+func _stop_record() -> void:
+	if not recorder.recording:
+		return
+	recorder.stop(_record_done)
+	rec_layer.visible = false
+	ui_layer.visible = true
+	_toast_now("正在生成 GIF……", 30.0)
+
+
+func _record_done(path: String, ok: bool) -> void:
+	rec_layer.visible = false
+	ui_layer.visible = true
+	_notice(("GIF 已保存：%s" % path) if ok else "录制失败")
 
 
 # ---------------------------------------------------------------- 输入
@@ -472,7 +804,10 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventScreenDrag:
 		_on_drag(e)
 	elif e is InputEventMouseButton:
-		if e.double_click and not ui_layer.visible:
+		if touring and e.pressed:
+			_stop_tour()
+			return
+		if e.double_click and not ui_layer.visible and not recorder.recording:
 			ui_layer.visible = true
 		if e.button_index == MOUSE_BUTTON_LEFT:
 			if e.pressed:
@@ -499,10 +834,18 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _on_touch(e: InputEventScreenTouch) -> void:
-	if not ui_layer.visible:
+	if touring:
+		if e.pressed:
+			_stop_tour()   # 环游中轻点画面停止
+		return
+	if not ui_layer.visible and not recorder.recording:
 		if e.double_tap:
 			ui_layer.visible = true   # 隐藏界面后，双击画面恢复
 		return
+	if e.pressed and _ui_hit(e.position):
+		return
+	if e.pressed and _any_sheet_open():
+		_close_sheets()   # 点画面空白处收起面板（HIG：点击面板外关闭）
 	if e.pressed:
 		tap_start[e.index] = [e.position, Time.get_ticks_msec()]
 	elif tap_start.has(e.index):
@@ -571,6 +914,16 @@ func _pan(rel: Vector2) -> void:
 
 # ---------------------------------------------------------------- 每帧
 func _process(dt: float) -> void:
+	if gyro_on and mode != "god" and not touring:
+		# 陀螺仪：绕屏幕竖轴转 = 左右环顾，绕屏幕横轴转 = 抬头低头（Godot 已按屏幕方向换算）
+		var gv := Input.get_gyroscope()
+		if gv.length() > 0.02:
+			yaw += gv.y * dt
+			pitch = clampf(pitch + gv.x * dt, deg_to_rad(-80), deg_to_rad(80))
+	if touring:
+		_tour_step(dt)
+		world.tick(dt, cam)
+		return
 	if mode != "god":
 		cam.global_transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch), feet + Vector3(0, world.eye, 0))
 	else:
@@ -788,8 +1141,13 @@ func _parse_args() -> void:
 			cam_override = Array(a.substr(6).split_floats(","))
 		elif a.begins_with("--fov="):
 			cam.fov = float(a.substr(6))
+		elif a.begins_with("--sheet="):
+			_toggle_sheet.call_deferred(a.substr(8))
+		elif a.begins_with("--tod="):
+			world.set_meta("tod", float(a.substr(6)))
+			world.set_time_of_day(float(a.substr(6)))
 		elif a == "--settings":
-			settings_panel.visible = true
+			_toggle_sheet.call_deferred("settings")
 		elif a == "--god":
 			_set_mode("god")
 		elif a == "--fly":
@@ -808,7 +1166,7 @@ func _load_imported() -> void:
 
 
 func _import_scene() -> void:
-	settings_panel.visible = false
+	_close_sheets()
 	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
 		# 不设过滤：安卓上 .glb / .fbx 等没有标准 MIME 类型，设了反而选不中；选中后按扩展名或文件头识别
 		DisplayServer.file_dialog_show("导入网页场景 / 模型 / 图片", "", "", false, DisplayServer.FILE_DIALOG_MODE_OPEN_FILE,
@@ -878,55 +1236,55 @@ func _save_setting(sec: String, k: String, v: Variant) -> void:
 
 
 func _fov_offset() -> float:
-	var cf := ConfigFile.new()
-	if cf.load(SETTINGS) == OK:
-		return float(cf.get_value("view", "fov_offset", 0.0))
-	return 0.0
+	return float(_get_setting("view", "fov_offset", 0.0))
 
 
 ## 截图：先藏起界面，存到「图片/仙阶」（不能写就退回「下载/仙阶导出」或应用目录）
 func _screenshot() -> void:
-	settings_panel.visible = false
+	_close_sheets()
+	await get_tree().create_timer(0.25).timeout
 	ui_layer.visible = false
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	ui_layer.visible = true
 	var stamp := Time.get_datetime_string_from_system().replace(":", "").replace("T", "_").replace("-", "")
-	var fname := "仙阶_%s_%s.png" % [world.title, stamp]
-	for base in [OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("仙阶"), OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS).path_join("仙阶导出"), OS.get_user_data_dir().path_join("screenshots")]:
-		if base.begins_with("/仙阶") or base == "仙阶":
-			continue
-		DirAccess.make_dir_recursive_absolute(base)
-		if img.save_png(base.path_join(fname)) == OK:
-			_notice("截图已保存：%s" % base.path_join(fname))
-			return
-	_notice("截图保存失败")
+	var path := XRecorder.out_dir().path_join("仙阶_%s_%s.png" % [world.title, stamp])
+	_notice(("截图已保存：%s" % path) if img.save_png(path) == OK else "截图保存失败")
 
 
 func _hide_ui() -> void:
-	settings_panel.visible = false
-	ui_layer.visible = false
+	_close_sheets()
 	placer.deselect()
+	await get_tree().create_timer(0.22).timeout
+	ui_layer.visible = false
 
 
 func _toggle_fps() -> void:
 	fps_label.visible = not fps_label.visible
 	_save_setting("view", "fps", fps_label.visible)
-	settings_panel.visible = false
+
+
+var _toast_tw: Tween
+## 底部提示条：淡入，停留，淡出
+func _toast_now(text: String, secs: float = 3.0) -> void:
+	hint.text = text
+	toast.reset_size()
+	if _toast_tw:
+		_toast_tw.kill()
+	_toast_tw = create_tween()
+	_toast_tw.tween_property(toast, "modulate:a", 1.0, 0.18)
+	_toast_tw.tween_interval(secs)
+	_toast_tw.tween_property(toast, "modulate:a", 0.0, 0.4)
 
 
 func _notice(text: String) -> void:
-	hint.text = text
-	hint.modulate.a = 1.0
-	var tw := create_tween()
-	tw.tween_interval(3.5)
-	tw.tween_property(hint, "modulate:a", 0.0, 1.0)
+	_toast_now(text, 3.2)
 
 
 func _export_scene() -> void:
-	settings_panel.visible = false
-	_notice("正在导出……")
+	_close_sheets()
+	_toast_now("正在导出……", 30.0)
 	await get_tree().process_frame
 	var r: Dictionary = await XExporter.export_scene(self, world)
 	_notice(r.message)

@@ -62,3 +62,69 @@ func snapshot() -> Dictionary:
 
 func restore(_s: Dictionary) -> void:
 	pass
+
+
+# ---------------------------------------------------------------- 光照与时间（界面「光照」面板）
+var tod_is_cycle := false   # true：场景自带「晨光 → 正午 → 黄昏 → 夜」循环（孢子之森），滑条直接驱动它
+var _sun0 := {}
+
+
+## t：0 日出 → 0.5 正午 → 1 日落；t < 0 恢复原始光照。
+## 通用做法：找场景里最亮的平行光，按时间设高度角（3°–68°）和方位（以原方位为正午，±75°），
+## 低角度时偏暖、变暗，环境光同步减弱；天空着色器有 sun_dir / sun_position 参数的一并更新（天空颜色随之变化）。
+func set_time_of_day(t: float) -> void:
+	var sun: DirectionalLight3D = _sun0.l if not _sun0.is_empty() else _main_light()   # 记住第一次找到的主光：调暗后别换成别的灯
+	if sun == null:
+		return
+	if _sun0.is_empty():
+		_sun0 = {"l": sun, "b": sun.global_basis, "c": sun.light_color, "e": sun.light_energy,
+			"amb": env.ambient_light_energy if env else 1.0, "sky": _sky_sun()}
+	if t < 0.0:
+		sun.global_basis = _sun0.b
+		sun.light_color = _sun0.c
+		sun.light_energy = _sun0.e
+		if env:
+			env.ambient_light_energy = _sun0.amb
+		_set_sky_sun(_sun0.sky)
+		return
+	var to0: Vector3 = (_sun0.b as Basis).z
+	var az0 := atan2(to0.x, to0.z)
+	var el := deg_to_rad(lerpf(3.0, 68.0, sin(t * PI)))
+	var az := az0 + (t - 0.5) * deg_to_rad(150.0)
+	var to_sun := Vector3(sin(az) * cos(el), sin(el), cos(az) * cos(el))
+	sun.global_basis = Basis.looking_at(-to_sun, Vector3.UP)
+	var high := smoothstep(0.03, 0.75, sin(el))
+	sun.light_color = (_sun0.c as Color).lerp(Color(1.0, 0.56, 0.3), (1.0 - high) * 0.85)
+	sun.light_energy = float(_sun0.e) * lerpf(0.45, 1.05, high)
+	if env:
+		env.ambient_light_energy = float(_sun0.amb) * lerpf(0.55, 1.0, high)
+	_set_sky_sun(to_sun)
+
+
+func _main_light() -> DirectionalLight3D:
+	var best: DirectionalLight3D = null
+	for l in find_children("*", "DirectionalLight3D", true, false):
+		if l.get_parent() and l.get_parent().has_meta("xx_placed"):
+			continue
+		if best == null or (l as DirectionalLight3D).light_energy > best.light_energy:
+			best = l
+	return best
+
+
+func _sky_sun() -> Variant:
+	if env and env.sky and env.sky.sky_material is ShaderMaterial:
+		var m: ShaderMaterial = env.sky.sky_material
+		for p in ["sun_dir", "sun_position"]:
+			var v: Variant = m.get_shader_parameter(p)
+			if v is Vector3:
+				return v
+	return null
+
+
+func _set_sky_sun(v: Variant) -> void:
+	if v == null or not (env and env.sky and env.sky.sky_material is ShaderMaterial):
+		return
+	var m: ShaderMaterial = env.sky.sky_material
+	for p in ["sun_dir", "sun_position"]:
+		if m.get_shader_parameter(p) is Vector3:
+			m.set_shader_parameter(p, v)
