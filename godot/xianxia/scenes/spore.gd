@@ -542,3 +542,7 @@ func restore(s: Dictionary) -> void:
 	tod_index = int(s.get("tod_index", 0))
 	tod_target = float(s.get("tod", 0.0))
 	_set_tod(tod_target)
+
+
+func export_skip(n: Node) -> bool:
+	return n is MeshInstance3D and (n as MeshInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY  # 看不见的林冠遮光网格

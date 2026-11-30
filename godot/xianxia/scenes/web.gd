@@ -1,0 +1,83 @@
+extends XScene
+## 网页场景（导入入口）：在安卓内置浏览器（WebView）里直接运行原作网页（tools/build_web_scene.mjs 打成的离线单文件 HTML）。
+## 效果与网页版同源，不经过移植；视角、步行、飞行、潮汐等操作都在网页自己的界面里。
+## 实现：Godot 4.5 的 AndroidRuntime + JavaClassWrapper 在界面线程里创建 WebView，盖在 Godot 画面上，顶部留出仙阶的按钮栏。
+## 非安卓平台（桌面调试、容器截图）没有 WebView，只显示提示。
+
+var html_path := ""
+var webview: Variant = null
+var note: Label
+
+
+func build() -> void:
+	env = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.05, 0.08, 0.09)
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	fp_feet = Vector3.ZERO
+	analytic_ground = true
+	var layer := CanvasLayer.new()
+	layer.layer = -1
+	note = Label.new()
+	note.set_anchors_preset(Control.PRESET_CENTER)
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.add_theme_font_size_override("font_size", 20)
+	note.add_theme_color_override("font_color", Color(1, 1, 1, 0.8))
+	note.text = "正在打开「%s」……" % title
+	layer.add_child(note)
+	add_child(layer)
+	_open.call_deferred()
+
+
+func ground_height(_x: float, _z: float) -> Variant:
+	return 0.0
+
+
+func _open() -> void:
+	if OS.get_name() != "Android" or not Engine.has_singleton("AndroidRuntime"):
+		note.text = "「%s」是网页场景，在安卓手机上用内置浏览器运行。\n桌面调试请直接用浏览器打开：%s" % [title, ProjectSettings.globalize_path(html_path)]
+		return
+	var html := FileAccess.get_file_as_string(html_path)
+	if html.is_empty():
+		note.text = "场景文件读取失败：%s" % html_path
+		return
+	var rt: Object = Engine.get_singleton("AndroidRuntime")
+	var activity: Variant = rt.getActivity()
+	# 顶部留出仙阶按钮栏（逻辑 80 px，按实际缩放换算成像素，再加刘海安全区）
+	var scale := float(DisplayServer.window_get_size().y) / get_viewport().get_visible_rect().size.y
+	var top := int(80.0 * scale) + DisplayServer.get_display_safe_area().position.y
+	activity.runOnUiThread(rt.createRunnableFromGodotCallable(func():
+		var WebView := JavaClassWrapper.wrap("android.webkit.WebView")
+		var wv: Variant = WebView.WebView(activity)
+		var st: Variant = wv.getSettings()
+		st.setJavaScriptEnabled(true)
+		st.setDomStorageEnabled(true)
+		st.setMediaPlaybackRequiresUserGesture(false)
+		var LP := JavaClassWrapper.wrap("android.widget.FrameLayout$LayoutParams")
+		var lp: Variant = LP.LayoutParams(-1, -1)
+		lp.setMargins(0, top, 0, 0)
+		activity.addContentView(wv, lp)
+		wv.loadDataWithBaseURL("https://xianxia.local/", html, "text/html", "utf-8", null)
+		webview = wv
+	))
+	note.text = ""
+
+
+func _exit_tree() -> void:
+	if webview == null or not Engine.has_singleton("AndroidRuntime"):
+		return
+	var rt: Object = Engine.get_singleton("AndroidRuntime")
+	var wv: Variant = webview
+	webview = null
+	rt.getActivity().runOnUiThread(rt.createRunnableFromGodotCallable(func():
+		var p: Variant = wv.getParent()
+		if p != null:
+			p.removeView(wv)
+		wv.destroy()
+	))
+
+
+func snapshot() -> Dictionary:
+	return {"html": html_path}

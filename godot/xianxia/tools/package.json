@@ -1,2 +1,1 @@
-{ "name": "xianxia-scene-exporters", "private": true, "type": "module",
-  "dependencies": { "three": "0.160.0" } }
+{"name":"xianxia-scene-exporters","private":true,"type":"module","dependencies":{"esbuild":"^0.24.0","three":"0.160.0"}}

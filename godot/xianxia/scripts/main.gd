@@ -5,8 +5,10 @@ extends Node3D
 ## 飞行：无重力，沿视线方向飞，右下「升 / 降」；与地面保持净空，不穿地。
 ## 全局：单指旋转，双指缩放与平移。桌面：WASD 移动，Q / E 下降 / 上升，鼠标拖动环顾。
 
-const SCENES := ["res://scenes/xianxia.gd", "res://scenes/desert.gd", "res://scenes/shattered.gd",
-	"res://scenes/spore.gd", "res://scenes/ferro.gd", "res://scenes/tide.gd"]
+## 场景列表：原生场景是脚本路径；网页场景（导入入口）是 {"web": 单文件 HTML, "title": 名字}，在安卓内置浏览器里原样运行
+var SCENES := ["res://scenes/xianxia.gd", "res://scenes/desert.gd", "res://scenes/shattered.gd",
+	"res://scenes/spore.gd", "res://scenes/ferro.gd", {"web": "res://data/web/tide.html", "title": "潮痕之境"}]
+const IMPORTED := "user://imported"
 const MODES := ["fp", "fly", "god"]
 const MODE_NAMES := {"fp": "漫游", "fly": "飞行", "god": "全局"}
 const RADIUS := 0.35     # 胶囊半径
@@ -67,12 +69,30 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--quality="):
 			quality = a.substr(10)
+	_load_imported()
+	var snap: Variant = null
+	if FileAccess.file_exists("res://snapshot.json"):   # 场景包模式：只有导出的那个场景，并恢复导出那一刻的状态
+		snap = JSON.parse_string(FileAccess.get_file_as_string("res://snapshot.json"))
+		SCENES = [snap.scene]
+		quality = str(snap.get("quality", quality))
 	_setup_ui()
 	var start := 0
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--scene="):
 			start = clampi(int(a.substr(8)), 0, SCENES.size() - 1)
 	_load_scene(start)
+	if snap != null:
+		world.restore(snap.get("state", {}))
+		var f: Array = snap.feet
+		feet = Vector3(f[0], f[1], f[2])
+		yaw = snap.camera[3]
+		pitch = snap.camera[4]
+		var g: Array = snap.god
+		g_target = Vector3(g[0], g[1], g[2])
+		g_yaw = g[3]
+		g_pitch = g[4]
+		g_dist = g[5]
+		_set_mode(str(snap.mode))
 	_parse_args()
 
 
@@ -81,7 +101,13 @@ func _load_scene(i: int) -> void:
 	if world:
 		remove_child(world)
 		world.queue_free()
-	world = load(SCENES[i]).new()
+	var entry: Variant = SCENES[i]
+	if entry is Dictionary:
+		world = load("res://scenes/web.gd").new()
+		world.html_path = entry.web
+		world.title = entry.title
+	else:
+		world = load(entry).new()
 	if action_box:
 		for c in action_box.get_children():
 			c.queue_free()
@@ -92,6 +118,8 @@ func _load_scene(i: int) -> void:
 	cam.far = world.cam_far
 	cam.near = world.cam_near
 	scene_button.text = world.title
+	var is_web := entry is Dictionary
+	mode_button.visible = not is_web   # 网页场景的视角、步行、飞行都在网页自己的界面里
 	for a in world.actions:
 		var b := _pill(a[0])
 		b.custom_minimum_size = Vector2(0, 40)
@@ -248,6 +276,19 @@ func _setup_settings(layer: CanvasLayer) -> void:
 		b.pressed.connect(func(): _set_quality(spec[0]))
 		box.add_child(b)
 		quality_buttons[spec[0]] = b
+	var t2 := Label.new()
+	t2.text = "场景"
+	t2.add_theme_color_override("font_color", Color("#1C2B2E"))
+	t2.add_theme_font_size_override("font_size", 18)
+	box.add_child(t2)
+	for spec2 in [["导入网页场景（.html）", _import_scene], ["导出当前场景（场景包 + GLB）", _export_scene]]:
+		var b2 := Button.new()
+		b2.text = spec2[0]
+		b2.focus_mode = Control.FOCUS_NONE
+		b2.custom_minimum_size = Vector2(320, 44)
+		b2.add_theme_font_size_override("font_size", 15)
+		b2.pressed.connect(spec2[1])
+		box.add_child(b2)
 	layer.add_child(settings_panel)
 	_style_quality_buttons()
 
@@ -635,3 +676,78 @@ func _parse_args() -> void:
 			_set_mode("god")
 		elif a == "--fly":
 			_set_mode("fly")
+
+
+# ---------------------------------------------------------------- 导入入口：网页场景
+## 导入过的网页场景存在 user://imported/，下次启动自动出现在场景列表里
+func _load_imported() -> void:
+	var d := DirAccess.open(IMPORTED)
+	if d == null:
+		return
+	for f in d.get_files():
+		if f.ends_with(".html") or f.ends_with(".htm"):
+			SCENES.append({"web": IMPORTED + "/" + f, "title": f.get_basename()})
+
+
+func _import_scene() -> void:
+	settings_panel.visible = false
+	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
+		DisplayServer.file_dialog_show("导入网页场景", "", "", false, DisplayServer.FILE_DIALOG_MODE_OPEN_FILE,
+			PackedStringArray(["*.html, *.htm ; 网页场景"]), _on_import_picked)
+		return
+	# 退路：系统没有文件选择器时，读取「下载/仙阶场景」文件夹里的 .html
+	var dir := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS).path_join("仙阶场景")
+	var d := DirAccess.open(dir)
+	var paths := PackedStringArray()
+	if d:
+		for f in d.get_files():
+			if f.ends_with(".html") or f.ends_with(".htm"):
+				paths.append(dir.path_join(f))
+	if paths.is_empty():
+		_notice("把网页场景（.html）放进「下载/仙阶场景」文件夹，再点一次导入")
+		return
+	for p in paths:
+		_on_import_picked(true, PackedStringArray([p]), 0)
+
+
+func _on_import_picked(ok: bool, paths: PackedStringArray, _filter: int) -> void:
+	if not ok or paths.is_empty():
+		return
+	var src := paths[0]
+	var bytes := FileAccess.get_file_as_bytes(src)
+	if bytes.is_empty():
+		_notice("读取失败：%s" % src)
+		return
+	DirAccess.make_dir_recursive_absolute(IMPORTED)
+	var name := src.get_file().get_basename().uri_decode()
+	if name.is_empty() or name.contains("/") or name.contains(":"):
+		name = "导入场景_%d" % Time.get_unix_time_from_system()
+	var dst := IMPORTED + "/" + name + ".html"
+	var f := FileAccess.open(dst, FileAccess.WRITE)
+	f.store_buffer(bytes)
+	f.close()
+	var found := -1
+	for i in SCENES.size():
+		if SCENES[i] is Dictionary and SCENES[i].web == dst:
+			found = i
+	if found < 0:
+		SCENES.append({"web": dst, "title": name})
+		found = SCENES.size() - 1
+	_notice("已导入「%s」" % name)
+	_load_scene(found)
+
+
+func _notice(text: String) -> void:
+	hint.text = text
+	hint.modulate.a = 1.0
+	var tw := create_tween()
+	tw.tween_interval(3.5)
+	tw.tween_property(hint, "modulate:a", 0.0, 1.0)
+
+
+func _export_scene() -> void:
+	settings_panel.visible = false
+	_notice("正在导出……")
+	await get_tree().process_frame
+	var r: Dictionary = await XExporter.export_scene(self, world)
+	_notice(r.message)

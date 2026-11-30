@@ -654,3 +654,53 @@ func restore(s: Dictionary) -> void:
 	finger.z = f[1]
 	finger.m = f[2]
 	finger.target = f[3]
+
+
+# ---------------------------------------------------------------- 导出（烘焙 GLB）
+## 液面在 GPU 上由高度图变形：导出时在 CPU 上按同一套公式重建此刻的快照（隆起 + 缓波 + 全部尖峰核函数取最大值），0.4 m 网格覆盖 120×120 m
+func export_meshes() -> Array:
+	var H: float = cfg.world.half
+	var step := 0.4
+	var n := int(2 * H / step) + 1
+	var hs := PackedFloat32Array()
+	hs.resize(n * n)
+	for i in int(data.spikes.n):
+		var sx := spikes[i * 4]
+		var sz := spikes[i * 4 + 1]
+		var R := spikes[i * 4 + 2]
+		var vH := minf(spike_height(sx, sz) * spikes[i * 4 + 3], R * 3.4)
+		if vH < 0.015:
+			continue
+		for j in range(maxi(0, int((sz - R + H) / step)), mini(n - 1, int(ceil((sz + R + H) / step))) + 1):
+			for k in range(maxi(0, int((sx - R + H) / step)), mini(n - 1, int(ceil((sx + R + H) / step))) + 1):
+				var d := Vector2(-H + k * step - sx, -H + j * step - sz).length() / R
+				if d < 1.0:
+					var v := vH * pow(1.0 - d, 1.75) * (1.0 - 0.18 * exp(-d * d * 60.0))
+					if v > hs[j * n + k]:
+						hs[j * n + k] = v
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for j in n:
+		for k in n:
+			var x := -H + k * step
+			var z := -H + j * step
+			var w := 0.06 * sin(x * 0.21 + t * 0.6) * sin(z * 0.17 - t * 0.45) + 0.03 * sin(x * 0.31 - z * 0.27 + t * 0.9)
+			st.add_vertex(Vector3(x, mound(x, z) + w + hs[j * n + k], z))
+	for j in n - 1:
+		for k in n - 1:
+			var a := j * n + k
+			st.add_index(a); st.add_index(a + 1); st.add_index(a + n)
+			st.add_index(a + 1); st.add_index(a + n + 1); st.add_index(a + n)
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.03, 0.03, 0.035)
+	m.roughness = 0.1
+	mi.mesh.surface_set_material(0, m)
+	mi.name = "LiquidSurface"
+	return [mi]
+
+
+func export_skip(n: Node) -> bool:
+	return n == liquid_near or n == liquid_far or blobs.any(func(b): return b.mi == n)
