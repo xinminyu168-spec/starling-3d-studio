@@ -517,6 +517,12 @@ func _try_step(from: Vector3, to: Vector3) -> Variant:
 	var bs: float = world.body_scale
 	if hf - from.y > MAX_RISE * bs or from.y - hf > MAX_DROP * bs:
 		return null
+	# 往前多看 0.35 m：短距离内升高超过一级台阶的高度，说明前面是墙、尖峰或陡坡，不能硬爬
+	var dir := Vector3(to.x - from.x, 0, to.z - from.z)
+	if dir.length() > 1e-6:
+		var ahead: Variant = _ground_at(Vector3(to.x, hf, to.z) + dir.normalized() * 0.35 * bs, MAX_DROP * bs)
+		if ahead != null and float(ahead) - from.y > MAX_RISE * bs:
+			return null
 	return Vector3(to.x, hf, to.z)
 
 
