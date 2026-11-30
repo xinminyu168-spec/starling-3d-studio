@@ -1,9 +1,18 @@
 extends Node3D
-## 仙阶 App 外壳：三个场景（仙阶 / 风蚀之境 / 碎域）× 两种视角。
-## 界面只有两个按钮：左上角切换场景，右上角切换视角（漫游 = 第一人称，全局 = 上帝视角）。
-## 漫游：左半屏拖动行走，右半屏拖动环顾；全局：单指旋转，双指缩放与平移。桌面可用 WASD + 鼠标。
+## 仙阶 App 外壳：六个场景 × 三种视角（漫游 / 飞行 / 全局）。
+## 左上角切换场景（下方是该场景的专属按钮），右上角切换视角、设置（画质、导出）。
+## 漫游：左半屏拖动行走，右半屏拖动环顾；走到浮岛、道路的缺口边会被挡住，不会掉下去。
+## 飞行：无重力，沿视线方向飞，右下「升 / 降」；与地面保持净空，不穿地。
+## 全局：单指旋转，双指缩放与平移。桌面：WASD 移动，Q / E 下降 / 上升，鼠标拖动环顾。
 
-const SCENES := ["res://scenes/xianxia.gd", "res://scenes/desert.gd", "res://scenes/shattered.gd"]
+const SCENES := ["res://scenes/xianxia.gd", "res://scenes/desert.gd", "res://scenes/shattered.gd",
+	"res://scenes/spore.gd", "res://scenes/ferro.gd", "res://scenes/tide.gd"]
+const MODES := ["fp", "fly", "god"]
+const MODE_NAMES := {"fp": "漫游", "fly": "飞行", "god": "全局"}
+const RADIUS := 0.35     # 胶囊半径
+const MAX_RISE := 0.6    # 一步能迈上的高度
+const MAX_DROP := 1.2    # 一步能走下的落差；更深就是悬崖，挡住
+const FLY_CLEAR := 0.6   # 飞行时与地面、障碍保持的净空
 
 var world: XScene
 var scene_index := 0
@@ -23,6 +32,12 @@ var veil: ColorRect
 
 var feet := Vector3.ZERO
 var vel_y := 0.0
+var safe_feet := Vector3.ZERO   # 最近一个四周都有地面的落脚点
+var blocked_frames := 0         # 测试用：被悬崖边挡住的帧数
+var fly_vel := Vector3.ZERO
+var fly_up := 0.0               # 飞行升降：1 升、-1 降
+var fly_panel: HBoxContainer
+var action_box: VBoxContainer
 var yaw := 0.0
 var pitch := 0.0
 var g_target := Vector3.ZERO
@@ -67,12 +82,21 @@ func _load_scene(i: int) -> void:
 		remove_child(world)
 		world.queue_free()
 	world = load(SCENES[i]).new()
+	if action_box:
+		for c in action_box.get_children():
+			c.queue_free()
 	add_child(world)
 	world.build()
 	_apply_quality()
 	cam.fov = world.cam_fov
 	cam.far = world.cam_far
 	scene_button.text = world.title
+	for a in world.actions:
+		var b := _pill(a[0])
+		b.custom_minimum_size = Vector2(0, 40)
+		b.add_theme_font_size_override("font_size", 15)
+		b.pressed.connect(a[1].bind(b))
+		action_box.add_child(b)
 	_respawn()
 	g_target = world.god_target
 	g_yaw = world.god_yaw
@@ -85,8 +109,15 @@ func _load_scene(i: int) -> void:
 func _respawn() -> void:
 	feet = world.fp_feet
 	vel_y = 0.0
+	fly_vel = Vector3.ZERO
 	yaw = world.fp_yaw
 	pitch = world.fp_pitch
+	if is_inside_tree() and get_world_3d():
+		space = get_world_3d().direct_space_state
+		var g: Variant = _ground_at(feet, 60.0)
+		if g != null:
+			feet.y = g  # 出生点直接落在地面上
+	safe_feet = feet
 
 
 # ---------------------------------------------------------------- 界面
@@ -139,6 +170,30 @@ func _setup_ui() -> void:
 	settings_button.pressed.connect(func(): settings_panel.visible = not settings_panel.visible)
 	layer.add_child(settings_button)
 	_setup_settings(layer)
+	action_box = VBoxContainer.new()
+	action_box.offset_left = 20
+	action_box.offset_top = 76
+	action_box.add_theme_constant_override("separation", 8)
+	layer.add_child(action_box)
+	fly_panel = HBoxContainer.new()
+	fly_panel.anchor_left = 1.0
+	fly_panel.anchor_right = 1.0
+	fly_panel.anchor_top = 1.0
+	fly_panel.anchor_bottom = 1.0
+	fly_panel.offset_left = -236
+	fly_panel.offset_right = -20
+	fly_panel.offset_top = -150
+	fly_panel.offset_bottom = -82
+	fly_panel.add_theme_constant_override("separation", 16)
+	for spec in [["降", -1.0], ["升", 1.0]]:
+		var b := _pill(spec[0])
+		b.custom_minimum_size = Vector2(100, 64)
+		b.add_theme_font_size_override("font_size", 22)
+		b.button_down.connect(func(): fly_up = spec[1])
+		b.button_up.connect(func(): fly_up = 0.0)
+		fly_panel.add_child(b)
+	fly_panel.visible = false
+	layer.add_child(fly_panel)
 	hint = Label.new()
 	hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	hint.offset_top = -64
@@ -238,7 +293,18 @@ func _apply_quality() -> void:
 
 
 func _toggle_mode() -> void:
-	mode = "god" if mode == "fp" else "fp"
+	_set_mode(MODES[(MODES.find(mode) + 1) % MODES.size()])
+
+
+func _set_mode(m: String) -> void:
+	var prev := mode
+	mode = m
+	fly_up = 0.0
+	fly_vel = Vector3.ZERO
+	if m == "fp" and prev == "fly":
+		vel_y = 0.0  # 从飞行落回地面：下面有地就落下去，没有就回到最近的安全点（见 _walk）
+	elif m == "fly" and prev == "god":
+		pass
 	_apply_mode()
 
 
@@ -251,12 +317,13 @@ func _switch_scene() -> void:
 
 
 func _apply_mode() -> void:
-	mode_button.text = "全局" if mode == "fp" else "漫游"
+	mode_button.text = MODE_NAMES[mode] + " ›"
+	fly_panel.visible = mode == "fly"
 	joy_index = -1
 	look_index = -1
 	move_vec = Vector2.ZERO
 	touches.clear()
-	hint.text = "左侧拖动行走 · 右侧拖动环顾" if mode == "fp" else "单指旋转 · 双指缩放与平移"
+	hint.text = {"fp": "左侧拖动行走 · 右侧拖动环顾", "fly": "左侧拖动飞行 · 右侧环顾 · 右下升降", "god": "单指旋转 · 双指缩放与平移"}[mode]
 	hint.modulate.a = 1.0
 	var tw := create_tween()
 	tw.tween_interval(3.0)
@@ -265,7 +332,7 @@ func _apply_mode() -> void:
 
 
 func _draw_joystick() -> void:
-	if mode != "fp" or joy_index == -1:
+	if mode == "god" or joy_index == -1:
 		return
 	joy.draw_circle(joy_center, 64.0, Color(1, 1, 1, 0.14))
 	joy.draw_arc(joy_center, 64.0, 0, TAU, 48, Color(1, 1, 1, 0.45), 2.0, true)
@@ -300,7 +367,7 @@ func _unhandled_input(e: InputEvent) -> void:
 func _on_touch(e: InputEventScreenTouch) -> void:
 	if e.pressed:
 		touches[e.index] = e.position
-		if mode == "fp":
+		if mode != "god":
 			if e.position.x < get_viewport().get_visible_rect().size.x * 0.45 and joy_index == -1:
 				joy_index = e.index
 				joy_center = e.position
@@ -320,7 +387,7 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 func _on_drag(e: InputEventScreenDrag) -> void:
 	var prev: Vector2 = touches.get(e.index, e.position - e.relative)
 	touches[e.index] = e.position
-	if mode == "fp":
+	if mode != "god":
 		if e.index == joy_index:
 			var d := e.position - joy_center
 			if d.length() > 64.0:
@@ -344,7 +411,7 @@ func _on_drag(e: InputEventScreenDrag) -> void:
 
 
 func _rotate_view(rel: Vector2) -> void:
-	if mode == "fp":
+	if mode != "god":
 		yaw -= rel.x * 0.0045
 		pitch = clamp(pitch - rel.y * 0.0045, deg_to_rad(-80), deg_to_rad(80))
 	else:
@@ -359,7 +426,7 @@ func _pan(rel: Vector2) -> void:
 
 # ---------------------------------------------------------------- 每帧
 func _process(dt: float) -> void:
-	if mode == "fp":
+	if mode != "god":
 		cam.global_transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch), feet + Vector3(0, world.eye, 0))
 	else:
 		var b := Basis(Vector3.UP, g_yaw) * Basis(Vector3.RIGHT, g_pitch)
@@ -377,7 +444,7 @@ func _process(dt: float) -> void:
 
 
 func _physics_process(dt: float) -> void:
-	if mode != "fp":
+	if mode == "god":
 		return
 	if space == null:
 		space = get_world_3d().direct_space_state
@@ -386,32 +453,157 @@ func _physics_process(dt: float) -> void:
 		float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
 	if kb != Vector2.ZERO:
 		mv = kb.normalized()
-	var step := (Basis(Vector3.UP, yaw) * Vector3(mv.x, 0, mv.y)) * world.walk_speed * dt
-	var next := feet + step
-	for o in world.obstacles:
-		var c: Vector2 = o[0]
-		var d := Vector2(next.x, next.z) - c
-		if d.length() < float(o[1]) and next.y < float(o[2]):
-			var push: Vector2 = c + d.normalized() * float(o[1])
-			next.x = push.x
-			next.z = push.y
-	var hit: Variant = _ground(next)
-	if hit != null and hit - feet.y > 0.6:
-		next = feet
-		hit = _ground(next)
-	feet = next
-	if hit != null and hit >= feet.y - 0.7:
-		feet.y = move_toward(feet.y, hit, 6.0 * dt) if hit > feet.y else hit
-		vel_y = 0.0
+	if mode == "fly":
+		var up := fly_up
+		if Input.is_key_pressed(KEY_E):
+			up = 1.0
+		elif Input.is_key_pressed(KEY_Q):
+			up = -1.0
+		_fly(dt, mv, up)
 	else:
+		_walk(dt, mv)
+
+
+## 漫游：每一步先确认落脚点和胶囊四周都有地面；悬崖边、缺口边直接挡住，并沿 x / z 分量尝试贴边滑过。
+func _walk(dt: float, mv: Vector2) -> void:
+	var grounded := false
+	var here: Variant = _support(feet)   # 窄缝上方也算踩在地上
+	if here != null and float(here) >= feet.y - 0.7:
+		grounded = true
+	if grounded and mv != Vector2.ZERO:
+		var step := (Basis(Vector3.UP, yaw) * Vector3(mv.x, 0, mv.y)) * world.walk_speed * dt
+		var moved := false
+		for s in [step, Vector3(step.x, 0, 0), Vector3(0, 0, step.z)]:
+			if s.length() < 1e-5:
+				continue
+			var nxt: Variant = _try_step(feet, feet + s)
+			if nxt != null:
+				feet = nxt
+				moved = true
+				break
+		if not moved:
+			blocked_frames += 1
+	here = _support(feet)
+	if here != null and float(here) >= feet.y - 0.7:
+		feet.y = move_toward(feet.y, float(here), 6.0 * dt) if float(here) > feet.y else float(here)
+		vel_y = 0.0
+		safe_feet = feet
+	else:
+		# 脚下暂时没地（例如从飞行切回漫游）：下方有地就自由落下，没有地就回到最近的安全落脚点
+		if _ground_at(feet, 500.0) == null:
+			feet = safe_feet
+			vel_y = 0.0
+			return
 		vel_y -= 9.8 * dt
 		feet.y += vel_y * dt
 	if feet.y < world.respawn_y:
-		_respawn()
+		feet = safe_feet
+		vel_y = 0.0
 
 
-func _ground(p: Vector3) -> Variant:
-	var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.2, 0), p - Vector3(0, 8, 0))
+func _try_step(from: Vector3, to: Vector3) -> Variant:
+	for o in world.obstacles:
+		var c: Vector2 = o[0]
+		var d := Vector2(to.x, to.z) - c
+		if d.length() < float(o[1]) and to.y < float(o[2]):
+			return null
+	if not world.walkable(to.x, to.z):
+		return null
+	var h: Variant = _support(Vector3(to.x, from.y, to.z))
+	if h == null:
+		return null
+	var hf := float(h)
+	if hf - from.y > MAX_RISE or from.y - hf > MAX_DROP:
+		return null
+	return Vector3(to.x, hf, to.z)
+
+
+## 胶囊支撑：判定像人走路。
+## · 圆周 8 个方向，从 0.35 m（胶囊半径）往外看到 0.9 m：只要这一段内有地，就不算悬空 —— 石板缝、碎片缝（≤ 约 0.6 m）跨得过去；
+## · 连续一整侧（≥4 个相邻方向）都悬空，说明是悬崖或大缺口的边缘，挡住；
+## · 中心正好在缝上方时，要求某一条直线的两头都有地（缝的两岸），高度取两岸的平均。
+## 返回脚下高度或 null（站不住）。
+const RING_REACH := [0.35, 0.6, 0.9]
+
+func _support(p: Vector3) -> Variant:
+	var c: Variant = _ground_at(p, MAX_DROP)
+	var ref := float(c) if c != null else p.y
+	var hit := []
+	for k in 8:
+		var a := k * TAU / 8.0
+		var d := Vector3(cos(a), 0, sin(a))
+		var g: Variant = null
+		for r in RING_REACH:
+			var gg: Variant = _ground_at(Vector3(p.x, ref, p.z) + d * r, MAX_DROP)
+			if gg != null and absf(float(gg) - ref) <= MAX_DROP:
+				g = gg
+				break
+		hit.append(g)
+	var longest := 0
+	for k in 8:
+		if hit[k] == null and hit[(k + 7) % 8] != null:
+			var n := 0
+			while n < 8 and hit[(k + n) % 8] == null:
+				n += 1
+			longest = maxi(longest, n)
+	if hit.count(null) == 8:
+		longest = 8
+	if longest >= 4:
+		return null
+	if c != null:
+		return c
+	for k in 4:  # 中心在缝上：找一条两岸都有地的直线
+		var a1: Variant = hit[k]
+		var a2: Variant = hit[k + 4]
+		if a1 != null and a2 != null and absf(float(a1) - float(a2)) <= MAX_RISE:
+			return (float(a1) + float(a2)) * 0.5
+	return null
+
+
+## 飞行：沿视线方向（含俯仰）移动 + 升降；速度随离地高度加快；沿运动方向射线检测，保持净空不穿地、不穿岩柱。
+func _fly(dt: float, mv: Vector2, up: float) -> void:
+	var b := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+	var dir := b * Vector3(mv.x, 0, mv.y) + Vector3.UP * up
+	var g: Variant = _ground_at(feet, 400.0)
+	var alt := feet.y - float(g) if g != null else 30.0
+	var speed := clampf(3.0 + alt * 0.35, 3.0, 20.0)
+	var want := dir.limit_length(1.0) * speed
+	fly_vel = fly_vel.lerp(want, 1.0 - exp(-dt * 5.0))
+	var delta := fly_vel * dt
+	if delta.length() < 1e-6:
+		return
+	var eye := Vector3(0, world.eye, 0)
+	var q := PhysicsRayQueryParameters3D.create(feet + eye, feet + eye + delta + delta.normalized() * FLY_CLEAR)
+	var hit := space.intersect_ray(q)
+	if hit:
+		var n: Vector3 = hit.normal
+		delta -= n * delta.dot(n)  # 撞到面：沿面滑动
+	var nxt := feet + delta
+	for o in world.obstacles:
+		var c: Vector2 = o[0]
+		var d := Vector2(nxt.x, nxt.z) - c
+		var rr := float(o[1]) + FLY_CLEAR
+		if d.length() < rr and nxt.y < float(o[2]):
+			var push: Vector2 = c + d.normalized() * rr
+			nxt.x = push.x
+			nxt.z = push.y
+	var gn: Variant = _ground_at(nxt, 400.0)
+	if gn != null and nxt.y < float(gn):
+		nxt.y = float(gn)  # 眼睛始终在地面以上 eye 米
+	nxt.y = minf(nxt.y, world.fly_ceiling)
+	feet = nxt
+
+
+## 地面高度：场景提供解析高度时用解析值（液面、潮痕高度场），否则向下打射线。depth = 往下找多深
+func _ground_at(p: Vector3, depth: float) -> Variant:
+	if world.analytic_ground:
+		var h: Variant = world.ground_height(p.x, p.z)
+		if h == null or float(h) < p.y - depth or float(h) > p.y + 1.2:
+			return null
+		return h
+	if space == null:
+		return null
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.2, 0), p - Vector3(0, depth, 0))
 	var r := space.intersect_ray(q)
 	return r.position.y if r else null
 
@@ -429,5 +621,6 @@ func _parse_args() -> void:
 		elif a == "--settings":
 			settings_panel.visible = true
 		elif a == "--god":
-			mode = "god"
-			_apply_mode()
+			_set_mode("god")
+		elif a == "--fly":
+			_set_mode("fly")

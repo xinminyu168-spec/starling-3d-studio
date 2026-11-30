@@ -3,7 +3,7 @@ name: xianxia-godot-apk
 on:
   workflow_dispatch:
   push:
-    branches: [claude/new-session-9n8bct]
+    branches: [claude/new-session-9n8bct, xianxia-v2]
     paths: ['godot/xianxia/**', '.github/workflows/xianxia-godot-apk.yml']
 permissions:
   contents: read

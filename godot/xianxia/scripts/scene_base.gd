@@ -17,6 +17,9 @@ var god_dist := 150.0
 var god_max_dist := 900.0
 var cam_fov := 50.0
 var cam_far := 4000.0
+var fly_ceiling := 400.0
+var actions := []  # [[按钮文字, Callable(按钮)]]：场景专属操作，显示在左上角场景按钮下方
+var analytic_ground := false  # true：外壳用 ground_height() 代替物理射线（液面、高度场）
 var env: Environment
 var use_ssr := false
 var use_ssil := false  # 只有原作本身有间接光的场景才开（仙阶对应 EEVEE 的全局光照）
@@ -35,4 +38,23 @@ func apply_quality(hi: bool) -> void:
 
 
 func tick(_dt: float, _cam: Camera3D) -> void:
+	pass
+
+
+## 解析地面高度（analytic_ground 为 true 时使用）。返回 null 表示这里没有地面。
+func ground_height(_x: float, _z: float) -> Variant:
+	return null
+
+
+## 漫游时这一点能不能站（例如潮痕之境的池区不可进）
+func walkable(_x: float, _z: float) -> bool:
+	return true
+
+
+## 导出：场景状态快照（写进场景包 snapshot.json），各场景覆盖
+func snapshot() -> Dictionary:
+	return {}
+
+
+func restore(_s: Dictionary) -> void:
 	pass
