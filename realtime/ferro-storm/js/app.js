@@ -10,6 +10,7 @@ import { Motes } from "./particles.js";
 import { Post } from "./post.js";
 import { Env } from "./env.js";
 import { TIERS, ORDER, initialTier, Watchdog } from "./quality.js";
+import { buildExportScene, prototypeLibrary, exportGLB, download, toBase64 } from "./export.js";
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -221,7 +222,54 @@ async function boot() {
     requestAnimationFrame(frame);
   }
 
+  // ---------- 导出 GLB ----------
+  // 液面在 GPU 上由高度图变形：导出时用 CPU 按同一套公式重建当前时刻的快照（隆起 + 缓波 + 全部尖峰核函数取最大值），0.3 m 网格覆盖 120×120 m
+  function liquidSnapshot(step = 0.3) {
+    const H = cfg.world.half, n = Math.round((2 * H) / step) + 1, t = shared.uTime.value, hs = new Float32Array(n * n);
+    for (const p of spikes) {
+      const vH = Math.min(field.spikeHeight(p.x, p.z) * p.k, p.R * 3.4); if (vH < 0.015) continue;
+      const i0 = Math.max(0, Math.floor((p.x - p.R + H) / step)), i1 = Math.min(n - 1, Math.ceil((p.x + p.R + H) / step));
+      const j0 = Math.max(0, Math.floor((p.z - p.R + H) / step)), j1 = Math.min(n - 1, Math.ceil((p.z + p.R + H) / step));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(-H + i * step - p.x, -H + j * step - p.z) / p.R; if (d >= 1) continue;
+        const k = Math.pow(1 - d, 1.75) * (1 - 0.18 * Math.exp(-d * d * 60)), idx = j * n + i; if (vH * k > hs[idx]) hs[idx] = vH * k;
+      }
+    }
+    const g = new THREE.PlaneGeometry(2 * H, 2 * H, n - 1, n - 1); g.rotateX(-Math.PI / 2);
+    const pos = g.attributes.position;
+    for (let v = 0; v < pos.count; v++) {
+      const x = pos.getX(v), z = pos.getZ(v), i = Math.round((x + H) / step), j = Math.round((z + H) / step);
+      const waves = 0.06 * Math.sin(x * 0.21 + t * 0.6) * Math.sin(z * 0.17 - t * 0.45) + 0.03 * Math.sin(x * 0.31 - z * 0.27 + t * 0.9);
+      pos.setY(v, field.mound(x, z) + waves + hs[j * n + i]);
+    }
+    g.deleteAttribute("uv"); g.computeVertexNormals(); return g;
+  }
+  const EXPORT_MATS = { LiquidNear: { color: "#08090b", rough: 0.1 }, Silver: { color: "#dfe1e6", rough: 0.12, metal: 1 }, Bead: { color: "#dfe1e6", rough: 0.18, metal: 1 },
+    BlackDrop: { color: "#08090b", rough: 0.08 }, Flake: { color: "#4d4f54", rough: 0.35, metal: 0.92 } };
+  async function exportFile(kind) {
+    let root;
+    if (kind === "protos") root = prototypeLibrary([
+      { name: "Droplet", geometry: drops.silver.geometry, material: "Silver", spec: EXPORT_MATS.Silver, scale: 0.5 },
+      { name: "ChainBead", geometry: chains.mesh.geometry, material: "Bead", spec: EXPORT_MATS.Bead, scale: 0.5 },
+      ...flakeMeshes.map((m, i) => ({ name: `Flake_${i}`, geometry: m.geometry, material: "Flake", spec: EXPORT_MATS.Flake, scale: 3 })),
+    ], "FerroStorm_Prototypes");
+    else {
+      const snap = liquidSnapshot();
+      root = buildExportScene(scene, { materials: EXPORT_MATS, flatten: kind === "flat", name: "FerroStorm", geometryFor: new Map([[liquid.near, () => snap]]),
+        include: o => o !== liquid.far && o !== env.backdrop });
+      root.children.filter(c => c.name === "" || c.name === "LiquidNear").forEach(c => { c.name = "LiquidSurface"; c.position.set(0, 0, 0); });
+    }
+    const buffer = await exportGLB(root);
+    return { buffer, file: `ferro-storm_${kind}.glb`, stats: root.userData.stats };
+  }
+  $("#seg-export")?.addEventListener("click", async e => {
+    const k = e.target.closest("button")?.dataset.k; if (!k) return;
+    toast("正在生成 GLB…");
+    try { const r = await exportFile(k); download(r.buffer, r.file); toast(`已导出 ${r.file}（${(r.buffer.byteLength / 1048576).toFixed(1)} MB）`); } catch (err) { console.error(err); toast("导出失败：" + err.message); }
+  });
+
   window.__ferro = {
+    async exportB64(kind = "instanced") { const r = await exportFile(kind); return { b64: toBase64(r.buffer), file: r.file, bytes: r.buffer.byteLength, stats: r.stats }; },
     THREE, renderer, scene, camera, controls, shared, cfg, field, spikes, maps, liquid, env, blobs, drops, chains, lines, motes, get post() { return post; },
     magnetAt(x, z, on = true) { fing.x = x; fing.z = z; fing.target = on ? fing.base * field.gain : 0; },
     toggle(name, on) {
