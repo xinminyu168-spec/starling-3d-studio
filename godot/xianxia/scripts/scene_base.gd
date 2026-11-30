@@ -18,6 +18,9 @@ var god_max_dist := 900.0
 var cam_fov := 50.0
 var cam_far := 4000.0
 var fly_ceiling := 400.0
+var body_scale := 1.0          # 漫游身体尺度：微观场景（孢子之森）里人只有几厘米高，半径、台阶、落差都按它缩放
+var cam_near := 0.1
+var fly_speed := Vector2(3.0, 20.0)  # 飞行速度范围（随离地高度变化）
 var actions := []  # [[按钮文字, Callable(按钮)]]：场景专属操作，显示在左上角场景按钮下方
 var analytic_ground := false  # true：外壳用 ground_height() 代替物理射线（液面、高度场）
 var env: Environment

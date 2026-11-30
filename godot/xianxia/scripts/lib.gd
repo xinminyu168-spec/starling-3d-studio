@@ -87,3 +87,59 @@ static func trimesh_body(parent: Node3D, items: Array) -> StaticBody3D:
 static func lin(hex: String) -> Color:
 	## three.js 的 0xRRGGBB 是 sRGB；Godot 的 Color 也按 sRGB 解释，直接用即可
 	return Color(hex)
+
+
+## 通用网格（新三个场景）：任意 CUSTOM0–3 通道 + 可选 UV，数据格式见 tools/writer.mjs 的 addG
+static func build_mesh_g(m: Dictionary, blob: PackedByteArray, materials: Dictionary, fallback: Material) -> ArrayMesh:
+	var am := ArrayMesh.new()
+	const FMT := [0, Mesh.ARRAY_CUSTOM_R_FLOAT, Mesh.ARRAY_CUSTOM_RG_FLOAT, Mesh.ARRAY_CUSTOM_RGB_FLOAT, Mesh.ARRAY_CUSTOM_RGBA_FLOAT]
+	const SLOT := [Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_CUSTOM1, Mesh.ARRAY_CUSTOM2, Mesh.ARRAY_CUSTOM3]
+	const SHIFT := [Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT, Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT, Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT, Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT]
+	for s in m.surfaces:
+		var n := int(s.count)
+		var ni := int(s.icount)
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = blob.slice(int(s.pos), int(s.pos) + n * 12).to_vector3_array()
+		arr[Mesh.ARRAY_NORMAL] = blob.slice(int(s.nrm), int(s.nrm) + n * 12).to_vector3_array()
+		var flags := 0
+		for c in s.get("customs", []):
+			var slot := int(c[0])
+			var comps := int(c[1])
+			arr[SLOT[slot]] = blob.slice(int(c[2]), int(c[2]) + n * comps * 4).to_float32_array()
+			flags |= FMT[comps] << SHIFT[slot]
+		if s.has("uv"):
+			var uvf := blob.slice(int(s.uv), int(s.uv) + n * 8).to_float32_array()
+			var uvs := PackedVector2Array()
+			uvs.resize(n)
+			for i in n:
+				uvs[i] = Vector2(uvf[i * 2], uvf[i * 2 + 1])
+			arr[Mesh.ARRAY_TEX_UV] = uvs
+		arr[Mesh.ARRAY_INDEX] = blob.slice(int(s.idx), int(s.idx) + ni * 4).to_int32_array()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
+		am.surface_set_material(am.get_surface_count() - 1, materials.get(s.material, fallback))
+	return am
+
+
+## 实例缓冲（tools/writer.mjs 的 instances）：直接写入 MultiMesh.buffer（含颜色与自定义数据）
+static func multimesh_buf(mesh: Mesh, info: Dictionary, blob: PackedByteArray, parent: Node3D) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = mesh
+	mm.instance_count = int(info.count)
+	if mm.instance_count > 0:
+		mm.buffer = f32(blob, info)
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	parent.add_child(mmi)
+	return mmi
+
+
+static func image_u8(blob: PackedByteArray, info: Dictionary, w: int, h: int, fmt: Image.Format, mip := true) -> ImageTexture:
+	var bpp: int = {Image.FORMAT_L8: 1, Image.FORMAT_RGBA8: 4, Image.FORMAT_RG8: 2}[fmt]
+	var img := Image.create_from_data(w, h, false, fmt, blob.slice(int(info.off), int(info.off) + w * h * bpp))
+	if mip:
+		img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)

@@ -90,6 +90,7 @@ func _load_scene(i: int) -> void:
 	_apply_quality()
 	cam.fov = world.cam_fov
 	cam.far = world.cam_far
+	cam.near = world.cam_near
 	scene_button.text = world.title
 	for a in world.actions:
 		var b := _pill(a[0])
@@ -354,9 +355,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			mouse_buttons &= ~(1 << e.button_index)
 		if mode == "god" and e.pressed:
 			if e.button_index == MOUSE_BUTTON_WHEEL_UP:
-				g_dist = clamp(g_dist * 0.9, 6.0, world.god_max_dist)
+				g_dist = clamp(g_dist * 0.9, 6.0 * world.body_scale, world.god_max_dist)
 			elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-				g_dist = clamp(g_dist * 1.1, 6.0, world.god_max_dist)
+				g_dist = clamp(g_dist * 1.1, 6.0 * world.body_scale, world.god_max_dist)
 	elif e is InputEventMouseMotion:
 		if mouse_buttons & (1 << MOUSE_BUTTON_LEFT):
 			_rotate_view(e.relative)
@@ -406,7 +407,7 @@ func _on_drag(e: InputEventScreenDrag) -> void:
 		var before := prev.distance_to(other)
 		var after := e.position.distance_to(other)
 		if before > 1.0:
-			g_dist = clamp(g_dist * before / max(after, 1.0), 6.0, world.god_max_dist)
+			g_dist = clamp(g_dist * before / max(after, 1.0), 6.0 * world.body_scale, world.god_max_dist)
 		_pan(e.relative * 0.5)
 
 
@@ -468,7 +469,7 @@ func _physics_process(dt: float) -> void:
 func _walk(dt: float, mv: Vector2) -> void:
 	var grounded := false
 	var here: Variant = _support(feet)   # 窄缝上方也算踩在地上
-	if here != null and float(here) >= feet.y - 0.7:
+	if here != null and float(here) >= feet.y - 0.7 * world.body_scale:
 		grounded = true
 	if grounded and mv != Vector2.ZERO:
 		var step := (Basis(Vector3.UP, yaw) * Vector3(mv.x, 0, mv.y)) * world.walk_speed * dt
@@ -484,8 +485,8 @@ func _walk(dt: float, mv: Vector2) -> void:
 		if not moved:
 			blocked_frames += 1
 	here = _support(feet)
-	if here != null and float(here) >= feet.y - 0.7:
-		feet.y = move_toward(feet.y, float(here), 6.0 * dt) if float(here) > feet.y else float(here)
+	if here != null and float(here) >= feet.y - 0.7 * world.body_scale:
+		feet.y = move_toward(feet.y, float(here), 6.0 * world.body_scale * dt) if float(here) > feet.y else float(here)
 		vel_y = 0.0
 		safe_feet = feet
 	else:
@@ -494,7 +495,7 @@ func _walk(dt: float, mv: Vector2) -> void:
 			feet = safe_feet
 			vel_y = 0.0
 			return
-		vel_y -= 9.8 * dt
+		vel_y -= 9.8 * world.body_scale * dt
 		feet.y += vel_y * dt
 	if feet.y < world.respawn_y:
 		feet = safe_feet
@@ -513,7 +514,8 @@ func _try_step(from: Vector3, to: Vector3) -> Variant:
 	if h == null:
 		return null
 	var hf := float(h)
-	if hf - from.y > MAX_RISE or from.y - hf > MAX_DROP:
+	var bs: float = world.body_scale
+	if hf - from.y > MAX_RISE * bs or from.y - hf > MAX_DROP * bs:
 		return null
 	return Vector3(to.x, hf, to.z)
 
@@ -526,7 +528,8 @@ func _try_step(from: Vector3, to: Vector3) -> Variant:
 const RING_REACH := [0.35, 0.6, 0.9]
 
 func _support(p: Vector3) -> Variant:
-	var c: Variant = _ground_at(p, MAX_DROP)
+	var bs: float = world.body_scale
+	var c: Variant = _ground_at(p, MAX_DROP * bs)
 	var ref := float(c) if c != null else p.y
 	var hit := []
 	for k in 8:
@@ -534,8 +537,8 @@ func _support(p: Vector3) -> Variant:
 		var d := Vector3(cos(a), 0, sin(a))
 		var g: Variant = null
 		for r in RING_REACH:
-			var gg: Variant = _ground_at(Vector3(p.x, ref, p.z) + d * r, MAX_DROP)
-			if gg != null and absf(float(gg) - ref) <= MAX_DROP:
+			var gg: Variant = _ground_at(Vector3(p.x, ref, p.z) + d * r * bs, MAX_DROP * bs)
+			if gg != null and absf(float(gg) - ref) <= MAX_DROP * bs:
 				g = gg
 				break
 		hit.append(g)
@@ -555,7 +558,7 @@ func _support(p: Vector3) -> Variant:
 	for k in 4:  # 中心在缝上：找一条两岸都有地的直线
 		var a1: Variant = hit[k]
 		var a2: Variant = hit[k + 4]
-		if a1 != null and a2 != null and absf(float(a1) - float(a2)) <= MAX_RISE:
+		if a1 != null and a2 != null and absf(float(a1) - float(a2)) <= MAX_RISE * bs:
 			return (float(a1) + float(a2)) * 0.5
 	return null
 
@@ -565,15 +568,17 @@ func _fly(dt: float, mv: Vector2, up: float) -> void:
 	var b := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
 	var dir := b * Vector3(mv.x, 0, mv.y) + Vector3.UP * up
 	var g: Variant = _ground_at(feet, 400.0)
-	var alt := feet.y - float(g) if g != null else 30.0
-	var speed := clampf(3.0 + alt * 0.35, 3.0, 20.0)
+	var fs: Vector2 = world.fly_speed
+	var alt := feet.y - float(g) if g != null else 30.0 * world.body_scale
+	var speed := clampf(fs.x + alt * 0.35, fs.x, fs.y)
 	var want := dir.limit_length(1.0) * speed
 	fly_vel = fly_vel.lerp(want, 1.0 - exp(-dt * 5.0))
 	var delta := fly_vel * dt
 	if delta.length() < 1e-6:
 		return
 	var eye := Vector3(0, world.eye, 0)
-	var q := PhysicsRayQueryParameters3D.create(feet + eye, feet + eye + delta + delta.normalized() * FLY_CLEAR)
+	var clear: float = FLY_CLEAR * world.body_scale
+	var q := PhysicsRayQueryParameters3D.create(feet + eye, feet + eye + delta + delta.normalized() * clear)
 	var hit := space.intersect_ray(q)
 	if hit:
 		var n: Vector3 = hit.normal
@@ -582,7 +587,7 @@ func _fly(dt: float, mv: Vector2, up: float) -> void:
 	for o in world.obstacles:
 		var c: Vector2 = o[0]
 		var d := Vector2(nxt.x, nxt.z) - c
-		var rr := float(o[1]) + FLY_CLEAR
+		var rr := float(o[1]) + clear
 		if d.length() < rr and nxt.y < float(o[2]):
 			var push: Vector2 = c + d.normalized() * rr
 			nxt.x = push.x
@@ -598,12 +603,12 @@ func _fly(dt: float, mv: Vector2, up: float) -> void:
 func _ground_at(p: Vector3, depth: float) -> Variant:
 	if world.analytic_ground:
 		var h: Variant = world.ground_height(p.x, p.z)
-		if h == null or float(h) < p.y - depth or float(h) > p.y + 1.2:
+		if h == null or float(h) < p.y - depth or float(h) > p.y + 1.2 * world.body_scale:
 			return null
 		return h
 	if space == null:
 		return null
-	var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.2, 0), p - Vector3(0, depth, 0))
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.2 * world.body_scale, 0), p - Vector3(0, depth, 0))
 	var r := space.intersect_ray(q)
 	return r.position.y if r else null
 

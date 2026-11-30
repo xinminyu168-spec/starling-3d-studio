@@ -28,6 +28,31 @@ export class Writer {
     s.idx = this.push(idx);
     (this.meshes[key] ||= { surfaces: [] }).surfaces.push(s);
   }
+  // 通用版（孢子之森 / 磁暴之域 / 潮痕之境新增）：任意几个 CUSTOMn 顶点通道（1–4 个分量）+ 可选 UV。
+  // customs = { 0: [分量数, (i, geo) => [...]], 1: [...], ... }；uv = (i, geo) => [u, v]
+  addG(key, geo, material, { customs = {}, uv = null } = {}) {
+    if (!geo.attributes.normal) geo.computeVertexNormals();
+    const pos = geo.attributes.position, nrm = geo.attributes.normal, n = pos.count;
+    let idx = geo.index ? Uint32Array.from(geo.index.array) : Uint32Array.from({ length: n }, (_, i) => i);
+    for (let t = 0; t + 2 < idx.length; t += 3) { const k = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = k; }
+    const s = { material, count: n, icount: idx.length, pos: this.push(new Float32Array(pos.array)), nrm: this.push(new Float32Array(nrm.array)), customs: [] };
+    for (const [slot, [comps, fn]] of Object.entries(customs)) {
+      const a = new Float32Array(n * comps); for (let i = 0; i < n; i++) a.set(fn(i, geo), i * comps);
+      s.customs.push([Number(slot), comps, this.push(a)]);
+    }
+    if (uv) { const a = new Float32Array(n * 2); for (let i = 0; i < n; i++) a.set(uv(i, geo), i * 2); s.uv = this.push(a); }
+    s.idx = this.push(idx);
+    (this.meshes[key] ||= { surfaces: [] }).surfaces.push(s);
+  }
+  // 实例数据，直接是 Godot MultiMesh.buffer 的布局：每个实例 12 个变换（3×4 按行）+ 4 个颜色 + 4 个自定义 = 20 个浮点
+  instances(list) {
+    const a = new Float32Array(list.length * 20);
+    list.forEach(([m, color = [1, 1, 1, 1], custom = [0, 0, 0, 0]], i) => {
+      const e = m.elements;
+      a.set([e[0], e[4], e[8], e[12], e[1], e[5], e[9], e[13], e[2], e[6], e[10], e[14], ...color, ...custom], i * 20);
+    });
+    return { ...this.raw(a), count: list.length };
+  }
   // 原始数组（高度图、接触阴影、粒子数据等）
   raw(typed) { return { off: this.push(typed), length: typed.length }; }
   save(dir, manifest) {

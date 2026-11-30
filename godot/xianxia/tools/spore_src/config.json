@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "units": "m（虚拟微观尺度）",
+  "upAxis": "Y",
+  "seed": 1129,
+  "ground": { "xMin": -6, "xMax": 6, "zMin": -12, "zMax": 6, "pad": 7, "segments": [128, 192], "relief": [0.02, 0.18] },
+  "channel": { "x": [0.25, 1.6], "zFrom": 2.4, "zTo": -9, "note": "右侧透光通道：不长高菌菇，让光柱进来" },
+  "camera": {
+    "fov": 50, "near": 0.02, "far": 60,
+    "presets": [
+      { "id": "hero", "name": "微距", "position": [0.42, 0.3, 3.25], "target": [-0.5, 0.4, 0.55] },
+      { "id": "gills", "name": "菌褶仰视", "auto": "underParasol" },
+      { "id": "dew", "name": "露珠", "auto": "dewClose" },
+      { "id": "beams", "name": "光柱", "position": [2.3, 0.55, 3.4], "target": [0.2, 0.9, -2.2] },
+      { "id": "overview", "name": "俯瞰", "position": [3.2, 2.6, 5.6], "target": [-0.3, 0.1, -1.2] }
+    ]
+  },
+  "colonies": [
+    { "id": "hero", "c": [-0.55, 0.85], "r": 0.42, "n": 26, "mix": { "amber": 1 } },
+    { "id": "parasol", "c": [-1.3, 0.05], "r": 0.25, "n": 1, "mix": { "parasol": 1 }, "scale": [1.05, 1.05] },
+    { "id": "inkcaps", "c": [1.75, 1.9], "r": 0.4, "n": 9, "mix": { "inkcap": 0.7, "chanterelle": 0.3 } },
+    { "id": "boletes", "c": [-0.35, -1.6], "r": 0.8, "n": 9, "mix": { "bolete": 0.7, "puffball": 0.3 } },
+    { "id": "midleft", "c": [-2.4, -2.4], "r": 1.5, "n": 46, "mix": { "amber": 0.35, "parasol": 0.12, "chanterelle": 0.25, "inkcap": 0.18, "puffball": 0.1 } },
+    { "id": "farright", "c": [2.9, -4.6], "r": 2.0, "n": 50, "mix": { "amber": 0.3, "parasol": 0.15, "bolete": 0.2, "inkcap": 0.2, "chanterelle": 0.15 } },
+    { "id": "farleft", "c": [-3.3, -7.0], "r": 2.4, "n": 60, "mix": { "amber": 0.4, "parasol": 0.15, "bolete": 0.15, "inkcap": 0.2, "puffball": 0.1 } },
+    { "id": "back", "c": [0.6, -9.6], "r": 2.6, "n": 60, "mix": { "amber": 0.35, "parasol": 0.25, "bolete": 0.15, "inkcap": 0.25 } },
+    { "id": "glow", "c": [0.95, 1.15], "r": 0.5, "n": 16, "mix": { "glow": 1 } }
+  ],
+  "fungi": { "minGap": 0.05, "tiltMax": 18, "slopeMax": 35, "lodScreen": [0.11, 0.028], "lodHysteresis": 0.15 },
+  "rocks": { "count": 700, "hero": [-0.02, 2.55] },
+  "moss": { "high": 3300, "mid": 2200, "low": 1100, "radius": 6 },
+  "sporophytes": { "high": 520, "mid": 300, "low": 140 },
+  "leaves": { "count": 260 },
+  "grass": { "count": 26 },
+  "dew": { "count": 460, "nearHQ": 60 },
+  "mycelium": { "seedsPerColony": 9, "maxSegments": 5200, "maxDepth": 5, "step": [0.02, 0.08], "radiusDecay": [0.65, 0.8] },
+  "spores": { "high": 96, "mid": 64, "low": 48, "life": [4, 12], "speed": [0.02, 0.15] },
+  "flow": { "base": [0.07, 0, -0.035], "vortex": 0.06, "noise": 0.05, "maxSpeed": 0.3, "tau": 0.7, "settle": 0.012 },
+  "growth": { "mycelium": [0, 7], "birth": [1.5, 9], "duration": [8, 16], "capOpen": [0.35, 0.95] },
+  "light": {
+    "sunAzimuth": 28, "note": "光线时段 0 晨光 / 0.33 正午 / 0.66 黄昏 / 1 夜光",
+    "presets": [
+      { "name": "晨光", "elev": 24, "kelvin": 4200, "sun": 3.2, "fill": 0.34, "fillKelvin": 7600, "fog": 0.02, "vol": 1.6, "night": 0, "exposure": 1.0 },
+      { "name": "正午", "elev": 58, "kelvin": 5600, "sun": 3.8, "fill": 0.48, "fillKelvin": 7000, "fog": 0.014, "vol": 0.55, "night": 0, "exposure": 0.92 },
+      { "name": "黄昏", "elev": 9, "kelvin": 3100, "sun": 2.5, "fill": 0.26, "fillKelvin": 8500, "fog": 0.03, "vol": 1.15, "night": 0, "exposure": 1.08 },
+      { "name": "夜光", "elev": 38, "kelvin": 9000, "sun": 0.42, "fill": 0.07, "fillKelvin": 11000, "fog": 0.02, "vol": 0.5, "night": 1, "exposure": 1.9 }
+    ]
+  }
+}

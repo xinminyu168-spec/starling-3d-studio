@@ -42,3 +42,63 @@ xk_max_octaves={
 "type": "float",
 "value": 8.0
 }
+
+sp_time={
+"type": "float",
+"value": 0.0
+}
+
+sp_grow_t={
+"type": "float",
+"value": 10000.0
+}
+
+sp_myc_grow={
+"type": "float",
+"value": 1.0
+}
+
+sp_wind={
+"type": "vec3",
+"value": Vector3(0.07, 0, -0.035)
+}
+
+sp_night={
+"type": "float",
+"value": 0.0
+}
+
+sp_sun_dir={
+"type": "vec3",
+"value": Vector3(0.4, 0.5, -0.7)
+}
+
+sp_sun_color={
+"type": "vec3",
+"value": Vector3(1, 0.8, 0.6)
+}
+
+sp_fog_color={
+"type": "vec3",
+"value": Vector3(0.1, 0.1, 0.07)
+}
+
+sp_fog_sun={
+"type": "vec3",
+"value": Vector3(0.3, 0.25, 0.18)
+}
+
+sp_fog_density={
+"type": "float",
+"value": 0.02
+}
+
+sp_fog_height={
+"type": "float",
+"value": 1.2
+}
+
+sp_trans_k={
+"type": "float",
+"value": 1.0
+}
