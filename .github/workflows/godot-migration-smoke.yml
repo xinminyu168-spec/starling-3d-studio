@@ -31,6 +31,7 @@ jobs:
           Path('/tmp/starling-fixture.glb').write_bytes(a)
           PY
           python godot-migration/tests/generate-parts-fixture.py /tmp/starling-fixture.glb /tmp/starling-parts.glb
+          python godot-migration/tests/generate-parts-fixture.py /tmp/starling-fixture.glb /tmp/starling-default.glb --default
           godot=/tmp/godot/Godot_v4.5.1-stable_linux.x86_64
           "$godot" --headless --path godot-migration --script res://tests/smoke.gd -- /tmp/starling-fixture.glb 2>&1 | tee /tmp/godot-smoke.log
           grep -Fx GODOT_MIGRATION_SMOKE_OK /tmp/godot-smoke.log

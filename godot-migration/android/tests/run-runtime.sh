@@ -15,5 +15,10 @@ trap collect EXIT
 apk_dir=native-v3/app/build/outputs/apk
 adb install -r "$apk_dir/debug/app-debug.apk"
 adb install -r -t "$apk_dir/androidTest/debug/app-debug-androidTest.apk"
-adb shell am instrument -w -e class com.starling.filament.GodotEmbeddingTest com.xs.character.viewer.test/androidx.test.runner.AndroidJUnitRunner | tee godot-diagnostic/instrumentation.txt
-grep -F 'OK (3 tests)' godot-diagnostic/instrumentation.txt
+class_name="${1:-GodotEmbeddingTest}"
+count="${2:-9}"
+adb shell am instrument -w -e class "com.starling.filament.$class_name" com.xs.character.viewer.test/androidx.test.runner.AndroidJUnitRunner | tee godot-diagnostic/instrumentation.txt
+noun=tests
+if [[ "$count" == 1 ]]; then noun=test; fi
+# AndroidJUnitRunner uses the singular for exactly one test.
+tr -d '\r' < godot-diagnostic/instrumentation.txt | grep -Fx "OK ($count $noun)"

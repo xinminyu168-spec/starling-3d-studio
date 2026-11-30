@@ -10,7 +10,16 @@ var pivot: Node3D
 var camera: Camera3D
 var touches: Dictionary = {}
 var gesture_changed: bool = false
-var fit_radius: float = 0.8
+# Filament ModelViewer.transformToUnitCube: longest dimension = 2.
+var fit_half_extent: float = 1.0
+var lens_zoom: bool = true
+# Legacy ModelViewer targets (0,0,-4), default OrbitManipulator eye (0,0,1).
+# The Godot normalized wrapper is centered at the origin, hence distance 5.
+const CAMERA_DISTANCE: float = 5.0
+const CAMERA_NEAR: float = 0.05
+const CAMERA_FAR: float = 1000.0
+const SENSOR_HEIGHT_MM: float = 24.0
+const BASE_FOCAL_MM: float = 28.0
 var mesh_index: Dictionary = {}
 var source_parents: Array[int] = []
 var visibility_supported: bool = false
@@ -25,6 +34,22 @@ var invisible_surface: ShaderMaterial
 var pose_result_path: String = ""
 var pose_session: String = ""
 var save_view: Button
+var parts_button: Button
+var materials_button: Button
+var look_button: Button
+var reset_button: Button
+var geometry_changed: bool = false
+var materials_changed: bool = false
+var key_light: DirectionalLight3D
+var fill_light: SpotLight3D
+var rim_light: SpotLight3D
+var studio_environment: Environment
+var look: Dictionary = {}
+var look_patch: Dictionary = {}
+var look_source: Dictionary = {}
+const LOOK_RANGES := {"exposure": [0.55,1.7], "key": [0.0,2.0], "ambient": [0.0,2.0], "rough": [0.65,1.6], "normal": [0.0,1.0], "reflect": [0.0,2.0], "lightProfile": [0.0,5.0]}
+const LOOK_FLAGS := ["flat", "cinematic", "portraitR4"]
+var tuning_skipped: int = 0
 
 # Tag the live importer nodes before Godot replaces ImporterMeshInstance3D.
 # The built-in conversion copies node metadata; the old state's scene_nodes
@@ -49,37 +74,55 @@ func _ready() -> void:
 	pivot = Node3D.new()
 	add_child(pivot)
 	camera = Camera3D.new()
-	camera.position = Vector3(0, 0, 4)
-	camera.fov = 55.0
-	camera.near = 0.02
-	camera.far = 100.0
+	camera.position = Vector3(0, 0, CAMERA_DISTANCE)
+	camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	camera.near = CAMERA_NEAR
+	camera.far = CAMERA_FAR
 	camera.current = true
 	add_child(camera)
-	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-40, -35, 0)
-	add_child(light)
+	get_viewport().size_changed.connect(_apply_camera_projection)
+	_apply_camera_projection()
+	key_light = DirectionalLight3D.new()
+	key_light.light_color = Color(1.0,0.96,0.92)
+	add_child(key_light)
+	fill_light = _make_studio_spot(Vector3(3,1.2,4),Color(0.97,0.98,1.0))
+	rim_light = _make_studio_spot(Vector3(2.3,2.8,-3.6),Color(0.90,0.96,1.0))
 	var env := WorldEnvironment.new()
-	env.environment = Environment.new()
-	env.environment.background_mode = Environment.BG_COLOR
-	env.environment.background_color = Color("#171f2b")
-	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color.WHITE
-	env.environment.ambient_light_energy = 0.6
+	studio_environment = Environment.new()
+	env.environment = studio_environment
+	studio_environment.background_mode = Environment.BG_COLOR
+	studio_environment.background_color = Color("#171f2b")
+	studio_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	studio_environment.ambient_light_color = Color.WHITE
 	add_child(env)
+	apply_legacy_look({})
 	var args := OS.get_cmdline_user_args()
-	if args.size() == 6 and args[0] == "starling-preview":
+	if args.size() in [6,7] and args[0] == "starling-preview":
+		var preferred := args.size() == 7 and args[6] == "preferred"
 		pose_result_path = args[4]
 		pose_session = args[5]
 		var result := open_verified_glb(args[1], args[2])
 		if result == OK:
 			var parsed: Variant = JSON.parse_string(args[3])
 			if parsed is Dictionary:
+				if parsed.get("lensZoom",true) is bool:
+					lens_zoom = parsed.get("lensZoom",true)
 				apply_pose(parsed)
-				apply_legacy_visibility(parsed)
-				apply_legacy_materials(parsed)
+				apply_legacy_look(parsed)
+				# If the original state cannot be restored exactly, do not permit
+				# editing that category or overwrite its existing saved values.
+				if not apply_legacy_visibility(parsed):
+					visibility_supported = false
+					visibility_note = "原部件状态无法准确恢复"
+				if not apply_legacy_materials(parsed):
+					material_supported = false
 			print("STARLING_GODOT_ANDROID_MODEL_READY")
 		else:
 			push_error("STARLING_GODOT_ANDROID_MODEL_FAILED:" + str(result))
+		if preferred and (result != OK or not visibility_supported or not material_supported or tuning_skipped > 0):
+			print("STARLING_GODOT_PREFERRED_RUNTIME_REJECTED")
+			get_tree().quit()
+			return
 		_add_preview_controls()
 		if result == OK:
 			await RenderingServer.frame_post_draw
@@ -88,7 +131,205 @@ func _ready() -> void:
 			var center := save_view.get_global_transform_with_canvas() * (save_view.size * 0.5)
 			var canvas_size := get_viewport().get_visible_rect().size
 			print("STARLING_GODOT_SAVE_BUTTON_CANVAS:", roundi(center.x), ",", roundi(center.y), ",", roundi(canvas_size.x), ",", roundi(canvas_size.y))
+			_report_control_center("PARTS", parts_button)
+			_report_control_center("MATERIALS", materials_button)
+			_report_control_center("LOOK", look_button)
+			_report_control_center("RESET", reset_button)
 			print("STARLING_GODOT_ANDROID_FRAME_READY")
+
+# Compatibility renderer uses normalized energy rather than Filament lux/candela.
+# Preserve profile ratios and controls; do not claim identical exposure/IBL.
+func _make_studio_spot(position_offset: Vector3, tint: Color) -> SpotLight3D:
+	var light := SpotLight3D.new()
+	light.light_color = tint
+	light.position = position_offset
+	light.spot_range = 12.0
+	light.spot_angle = rad_to_deg(0.85)
+	light.spot_angle_attenuation = 1.0
+	light.spot_attenuation = 1.0
+	add_child(light)
+	light.look_at(Vector3.ZERO)
+	return light
+
+func apply_legacy_look(values: Dictionary) -> void:
+	look_source = values.duplicate(true)
+	look = {
+		"exposure": _bounded(values,"exposure",1.04,0.55,1.7),
+		"key": _bounded(values,"key",1.0,0.0,2.0),
+		"ambient": _bounded(values,"ambient",1.0,0.0,2.0),
+		"rough": _bounded(values,"rough",1.13,0.65,1.6),
+		"normal": _bounded(values,"normal",0.38,0.0,1.0),
+		"reflect": _bounded(values,"reflect",0.85,0.0,2.0),
+		"flat": values.get("flat",false) == true,
+		"cinematic": values.get("cinematic",true) == true,
+		"portraitR4": values.get("portraitR4",false) == true,
+		"lightProfile": int(_bounded(values,"lightProfile",4.0,0.0,5.0))
+	}
+	var flat: bool = look.flat
+	var profile: int = look.lightProfile
+	var cinematic: bool = look.cinematic
+	var r4: bool = look.portraitR4 and cinematic and not flat
+	var portrait: bool = profile >= 3 and not flat
+	var key: float = 0.0 if flat else float(look.key)
+	var exposure_ratio: float = float(look.exposure) / 1.04
+	var direction := Vector3(0.32,-0.39,-0.86) if r4 else (Vector3(0.38,-0.43,-0.82) if portrait else Vector3(0.58,-0.58,-0.58))
+	key_light.look_at_from_position(Vector3.ZERO,direction.normalized(),Vector3.UP)
+	key_light.light_energy = key * exposure_ratio * (1.0 if cinematic else 38000.0/46000.0) * (0.78 if r4 else (0.84 if portrait else 1.0))
+	key_light.shadow_enabled = cinematic and not flat
+	var fill_cd: Array[float] = [0.0,130000.0,20000.0,0.0,130000.0,80000.0]
+	var rim_cd: Array[float] = [0.0,25000.0,160000.0,0.0,240000.0,400000.0]
+	# Relative intensities only: no photometric calibration of GLES3 yet.
+	fill_light.light_energy = (155000.0 if r4 else fill_cd[profile]) / 46000.0 * key * exposure_ratio
+	rim_light.light_energy = (165000.0 if r4 else rim_cd[profile]) / 46000.0 * key * exposure_ratio
+	studio_environment.ambient_light_energy = 0.6 * clampf((2.0 if flat else float(look.ambient)) * (1.12 if r4 else 1.0),0.25,2.0) * exposure_ratio
+	_position_studio_spots()
+	_apply_native_tuning(values)
+
+# Validate the entire explicit edit before applying any change.
+func edit_look(patch: Dictionary) -> bool:
+	if not is_instance_valid(active_model) or patch.is_empty():
+		return false
+	var next := look_source.duplicate(true)
+	for field in patch:
+		var value: Variant = patch[field]
+		if LOOK_RANGES.has(field):
+			if not (value is int or value is float):
+				return false
+			var n := float(value)
+			var limits: Array = LOOK_RANGES[field]
+			if not is_finite(n) or n < limits[0] or n > limits[1]:
+				return false
+			if field == "lightProfile" and n != floorf(n):
+				return false
+			if field in ["rough","normal","reflect"] and (not material_supported or tuning_skipped > 0):
+				return false
+		elif field in LOOK_FLAGS:
+			if not value is bool:
+				return false
+		else:
+			return false
+		next[field] = value
+	apply_legacy_look(next)
+	for field in patch:
+		look_patch[field] = patch[field]
+	return true
+
+func _show_look() -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "灯光与基础材质"
+	dialog.get_ok_button().text = "应用"
+	var cancel := dialog.add_cancel_button("取消")
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(420,520)
+	dialog.add_child(scroll)
+	var column := VBoxContainer.new()
+	scroll.add_child(column)
+	var controls: Dictionary = {}
+	var dirty: Dictionary = {}
+	var names := {"exposure":"曝光","key":"主光","ambient":"环境光","rough":"粗糙度","normal":"法线强度","reflect":"反射","lightProfile":"灯光方案","flat":"平光","cinematic":"电影光","portraitR4":"人像光"}
+	for field in LOOK_RANGES:
+		var label := Label.new()
+		label.text = names[field]
+		column.add_child(label)
+		var slider := HSlider.new()
+		var limits: Array = LOOK_RANGES[field]
+		slider.min_value = limits[0]
+		slider.max_value = limits[1]
+		slider.step = 1.0 if field == "lightProfile" else 0.01
+		slider.value = float(look[field])
+		slider.custom_minimum_size = Vector2(380,42)
+		slider.editable = not (field in ["rough","normal","reflect"] and (not material_supported or tuning_skipped > 0))
+		column.add_child(slider)
+		controls[field] = slider
+		slider.value_changed.connect(func(_value: float): dirty[field] = true)
+	for field in LOOK_FLAGS:
+		var flag := CheckButton.new()
+		flag.text = names[field]
+		flag.button_pressed = bool(look[field])
+		column.add_child(flag)
+		controls[field] = flag
+		flag.toggled.connect(func(_value: bool): dirty[field] = true)
+	if not material_supported or tuning_skipped > 0:
+		var note := Label.new()
+		note.text = "部分材质不兼容，保留原参数"
+		column.add_child(note)
+	dialog.confirmed.connect(func():
+		var patch: Dictionary = {}
+		for field in dirty:
+			var control: Control = controls[field]
+			if control is HSlider and control.editable and not is_equal_approx(control.value,float(look[field])):
+				patch[field] = control.value
+			elif control is CheckButton and control.button_pressed != bool(look[field]):
+				patch[field] = control.button_pressed
+		if not patch.is_empty() and edit_look(patch):
+			_report_visibility_frame("LOOK_APPLIED")
+		dialog.queue_free()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
+	_report_dialog_control("LOOK_EXPOSURE", controls["exposure"])
+	_report_dialog_control("LOOK_APPLY", dialog.get_ok_button())
+	_report_dialog_control("LOOK_CANCEL", cancel)
+
+func _position_studio_spots() -> void:
+	if not is_instance_valid(fill_light) or not is_instance_valid(rim_light):
+		return
+	var shift := Vector3.ZERO if lens_zoom else Vector3(pose.x,pose.y,0.0)
+	fill_light.position = Vector3(3,1.2,4) + shift
+	rim_light.position = Vector3(2.3,2.8,-3.6) + shift
+
+# Keep original material resources intact. Tune private shallow copies, sharing
+# textures and reusing one copy per distinct imported material within a layer.
+# Skip custom/extension materials and unsupported advanced effects, preserving data.
+func _apply_native_tuning(values: Dictionary) -> void:
+	tuning_skipped = 0
+	if not material_supported:
+		return
+	var effects: Variant = values.get("effects",{})
+	var strengths: Variant = values.get("layerStrengths",{})
+	for id in material_index:
+		var effect: String = str(effects.get(str(id),"")) if effects is Dictionary else ""
+		var strength: float = _bounded(strengths,str(id),0.5,0.0,1.0) if strengths is Dictionary else 0.5
+		var copies: Dictionary = {}
+		var skipped := false
+		for entry in material_index[id]:
+			var original: Material = entry.source
+			entry.erase("tuned")
+			if not original is StandardMaterial3D or entry.definition.has("extensions") or effect not in ["","eye","metal"]:
+				skipped = true
+				continue
+			if not copies.has(original):
+				var source := original as StandardMaterial3D
+				var tuned := source.duplicate(false) as StandardMaterial3D
+				if tuned == null:
+					skipped = true
+					continue
+				var base_rough := source.roughness
+				var base_metal := source.metallic
+				if effect == "eye":
+					base_rough = lerpf(base_rough,0.24,strength)
+					base_metal = lerpf(base_metal,0.0,strength)
+				elif effect == "metal":
+					base_rough = lerpf(base_rough,0.28,strength)
+					base_metal = lerpf(base_metal,1.0,strength)
+				tuned.roughness = clampf(base_rough * float(look.rough)/1.13,0.0,1.0)
+				tuned.metallic = clampf(base_metal,0.0,1.0)
+				if source.normal_enabled:
+					tuned.normal_scale = clampf(source.normal_scale * float(look.normal)/0.38,-16.0,16.0)
+				tuned.metallic_specular = clampf(0.5 * float(look.reflect)/0.85,0.0,1.0)
+				copies[original] = tuned
+			entry["tuned"] = copies[original]
+		if skipped:
+			tuning_skipped += 1
+	_refresh_material_visibility()
+
+func _refresh_material_visibility() -> void:
+	for id in material_index:
+		for entry in material_index[id]:
+			var mesh: MeshInstance3D = entry.mesh
+			var visible_material: Material = entry.get("tuned",entry.original)
+			mesh.set_surface_override_material(int(entry.surface),invisible_surface if hidden_materials.has(id) else visible_material)
 
 func _add_preview_controls() -> void:
 	var layer := CanvasLayer.new()
@@ -102,14 +343,19 @@ func _add_preview_controls() -> void:
 	back.pressed.connect(func(): get_tree().quit())
 	bar.add_child(back)
 	var reset := Button.new()
+	reset_button = reset
 	reset.text = "复位"
 	reset.custom_minimum_size = Vector2(80, 56)
-	reset.pressed.connect(func(): apply_pose({}))
+	reset.pressed.connect(func():
+		apply_pose({})
+		_report_visibility_frame("POSE_RESET")
+	)
 	bar.add_child(reset)
 	var title := Label.new()
 	title.text = "Godot 预览" if last_error == OK else "模型加载失败"
 	bar.add_child(title)
 	var parts := Button.new()
+	parts_button = parts
 	parts.text = "部件"
 	parts.custom_minimum_size = Vector2(80, 56)
 	parts.disabled = not visibility_supported
@@ -119,16 +365,25 @@ func _add_preview_controls() -> void:
 	parts_status.position = Vector2(12, 80)
 	layer.add_child(parts_status)
 	var materials := Button.new()
+	materials_button = materials
 	materials.position = Vector2(12, 114)
 	materials.custom_minimum_size = Vector2(160, 56)
 	materials.text = "材质层" if material_supported else "材质映射未验证"
 	materials.disabled = not material_supported
 	materials.pressed.connect(_show_materials)
 	layer.add_child(materials)
+	var lighting := Button.new()
+	look_button = lighting
+	lighting.position = Vector2(184,114)
+	lighting.custom_minimum_size = Vector2(160,56)
+	lighting.text = "灯光材质"
+	lighting.disabled = last_error != OK
+	lighting.pressed.connect(_show_look)
+	layer.add_child(lighting)
 	save_view = Button.new()
 	save_view.position = Vector2(12, 180)
 	save_view.custom_minimum_size = Vector2(260, 56)
-	save_view.text = "保存视角并返回"
+	save_view.text = "保存工程并返回"
 	save_view.disabled = last_error != OK or pose_result_path.is_empty() or pose_session.is_empty()
 	save_view.pressed.connect(func():
 		var result := write_pose_result(pose_result_path, pose_session)
@@ -142,6 +397,27 @@ func _add_preview_controls() -> void:
 	layer.add_child(save_view)
 	_update_parts_status()
 
+# Diagnostics only; instrumentation still clicks real controls.
+func _report_control_center(tag: String, control: Control) -> void:
+	if not is_instance_valid(control) or not control.is_visible_in_tree():
+		return
+	var center := control.get_global_transform_with_canvas() * (control.size * 0.5)
+	var window := control.get_window()
+	if window != get_tree().root:
+		if not window.is_embedded():
+			return
+		center += Vector2(window.position)
+	var canvas_size := get_tree().root.get_visible_rect().size
+	print("STARLING_GODOT_CONTROL_", tag, ":", roundi(center.x), ",", roundi(center.y), ",", roundi(canvas_size.x), ",", roundi(canvas_size.y))
+
+func _report_dialog_control(tag: String, control: Control) -> void:
+	await RenderingServer.frame_post_draw
+	_report_control_center(tag, control)
+
+func _report_visibility_frame(tag: String) -> void:
+	await RenderingServer.frame_post_draw
+	print("STARLING_GODOT_VISIBILITY_FRAME:", tag)
+
 # Write a one-use result via same-directory rename. No legacy store access.
 # A normal exit never calls this method.
 func write_pose_result(path: String, session: String) -> Error:
@@ -151,7 +427,22 @@ func write_pose_result(path: String, session: String) -> Error:
 	var out := FileAccess.open(pending, FileAccess.WRITE)
 	if out == null:
 		return FileAccess.get_open_error()
-	out.store_string(JSON.stringify({"schema": 1, "session": session, "model": active_id, "pose": pose}))
+	var envelope := {"schema": 1, "session": session, "model": active_id, "pose": pose}
+	var visibility: Dictionary = {}
+	if geometry_changed and visibility_supported:
+		var ids := hidden_nodes.keys()
+		ids.sort()
+		visibility["hiddenNodes"] = ids
+		visibility["soloNode"] = solo_node
+	if materials_changed and material_supported:
+		var ids := hidden_materials.keys()
+		ids.sort()
+		visibility["hiddenLayers"] = ids
+	if not visibility.is_empty():
+		envelope["visibility"] = visibility
+	if not look_patch.is_empty():
+		envelope["look"] = look_patch
+	out.store_string(JSON.stringify(envelope))
 	out.flush()
 	var result := out.get_error()
 	out.close()
@@ -199,8 +490,8 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 		last_error = ERR_INVALID_DATA
 		return last_error
 	var box: AABB = bounds["box"]
-	var radius := box.size.length() * 0.5
-	if not box.position.is_finite() or not box.size.is_finite() or not is_finite(radius) or radius < 0.00000001:
+	var half_extent := maxf(box.size.x,maxf(box.size.y,box.size.z)) * 0.5
+	if not box.position.is_finite() or not box.size.is_finite() or not is_finite(half_extent) or half_extent < 0.00000001:
 		source.free()
 		last_error = ERR_INVALID_DATA
 		return last_error
@@ -208,7 +499,7 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 	var next_model := Node3D.new()
 	var normalize := Node3D.new()
 	next_model.add_child(normalize)
-	var factor := fit_radius / radius
+	var factor := fit_half_extent / half_extent
 	normalize.scale = Vector3.ONE * factor
 	normalize.position = -box.get_center() * factor
 	normalize.add_child(source)
@@ -221,6 +512,9 @@ func open_verified_glb(model_id: String, validated_path: String) -> int:
 	active_id = model_id
 	_index_source_meshes(state, source, index_extension.marker)
 	_index_source_materials(state)
+	geometry_changed = false
+	materials_changed = false
+	look_patch.clear()
 	hidden_nodes.clear()
 	solo_node = -1
 	apply_pose(pose)
@@ -283,6 +577,9 @@ func _index_source_materials(state: GLTFState) -> void:
 	if materials.size() != source_materials.size() or materials.size() > 2048:
 		return
 	var candidate: Dictionary = {}
+	var imported_meshes := state.get_meshes()
+	if imported_meshes.size() != meshes.size():
+		return
 	for id in mesh_index:
 		var mesh: MeshInstance3D = mesh_index[id].mesh
 		if id >= nodes.size() or mesh.material_override != null:
@@ -291,18 +588,30 @@ func _index_source_materials(state: GLTFState) -> void:
 		if mesh_id < 0 or mesh_id >= meshes.size():
 			return
 		var primitives: Array = meshes[mesh_id].get("primitives", [])
-		if mesh.mesh.get_surface_count() != primitives.size():
+		var imported: ImporterMesh = imported_meshes[mesh_id].get_mesh()
+		if imported == null or imported.get_surface_count() != primitives.size() or mesh.mesh.get_surface_count() != primitives.size():
 			return
 		for surface in range(primitives.size()):
 			var material_id: int = primitives[surface].get("material", -1)
-			# Default/unassigned or transformed materials need their own verified mapping.
-			if material_id < 0 or material_id >= materials.size():
-				return
-			if materials[material_id] == null or mesh.get_active_material(surface) != materials[material_id]:
+			var label := ""
+			var active := mesh.get_active_material(surface)
+			if not primitives[surface].has("material"):
+				# Legacy namedLocalBuffer appends ONE shared default slot to source IDs.
+				# Godot 4.5.1 generates a fresh StandardMaterial3D for each such primitive.
+				material_id = source_materials.size()
+				if material_id >= 2048 or not active is StandardMaterial3D or materials.has(active):
+					return
+				label = "默认材质"
+			else:
+				if material_id < 0 or material_id >= materials.size() or materials[material_id] == null or active != materials[material_id]:
+					return
+				label = str(source_materials[material_id].get("name", ""))
+			# Require the exact importer surface resource even for default materials.
+			if active != imported.get_surface_material(surface):
 				return
 			if not candidate.has(material_id):
 				candidate[material_id] = []
-			candidate[material_id].append({"mesh": mesh, "surface": surface, "original": mesh.get_surface_override_material(surface), "label": source_materials[material_id].get("name", "")})
+			candidate[material_id].append({"mesh": mesh, "surface": surface, "original": mesh.get_surface_override_material(surface), "source": active, "definition": source_materials[material_id] if material_id < source_materials.size() else {}, "label": label})
 	if candidate.is_empty():
 		return
 	material_index = candidate
@@ -330,23 +639,24 @@ func apply_legacy_materials(values: Dictionary) -> bool:
 			return false
 		next_hidden[id] = true
 	hidden_materials = next_hidden
-	for id in material_index:
-		for entry in material_index[id]:
-			var mesh: MeshInstance3D = entry.mesh
-			var original: Material = entry.original
-			mesh.set_surface_override_material(int(entry.surface), invisible_surface if hidden_materials.has(id) else original)
+	_refresh_material_visibility()
 	return true
 
 func _show_materials() -> void:
 	if not material_supported:
 		return
 	var dialog := AcceptDialog.new()
-	dialog.title = "材质层 · 仅预览"
+	dialog.title = "材质层"
 	var column := VBoxContainer.new()
 	dialog.add_child(column)
 	var all := Button.new()
 	all.text = "显示全部材质"
-	all.pressed.connect(func(): apply_legacy_materials({}); dialog.hide())
+	all.pressed.connect(func():
+		if apply_legacy_materials({}):
+			materials_changed = true
+			_report_visibility_frame("MATERIALS_ALL")
+		dialog.hide()
+	)
 	column.add_child(all)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(300, 340)
@@ -365,7 +675,8 @@ func _show_materials() -> void:
 				next.erase(id)
 			else:
 				next[id] = true
-			apply_legacy_materials({"hiddenLayers":next.keys()})
+			if apply_legacy_materials({"hiddenLayers":next.keys()}):
+				materials_changed = true
 			dialog.hide()
 		)
 		rows.add_child(toggle)
@@ -374,6 +685,7 @@ func _show_materials() -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
 	dialog.popup_centered()
+	_report_dialog_control("MATERIALS_ALL", all)
 
 func _is_descendant_or_self(id: int, ancestor: int) -> bool:
 	var current := id
@@ -444,18 +756,23 @@ func _update_parts_status() -> void:
 	for id in mesh_index:
 		if _mesh_allowed(id):
 			count += 1
-	parts_status.text = "几何部件 %d / %d · 仅预览" % [count, mesh_index.size()] if visibility_supported else visibility_note
+	parts_status.text = "几何部件 %d / %d" % [count, mesh_index.size()] if visibility_supported else visibility_note
 
 func _show_parts() -> void:
 	if not visibility_supported:
 		return
 	var dialog := AcceptDialog.new()
-	dialog.title = "几何部件 · 仅预览"
+	dialog.title = "几何部件"
 	var column := VBoxContainer.new()
 	dialog.add_child(column)
 	var all := Button.new()
 	all.text = "显示全部"
-	all.pressed.connect(func(): apply_legacy_visibility({}); dialog.hide())
+	all.pressed.connect(func():
+		if apply_legacy_visibility({}):
+			geometry_changed = true
+			_report_visibility_frame("PARTS_ALL")
+		dialog.hide()
+	)
 	column.add_child(all)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(300, 340)
@@ -482,19 +799,27 @@ func _show_parts() -> void:
 						break
 					hidden_nodes.erase(parent)
 					parent = source_parents[parent]
+			geometry_changed = true
 			_refresh_visibility()
 			dialog.hide()
 		)
 		row.add_child(toggle)
 		var isolate := Button.new()
 		isolate.text = "隔离"
-		isolate.pressed.connect(func(): hidden_nodes.clear(); solo_node = id; _refresh_visibility(); dialog.hide())
+		isolate.pressed.connect(func():
+			hidden_nodes.clear()
+			solo_node = id
+			geometry_changed = true
+			_refresh_visibility()
+			dialog.hide()
+		)
 		row.add_child(isolate)
 	add_child(dialog)
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
 	dialog.popup_centered()
+	_report_dialog_control("PARTS_ALL", all)
 
 func _collect_mesh_bounds(node: Node, parent: Transform3D) -> Dictionary:
 	var transform := parent
@@ -544,7 +869,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			touches.erase(event.index)
 			if touches.is_empty() and gesture_changed:
 				gesture_changed = false
-				print("STARLING_GODOT_GESTURE_APPLIED")
+				print("STARLING_GODOT_GESTURE_APPLIED:",float(pose.yaw),",",float(pose.pitch),",",float(pose.zoom))
 				_report_gesture_frame()
 	elif event is InputEventScreenDrag and touches.has(event.index):
 		var old: Vector2 = touches[event.index]
@@ -574,7 +899,8 @@ func _bounded(values: Dictionary, key: String, default_value: float, low: float,
 	return clampf(value, low, high) if is_finite(value) else default_value
 
 func apply_pose(values: Dictionary) -> void:
-	# Mirror existing schema=1 numeric bounds; physical lens/matrix equivalence is not yet asserted.
+	# Keep the five-field saved pose contract. lens_zoom is existing project state,
+	# not an implicit write-back; both modes match the original host's math.
 	pose = {
 		"yaw": _bounded(values, "yaw", 0.0, -360.0, 360.0),
 		"pitch": _bounded(values, "pitch", 0.0, -85.0, 85.0),
@@ -582,9 +908,23 @@ func apply_pose(values: Dictionary) -> void:
 		"x": _bounded(values, "x", 0.0, -1.5, 1.5),
 		"y": _bounded(values, "y", 0.0, -1.5, 1.5)
 	}
-	pivot.rotation_degrees = Vector3(pose.pitch, pose.yaw, 0.0)
-	pivot.position = Vector3(pose.x, pose.y, 0.0)
-	pivot.scale = Vector3.ONE * float(pose.zoom)
+	# Android Matrix multiplies Rx then Ry; explicit basis avoids Euler order ambiguity.
+	var basis := Basis(Vector3.RIGHT,deg_to_rad(float(pose.pitch))) * Basis(Vector3.UP,deg_to_rad(float(pose.yaw)))
+	var scale_factor := 1.0 if lens_zoom else float(pose.zoom)
+	pivot.transform = Transform3D(basis.scaled(Vector3.ONE * scale_factor),Vector3.ZERO if lens_zoom else Vector3(pose.x,pose.y,0.0))
+	_apply_camera_projection()
+	_position_studio_spots()
+
+func _apply_camera_projection() -> void:
+	if not is_instance_valid(camera):
+		return
+	# Filament 1.56 uses a 24 mm vertical sensor and shift*2 in NDC.
+	var focal := BASE_FOCAL_MM * (float(pose.zoom) if lens_zoom else 1.0)
+	var height := CAMERA_NEAR * SENSOR_HEIGHT_MM / focal
+	# Frustum center translation has the opposite sign of image translation.
+	# Filament's aspect factor cancels against the horizontal frustum width.
+	var offset := Vector2(-float(pose.x),-float(pose.y)) * (height * 0.583333333) if lens_zoom else Vector2.ZERO
+	camera.set_frustum(height,offset,CAMERA_NEAR,CAMERA_FAR)
 
 func close_model() -> void:
 	if is_instance_valid(active_model):
@@ -601,5 +941,7 @@ func close_model() -> void:
 	visibility_supported = false
 	touches.clear()
 	gesture_changed = false
+	look_patch.clear()
+	look_source.clear()
 	active_id = ""
 	last_error = OK
