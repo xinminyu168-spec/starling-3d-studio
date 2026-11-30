@@ -148,6 +148,10 @@ input[type="range"] { width: 100%; accent-color: var(--amber); min-width: 0; }
 /* 减少动效：保留透明度变化，去掉位移和缩放 */
 @media (prefers-reduced-motion: reduce) { #load-bar { transition: none; } #af, .panel:not([hidden]), #card.in { animation: fade 160ms ease; } .bar button:active, .seg button:active, .tog:active { transform: none; } }
 
+/* 飞行升降 */
+#fly-ctl { position: fixed; z-index: 1; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); display: flex; gap: 12px; }
+#fly-ctl button { width: 72px; height: 56px; border-radius: 16px; border: 1px solid var(--faint); background: var(--glass-strong); color: var(--paper); font: 500 18px var(--font-body); touch-action: none; }
+#fly-ctl button:active { transform: scale(0.97); }
 /* 步行摇杆 */
 #stick { position: fixed; z-index: 1; width: 96px; height: 96px; margin: -48px 0 0 -48px; left: 22%; top: 72%; border-radius: 50%;
   border: 1px solid var(--faint); background: rgba(14, 24, 26, 0.28); pointer-events: none; opacity: .55; transition: opacity .2s ease; }
@@ -171,6 +175,7 @@ input[type="range"] { width: 100%; accent-color: var(--amber); min-width: 0; }
   <span class="meta" id="card-meta"></span>
 </div>
 <div id="stick" hidden><i></i></div>
+<div id="fly-ctl" hidden><button id="fly-down" type="button">降</button><button id="fly-up" type="button">升</button></div>
 <div id="toast" role="status" hidden></div>
 
 <div class="dock">
@@ -192,6 +197,7 @@ input[type="range"] { width: 100%; accent-color: var(--amber); min-width: 0; }
   <nav class="bar" aria-label="场景控制">
     <button id="btn-view" type="button"><span class="lbl">视角</span> <span class="val" id="view-name">潮井</span></button>
     <button id="btn-walk" type="button" aria-pressed="false">步行</button>
+    <button id="btn-fly" type="button" aria-pressed="false">飞行</button>
     <button id="btn-reset" type="button">复位</button>
     <button id="btn-pause" type="button" aria-pressed="false"><span id="pause-label">暂停</span></button>
     <button id="btn-tide" type="button" aria-expanded="false" aria-controls="panel-tide">潮汐 <span class="val" id="tide-val">2.00 m</span></button>

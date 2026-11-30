@@ -9,6 +9,7 @@ export class Walker {
     this.camera = camera; this.T = T; this.w = cfg.walk; this.path = cfg.path;
     this.pos = new THREE.Vector3(); this.yaw = 0; this.pitch = 0; this.feet = 0;
     this.move = new THREE.Vector2(); this.keys = new Set(); this.blocked = 0;
+    this.flying = false; this.up = 0; this.flyVel = new THREE.Vector3();   // 飞行：无重力，沿视线方向（含俯仰）+ 升降
   }
   place(x, z, yaw = this.yaw) { const wi = this.T.walkInfo(x, z); this.pos.set(x, wi.h, z); this.feet = wi.h; this.yaw = yaw; this.pitch = -0.05; }
   // 能否从当前位置走到 (x, z)
@@ -23,9 +24,24 @@ export class Walker {
     }
     return c.h;
   }
+  // 飞行：速度随离地高度加快（3–20 m/s），与地面保持 0.6 m 净空，最高 120 m；切回步行时落到最近的步道点
+  fly(dt, f, s) {
+    const k = this.keys, up = this.up + (k.has("e") ? 1 : 0) - (k.has("q") ? 1 : 0);
+    const cp = Math.cos(this.pitch), dir = new THREE.Vector3(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
+    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const want = dir.multiplyScalar(f).addScaledVector(right, s).add(new THREE.Vector3(0, up, 0));
+    if (want.length() > 1) want.normalize();
+    const g = this.T.heightW(this.pos.x, this.pos.z), alt = this.pos.y - g;
+    this.flyVel.lerp(want.multiplyScalar(clamp(3 + alt * 0.35, 3, 20)), 1 - Math.exp(-dt * 5));
+    this.pos.addScaledVector(this.flyVel, dt);
+    this.pos.x = clamp(this.pos.x, -250, 250); this.pos.z = clamp(this.pos.z, -250, 250);
+    this.pos.y = clamp(this.pos.y, this.T.heightW(this.pos.x, this.pos.z) + 0.6, 120);
+    const c = this.camera; c.position.copy(this.pos); c.rotation.set(this.pitch, this.yaw, 0, "YXZ"); c.updateMatrixWorld();
+  }
   step(dt) {
     const k = this.keys, f = (k.has("w") || k.has("arrowup") ? 1 : 0) - (k.has("s") || k.has("arrowdown") ? 1 : 0) + this.move.y;
     const s = (k.has("d") || k.has("arrowright") ? 1 : 0) - (k.has("a") || k.has("arrowleft") ? 1 : 0) + this.move.x;
+    if (this.flying) { this.fly(dt, f, s); return; }
     const len = Math.hypot(f, s);
     if (len > 0.01) {
       const m = Math.min(1, len), fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);

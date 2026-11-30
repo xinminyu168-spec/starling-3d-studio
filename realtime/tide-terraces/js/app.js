@@ -149,6 +149,7 @@ async function boot() {
   $("#btn-tide").addEventListener("click", () => openPanel("tide"));
   $("#btn-set").addEventListener("click", () => openPanel("set"));
   $("#btn-view").addEventListener("click", () => {
+    if (walker.flying) setFlying(false);
     if (walking) setWalking(false);
     presetIdx = (presetIdx + 1) % presets.length; goPreset(presetIdx); $("#view-name").textContent = presets[presetIdx].name;
   });
@@ -192,7 +193,27 @@ async function boot() {
     if (post) post.p.dofOn = !on && dofWanted && tier.dof > 0;
     resize();
   }
-  $("#btn-walk").addEventListener("click", () => setWalking(!walking));
+  $("#btn-walk").addEventListener("click", () => { if (walker.flying) setFlying(false); setWalking(!walking); });
+  // 飞行：在步行的基础上去掉重力和可走范围限制；切回步行时落到离当前位置最近的步道点（不会掉进池子或掉出地图）
+  function setFlying(on) {
+    if (on) {
+      if (!walking) setWalking(true);
+      walker.flying = true; walker.pos.set(camera.position.x, camera.position.y, camera.position.z);
+      toast("飞行：左下摇杆飞行，右侧拖动转向，右下「升 / 降」（桌面 WASD + Q / E）");
+    } else if (walker.flying) {
+      walker.flying = false; walker.up = 0;
+      let best = null, bd = 1e9;
+      for (const s of T.pathSamples) { const d = (s.x - camera.position.x) ** 2 + (s.y + camera.position.z) ** 2; if (d < bd && !s.bridge) { bd = d; best = s; } }
+      walker.place(best.x, -best.y, walker.yaw);
+    }
+    $("#btn-fly").setAttribute("aria-pressed", walker.flying); $("#fly-ctl").hidden = !walker.flying;
+  }
+  $("#btn-fly").addEventListener("click", () => setFlying(!walker.flying));
+  for (const [id, v] of [["#fly-up", 1], ["#fly-down", -1]]) {
+    const b = $(id);
+    b.addEventListener("pointerdown", e => { e.preventDefault(); walker.up = v; });
+    for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, () => { walker.up = 0; });
+  }
   let stickId = null, lookId = null, sx = 0, sy = 0, lx = 0, ly = 0;
   canvas.addEventListener("pointerdown", e => {
     if (!walking) return;
