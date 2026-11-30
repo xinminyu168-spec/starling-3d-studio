@@ -36,6 +36,7 @@ var pose_session: String = ""
 var save_view: Button
 var parts_button: Button
 var materials_button: Button
+var look_button: Button
 var geometry_changed: bool = false
 var materials_changed: bool = false
 var key_light: DirectionalLight3D
@@ -126,6 +127,7 @@ func _ready() -> void:
 			print("STARLING_GODOT_SAVE_BUTTON_CANVAS:", roundi(center.x), ",", roundi(center.y), ",", roundi(canvas_size.x), ",", roundi(canvas_size.y))
 			_report_control_center("PARTS", parts_button)
 			_report_control_center("MATERIALS", materials_button)
+			_report_control_center("LOOK", look_button)
 			print("STARLING_GODOT_ANDROID_FRAME_READY")
 
 # Compatibility renderer uses normalized energy rather than Filament lux/candela.
@@ -209,13 +211,14 @@ func _show_look() -> void:
 	var dialog := AcceptDialog.new()
 	dialog.title = "灯光与基础材质"
 	dialog.get_ok_button().text = "应用"
-	dialog.add_cancel_button("取消")
+	var cancel := dialog.add_cancel_button("取消")
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(420,520)
 	dialog.add_child(scroll)
 	var column := VBoxContainer.new()
 	scroll.add_child(column)
 	var controls: Dictionary = {}
+	var dirty: Dictionary = {}
 	var names := {"exposure":"曝光","key":"主光","ambient":"环境光","rough":"粗糙度","normal":"法线强度","reflect":"反射","lightProfile":"灯光方案","flat":"平光","cinematic":"电影光","portraitR4":"人像光"}
 	for field in LOOK_RANGES:
 		var label := Label.new()
@@ -231,19 +234,21 @@ func _show_look() -> void:
 		slider.editable = not (field in ["rough","normal","reflect"] and (not material_supported or tuning_skipped > 0))
 		column.add_child(slider)
 		controls[field] = slider
+		slider.value_changed.connect(func(_value: float): dirty[field] = true)
 	for field in LOOK_FLAGS:
 		var flag := CheckButton.new()
 		flag.text = names[field]
 		flag.button_pressed = bool(look[field])
 		column.add_child(flag)
 		controls[field] = flag
+		flag.toggled.connect(func(_value: bool): dirty[field] = true)
 	if not material_supported or tuning_skipped > 0:
 		var note := Label.new()
 		note.text = "部分材质不兼容，保留原参数"
 		column.add_child(note)
 	dialog.confirmed.connect(func():
 		var patch: Dictionary = {}
-		for field in controls:
+		for field in dirty:
 			var control: Control = controls[field]
 			if control is HSlider and control.editable and not is_equal_approx(control.value,float(look[field])):
 				patch[field] = control.value
@@ -256,6 +261,9 @@ func _show_look() -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
 	dialog.popup_centered()
+	_report_dialog_control("LOOK_EXPOSURE", controls["exposure"])
+	_report_dialog_control("LOOK_APPLY", dialog.get_ok_button())
+	_report_dialog_control("LOOK_CANCEL", cancel)
 
 func _position_studio_spots() -> void:
 	if not is_instance_valid(fill_light) or not is_instance_valid(rim_light):
@@ -354,6 +362,7 @@ func _add_preview_controls() -> void:
 	materials.pressed.connect(_show_materials)
 	layer.add_child(materials)
 	var lighting := Button.new()
+	look_button = lighting
 	lighting.position = Vector2(184,114)
 	lighting.custom_minimum_size = Vector2(160,56)
 	lighting.text = "灯光材质"

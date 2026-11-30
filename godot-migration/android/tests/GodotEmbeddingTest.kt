@@ -22,6 +22,7 @@ class GodotEmbeddingTest {
     private fun shell(command: String): String =
         android.os.ParcelFileDescriptor.AutoCloseInputStream(ins.uiAutomation.executeShellCommand(command))
             .bufferedReader().use { it.readText() }
+    private fun markerLogs():String = shell("logcat -d -e STARLING_")
     private fun waitFor(message:String, seconds:Int=90, check:()->Boolean) {
         val end=SystemClock.elapsedRealtime()+seconds*1000L
         while(SystemClock.elapsedRealtime()<end) {
@@ -259,7 +260,7 @@ class GodotEmbeddingTest {
                 val before=org.json.JSONObject(checkNotNull(projects.getString(projectKey,null)))
                 assertEquals(exposure,before.getDouble("exposure"),0.0001)
                 assertEquals(ambient,before.getDouble("ambient"),0.0001)
-                waitFor("$label: Godot did not render"){shell("logcat -d -t 2500").contains("STARLING_GODOT_ANDROID_FRAME_READY")}
+                waitFor("$label: Godot did not render"){markerLogs().contains("STARLING_GODOT_ANDROID_FRAME_READY")}
                 SystemClock.sleep(800)
                 val frame=captureFrame(label)
                 File(output,"lighting-$label.png").outputStream().use{frame.compress(Bitmap.CompressFormat.PNG,100,it)}
@@ -336,7 +337,7 @@ class GodotEmbeddingTest {
                 val before=org.json.JSONObject(checkNotNull(projects.getString(projectKey,null)))
                 assertEquals(org.json.JSONArray(hiddenNodes).toString(),before.getJSONArray("hiddenNodes").toString())
                 assertEquals(org.json.JSONArray(hiddenLayers).toString(),before.getJSONArray("hiddenLayers").toString())
-                waitFor("$label: Godot did not render"){shell("logcat -d -t 2500").contains("STARLING_GODOT_ANDROID_FRAME_READY")}
+                waitFor("$label: Godot did not render"){markerLogs().contains("STARLING_GODOT_ANDROID_FRAME_READY")}
                 SystemClock.sleep(800)
                 val frame=captureFrame(label)
                 File(output,"visibility-$label.png").outputStream().use{frame.compress(Bitmap.CompressFormat.PNG,100,it)}
@@ -408,16 +409,24 @@ class GodotEmbeddingTest {
             .put("hiddenLayers",org.json.JSONArray(listOf(0,1))).put("exposure",1.2)
             .put("effects",org.json.JSONObject().put("0","metal")))
         fun state()=org.json.JSONObject(checkNotNull(projects.getString(key,null)))
-        fun logs()=shell("logcat -d -t 2500")
+        fun logs()=markerLogs()
+        val cachedCenters=mutableMapOf<String,List<Int>>()
+        fun center(marker:String):List<Int> {
+            var found:List<Int>?=null
+            val pattern=Regex(marker+":[0-9]+,[0-9]+,[0-9]+,[0-9]+")
+            waitFor("$marker coordinates missing",15){
+                found=pattern.findAll(logs()).lastOrNull()?.value?.substringAfter(':')?.split(',')?.map{it.toInt()}
+                found!=null
+            }
+            return checkNotNull(found)
+        }
         fun shot(label:String):Bitmap {
             val frame=captureFrame(label)
             File(output,"visibility-ui-$label.png").outputStream().use{frame.compress(Bitmap.CompressFormat.PNG,100,it)}
             return frame
         }
         fun tap(marker:String,label:String) {
-            val pattern=Regex(marker+":[0-9]+,[0-9]+,[0-9]+,[0-9]+")
-            waitFor("$label coordinates missing",15){pattern.containsMatchIn(logs())}
-            val match=pattern.findAll(logs()).last().value.substringAfter(':').split(',').map{it.toInt()}
+            val match=cachedCenters[marker]?:center(marker)
             val frame=shot(label)
             try{
                 val (x,y)=physicalCanvasPoint(frame,match[0],match[1],match[2],match[3])
@@ -440,6 +449,8 @@ class GodotEmbeddingTest {
                     shell("logcat -c")
                     scenario.onActivity{a->MainActivity::class.java.getDeclaredMethod("openGodotPreview").apply{isAccessible=true}.invoke(a)}
                     waitFor("Godot not rendered"){logs().contains("STARLING_GODOT_ANDROID_FRAME_READY")}
+                    cachedCenters.clear()
+                    for(marker in listOf("STARLING_GODOT_SAVE_BUTTON_CANVAS","STARLING_GODOT_CONTROL_PARTS","STARLING_GODOT_CONTROL_MATERIALS"))cachedCenters[marker]=center(marker)
                     SystemClock.sleep(500)
                 }
                 fun returned(){
@@ -495,6 +506,137 @@ class GodotEmbeddingTest {
                 File(output,"visibility-ui-save.json").writeText(org.json.JSONObject()
                     .put("sourceHash",hash).put("discardVerified",true).put("explicitSaveVerified",true)
                     .put("activityRecreated",true).put("reopened",true).toString(2))
+            }
+        }finally{
+            val edit=projects.edit()
+            if(previous==null)edit.remove("lastModel")else edit.putString("lastModel",previous)
+            if(previousState==null)edit.remove(key)else edit.putString(key,previousState)
+            edit.commit()
+            if(previousState==null && previous!=file.name)file.delete()
+        }
+    }
+
+    @Test fun actualLookControlsCancelDiscardSaveAndReopen() {
+        val file=ins.context.assets.open("fixture.glb").use{ModelFiles.install(ctx,it)}
+        val hash=ModelFiles.digest(file)
+        val output=File(ctx.getExternalFilesDir(null),"godot-evidence").apply{mkdirs()}
+        val projects=ctx.getSharedPreferences("studio_model_projects",0)
+        val key="project-"+file.name
+        val previous=projects.getString("lastModel",null)
+        val previousState=projects.getString(key,null)
+        val baseline=ProjectArchive.normalize(org.json.JSONObject().put("schema",1)
+            .put("exposure",0.55).put("ambient",1.0).put("key",0.0)
+            .put("flat",false).put("cinematic",false).put("lightProfile",0).put("rough",1.137))
+        fun state()=org.json.JSONObject(checkNotNull(projects.getString(key,null)))
+        fun logs()=markerLogs()
+        val cachedCenters=mutableMapOf<String,List<Int>>()
+        fun center(marker:String):List<Int> {
+            var found:List<Int>?=null
+            val pattern=Regex(marker+":[0-9]+,[0-9]+,[0-9]+,[0-9]+")
+            waitFor("$marker coordinates missing",15){
+                found=pattern.findAll(logs()).lastOrNull()?.value?.substringAfter(':')?.split(',')?.map{it.toInt()}
+                found!=null
+            }
+            return checkNotNull(found)
+        }
+        fun shot(label:String):Bitmap {
+            val frame=captureFrame(label)
+            File(output,"look-ui-$label.png").outputStream().use{frame.compress(Bitmap.CompressFormat.PNG,100,it)}
+            return frame
+        }
+        fun tap(marker:String,label:String) {
+            val match=cachedCenters[marker]?:center(marker)
+            val frame=shot(label)
+            try{
+                val (x,y)=physicalCanvasPoint(frame,match[0],match[1],match[2],match[3])
+                assertTrue("$label tap failed",device.click(x,y))
+            }finally{frame.recycle()}
+        }
+        try{
+            assertTrue(projects.edit().putString("lastModel",file.name).putString(key,baseline.toString()).commit())
+            ActivityScenario.launch(MainActivity::class.java).use{scenario->
+                fun loaded():Boolean {
+                    var ready=false
+                    if(scenario.state==Lifecycle.State.RESUMED)scenario.onActivity{a->
+                        fun read(n:String)=MainActivity::class.java.getDeclaredField(n).apply{isAccessible=true}.get(a)
+                        ready=read("loadedModelFile")==file && read("loading")==false && read("candidateImporting")==false
+                    }
+                    return ready
+                }
+                fun open(){
+                    waitFor("Original workspace not loaded"){loaded()}
+                    shell("logcat -c")
+                    scenario.onActivity{a->MainActivity::class.java.getDeclaredMethod("openGodotPreview").apply{isAccessible=true}.invoke(a)}
+                    waitFor("Godot not rendered"){logs().contains("STARLING_GODOT_ANDROID_FRAME_READY")}
+                    cachedCenters.clear()
+                    for(marker in listOf("STARLING_GODOT_SAVE_BUTTON_CANVAS","STARLING_GODOT_CONTROL_LOOK"))cachedCenters[marker]=center(marker)
+                    SystemClock.sleep(500)
+                }
+                fun returned(){
+                    waitFor("Host did not resume",30){scenario.state==Lifecycle.State.RESUMED}
+                    waitFor("Preview process remains",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
+                    waitFor("Original model not restored"){loaded()}
+                    assertEquals(hash,ModelFiles.digest(file))
+                }
+                waitFor("Initial model not loaded"){loaded()}
+                val before=state()
+                var savedExposure=0.0
+                for(round in 0..1){
+                    open()
+                    val low=shot("$round-low")
+                    try{
+                        // First edit the slider but cancel the dialog: no look patch.
+                        if(round==0){
+                            tap("STARLING_GODOT_CONTROL_LOOK","cancel-menu")
+                            tap("STARLING_GODOT_CONTROL_LOOK_EXPOSURE","cancel-slider")
+                            tap("STARLING_GODOT_CONTROL_LOOK_CANCEL","cancel-button")
+                            SystemClock.sleep(500)
+                            assertFalse("Canceled dialog applied look",logs().contains("STARLING_GODOT_VISIBILITY_FRAME:LOOK_APPLIED"))
+                            assertEquals(before.getDouble("exposure"),state().getDouble("exposure"),0.0001)
+                            // Remove old dialog markers, retaining cached root controls.
+                            shell("logcat -c")
+                        }
+                        tap("STARLING_GODOT_CONTROL_LOOK","$round-look-menu")
+                        tap("STARLING_GODOT_CONTROL_LOOK_EXPOSURE","$round-exposure-slider")
+                        tap("STARLING_GODOT_CONTROL_LOOK_APPLY","$round-apply")
+                        waitFor("Look click not rendered",15){logs().contains("STARLING_GODOT_VISIBILITY_FRAME:LOOK_APPLIED")}
+                        SystemClock.sleep(500)
+                        val changed=shot("$round-changed")
+                        try{
+                            assertViewportContrast(changed,"edited exposure")
+                            assertFrameChanged(low,changed,"actual exposure slider")
+                        }finally{changed.recycle()}
+                    }finally{low.recycle()}
+                    if(round==0){
+                        device.pressBack()
+                        returned()
+                        val discarded=state()
+                        for(k in before.keys())assertEquals("Discard changed $k",before.get(k).toString(),discarded.get(k).toString())
+                    }else{
+                        tap("STARLING_GODOT_SAVE_BUTTON_CANVAS","save")
+                        waitFor("Explicit save not emitted",15){logs().contains("STARLING_GODOT_POSE_EXPLICIT_SAVE")}
+                        returned()
+                        assertTrue("Host did not commit",logs().contains("STARLING_GODOT_POSE_COMMITTED"))
+                        val saved=state()
+                        savedExposure=saved.getDouble("exposure")
+                        assertTrue("Exposure slider did not persist",savedExposure>0.8 && savedExposure<=1.7)
+                        for(k in before.keys())if(k !in setOf("exposure","yaw","pitch","zoom","x","y"))
+                            assertEquals("Save changed unrelated $k",before.get(k).toString(),saved.get(k).toString())
+                    }
+                }
+                scenario.recreate()
+                waitFor("Recreated workspace not loaded"){loaded()}
+                assertEquals(savedExposure,state().getDouble("exposure"),0.0001)
+                open()
+                val reopened=shot("reopened")
+                try{assertViewportContrast(reopened,"saved exposure after recreation")}finally{reopened.recycle()}
+                device.pressBack()
+                returned()
+                assertEquals(savedExposure,state().getDouble("exposure"),0.0001)
+                File(output,"look-ui-save.json").writeText(org.json.JSONObject()
+                    .put("sourceHash",hash).put("cancelVerified",true).put("discardVerified",true)
+                    .put("explicitSaveVerified",true).put("activityRecreated",true)
+                    .put("savedExposure",savedExposure).toString(2))
             }
         }finally{
             val edit=projects.edit()
@@ -563,10 +705,10 @@ class GodotEmbeddingTest {
                     }
                     val baseline=org.json.JSONObject(checkNotNull(projects.getString("project-"+file.name,null)))
                     waitFor("Old engine did not release model",10){
-                        shell("logcat -d -t 2500").contains("STARLING_FILAMENT_MODEL_RELEASED")
+                        markerLogs().contains("STARLING_FILAMENT_MODEL_RELEASED")
                     }
                     waitFor("Godot did not complete rendered frame",if(large)180 else 90) {
-                        shell("logcat -d -t 2500").contains("STARLING_GODOT_ANDROID_FRAME_READY")
+                        markerLogs().contains("STARLING_GODOT_ANDROID_FRAME_READY")
                     }
                     SystemClock.sleep(800)
                     val bitmap=captureFrame("$prefix initial frame")
@@ -579,10 +721,10 @@ class GodotEmbeddingTest {
                     // modest rotation that keeps the textured face in view.
                     assertTrue("Touch swipe injection failed",device.swipe(device.displayWidth/3,device.displayHeight/2,device.displayWidth/3+device.displayWidth/8,device.displayHeight/2,30))
                     waitFor("Godot did not process touchscreen rotation",15){
-                        shell("logcat -d -t 2500").contains("STARLING_GODOT_GESTURE_APPLIED")
+                        markerLogs().contains("STARLING_GODOT_GESTURE_APPLIED")
                     }
                     waitFor("Godot did not render after touchscreen rotation",30){
-                        shell("logcat -d -t 2500").contains("STARLING_GODOT_GESTURE_FRAME_READY")
+                        markerLogs().contains("STARLING_GODOT_GESTURE_FRAME_READY")
                     }
                     val after=captureFrame("$prefix rotated frame")
                     // Persist even failing frames for root-cause diagnosis.
@@ -594,13 +736,13 @@ class GodotEmbeddingTest {
                     // cycle taps the actual on-screen save button, not a test-only method.
                     val save=!large && round==1
                     if(save){
-                        val log=shell("logcat -d -t 2500")
+                        val log=markerLogs()
                         val center=Regex("STARLING_GODOT_SAVE_BUTTON_CANVAS:([0-9]+),([0-9]+),([0-9]+),([0-9]+)").findAll(log).lastOrNull()
                             ?: throw AssertionError("Actual save button canvas center unavailable")
                         val (x,y)=physicalCanvasPoint(after,center.groupValues[1].toInt(),center.groupValues[2].toInt(),center.groupValues[3].toInt(),center.groupValues[4].toInt())
                         assertTrue("Save button outside screen",x in 0 until device.displayWidth && y in 0 until device.displayHeight)
                         assertTrue("Save tap failed",device.click(x,y))
-                        waitFor("Save button did not write result",15){shell("logcat -d -t 2500").contains("STARLING_GODOT_POSE_EXPLICIT_SAVE")}
+                        waitFor("Save button did not write result",15){markerLogs().contains("STARLING_GODOT_POSE_EXPLICIT_SAVE")}
                     }else device.pressBack()
                     after.recycle()
                     waitFor("Original activity did not resume",30){scenario.state==Lifecycle.State.RESUMED}
@@ -616,7 +758,7 @@ class GodotEmbeddingTest {
                         else if(!save)assertEquals("Discard changed $key",baseline.getDouble(key),state.getDouble(key),0.0001)
                     }
                     if(save){
-                        assertTrue("Save must commit to original workspace",shell("logcat -d -t 2500").contains("STARLING_GODOT_POSE_COMMITTED"))
+                        assertTrue("Save must commit to original workspace",markerLogs().contains("STARLING_GODOT_POSE_COMMITTED"))
                         assertTrue("Rotation was not persisted",kotlin.math.abs(state.getDouble("yaw")-baseline.getDouble("yaw"))>1.0)
                         scenario.recreate()
                         waitFor("Original workspace did not reload after recreation"){loaded()}
