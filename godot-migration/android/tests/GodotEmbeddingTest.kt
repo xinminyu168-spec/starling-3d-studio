@@ -669,25 +669,25 @@ class GodotEmbeddingTest {
             }
             assertTrue(ui.edit().putBoolean("preferGodot",true).commit())
             assertTrue(projects.edit().putString("lastModel",file.name).putString(projectKey,baseline.toString()).commit())
+            fun loaded(scenario:ActivityScenario<MainActivity>):Boolean{
+                var ready=false
+                if(scenario.state==Lifecycle.State.RESUMED)scenario.onActivity{a->
+                    fun read(n:String)=MainActivity::class.java.getDeclaredField(n).apply{isAccessible=true}.get(a)
+                    ready=read("loadedModelFile")==file && read("loading")==false && read("candidateImporting")==false
+                }
+                return ready
+            }
+            fun libraryOpen(scenario:ActivityScenario<MainActivity>){
+                scenario.onActivity{a->
+                    MainActivity::class.java.getDeclaredMethod("openLibraryModel",File::class.java,Boolean::class.javaPrimitiveType!!)
+                        .apply{isAccessible=true}.invoke(a,file,false)
+                }
+            }
             ActivityScenario.launch(MainActivity::class.java).use{scenario->
-                fun loaded():Boolean{
-                    var ready=false
-                    if(scenario.state==Lifecycle.State.RESUMED)scenario.onActivity{a->
-                        fun read(n:String)=MainActivity::class.java.getDeclaredField(n).apply{isAccessible=true}.get(a)
-                        ready=read("loadedModelFile")==file && read("loading")==false && read("candidateImporting")==false
-                    }
-                    return ready
-                }
-                fun libraryOpen(){
-                    scenario.onActivity{a->
-                        MainActivity::class.java.getDeclaredMethod("openLibraryModel",File::class.java,Boolean::class.javaPrimitiveType!!)
-                            .apply{isAccessible=true}.invoke(a,file,false)
-                    }
-                }
-                waitFor("Original workspace startup not loaded"){loaded()}
+                waitFor("Original workspace startup not loaded"){loaded(scenario)}
                 assertTrue("Startup should stay in original workspace",shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty())
                 shell("logcat -c")
-                libraryOpen()
+                libraryOpen(scenario)
                 waitFor("Preferred route not taken"){markerLogs().contains("STARLING_GODOT_PREFERRED_ROUTE")}
                 waitFor("Preferred Godot did not render"){markerLogs().contains("STARLING_GODOT_ANDROID_FRAME_READY")}
                 val frame=captureFrame("preferred engine")
@@ -695,28 +695,35 @@ class GodotEmbeddingTest {
                 device.pressBack()
                 waitFor("Original activity not resumed"){scenario.state==Lifecycle.State.RESUMED}
                 waitFor("Godot preview did not terminate",15){shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty()}
-                waitFor("Original model did not recover"){loaded()}
+                waitFor("Original model did not recover"){loaded(scenario)}
                 SystemClock.sleep(1500)
                 assertTrue("Returning must not reopen Godot",shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty())
                 assertEquals(1,Regex("STARLING_GODOT_PREFERRED_ROUTE").findAll(markerLogs()).count())
                 assertTrue(ui.edit().putBoolean("preferGodot",false).commit())
                 shell("logcat -c")
-                libraryOpen()
+                libraryOpen(scenario)
                 SystemClock.sleep(1000)
-                assertTrue(loaded())
+                assertTrue(loaded(scenario))
                 assertFalse(markerLogs().contains("STARLING_GODOT_PREFERRED_ROUTE"))
-                // Restore an existing advanced-effect project from disk, not a test-only routing flag.
-                val advanced=org.json.JSONObject(checkNotNull(projects.getString(projectKey,null)))
-                    .put("effects",org.json.JSONObject().put("0","skin"))
-                assertTrue(projects.edit().putString(projectKey,advanced.toString()).commit())
-                assertTrue(ui.edit().putBoolean("preferGodot",true).commit())
-                scenario.recreate()
-                waitFor("Advanced project did not restore"){loaded()}
+            }
+            // Close the old Activity first: its onPause autosaves the in-memory project.
+            // Seed a saved advanced effect only after that write, then launch a fresh host.
+            val advanced=org.json.JSONObject(checkNotNull(projects.getString(projectKey,null)))
+                .put("effects",org.json.JSONObject().put("0","skin"))
+            assertTrue(projects.edit().putString(projectKey,advanced.toString()).commit())
+            assertTrue(ui.edit().putBoolean("preferGodot",true).commit())
+            ActivityScenario.launch(MainActivity::class.java).use{scenario->
+                waitFor("Advanced project did not restore"){loaded(scenario)}
+                scenario.onActivity{a->
+                    val effects=MainActivity::class.java.getDeclaredField("layerEffects")
+                        .apply{isAccessible=true}.get(a) as Map<*,*>
+                    assertEquals("Advanced effect fixture was not restored before routing", "skin", effects[0])
+                }
                 shell("logcat -c")
-                libraryOpen()
+                libraryOpen(scenario)
                 waitFor("Advanced effect was not rejected"){markerLogs().contains("STARLING_GODOT_PREFERRED_REJECTED:effects")}
                 assertFalse(markerLogs().contains("STARLING_GODOT_PREFERRED_ROUTE"))
-                assertTrue(loaded())
+                assertTrue(loaded(scenario))
                 assertTrue(shell("pidof com.xs.character.viewer:godot_preview").trim().isEmpty())
                 assertEquals("skin",org.json.JSONObject(checkNotNull(projects.getString(projectKey,null))).getJSONObject("effects").getString("0"))
                 assertEquals(hash,ModelFiles.digest(file))
