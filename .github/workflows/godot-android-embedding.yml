@@ -1,5 +1,7 @@
 name: Godot Android embedding probe
 on:
+  push:
+    branches: ['fix/godot-embedded-effect-test']
   pull_request:
     branches: [main]
     paths: ['native-v3/**','godot-migration/**','.github/workflows/godot-android-embedding.yml']
