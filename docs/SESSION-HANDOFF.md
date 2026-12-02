@@ -191,3 +191,19 @@ User explicitly confirmed the installed 9.9.1 candidate works and authorized con
 
 ### V9.9.1 / Build103 production confirmed
 Publication run 46313675197 job 141505552676 succeeded on merge 6260c07e29cee4b8d14099a1ae35b7946beeb063; matching main native 46313675237 succeeded. Production commit 4a8c96336fb8e9d703517f06c519bfdc53be8b8a manifest enabled version 103/9.9.1, original certificate 065d80ddf51e5a7cbc881900351ee355cdd8aa2447fee0a959d0391ecc02c7ba, SHA256 cbb91f51ba5bbed49ceddb15c6faf78e2f18466ddf1e4d20bf73eb12ff002a23, 84163117 bytes; APK blob 26fc6389693b09c0f7a0a7c7aff5104e845116c1 size matches. SDK checks and exact source equivalence confirmed in publication log. User accepted installed candidate; raw public HTTP download not independently repeated. Additional post-merge direct-render run 46313675166 failed in ModelLibraryTest with ActivityScenario onActivity destroyed NPE after relaunch; evidence artifact 15331485245 shows no app FATAL EXCEPTION before this failure, cause not yet established. Retry failed job requested; investigate before next candidate. Next stage complete supported project state persistence, legacy export compatibility, then Godot default-switch gate. Keep 103 production unchanged, AAA polish deferred.
+
+### 空境花园（garden/）第一版：开放世界画笔游戏原型（独立功能分支，未集成 APK，未发布）
+User request (2026-12-02): reproduce, and if possible surpass, a demo video of a cozy Three.js garden-painting game. The scene must be an open world instead of an island. The game must run standalone and also embed into the separate 「空境APP」, which is not in this repo. Later it should grow into an Unreal-like builder. Decisions confirmed with the user: Three.js web stack; v1 = brushes only (building mode deferred to v2); no APK integration or release this round.
+- **Location and branch.** Branch `claude/garden-game-prototype-vsnwnu`, new top-level `garden/` (Vite 8 + TypeScript + three 0.187). No file outside `garden/` changed except this note. No CI workflow, `native-v3`, WebView allowlist, release asset allowlist or update manifest was touched. No workflow triggers on `garden/**`.
+- **Features.**
+  - World: chunked streaming open world (48m chunks, 7x7 around focus), purple rock cliffs, procedural forests, paths and flowers, and a starter garden (big pine, stone-ring pond, daisies, fireflies).
+  - Brushes, 12 tools with 2–4 controls each: grass, flowers, bushes, trees, stones (closing a ring auto-fills a pond), path, water (widens ponds), eraser, undo/redo, light/fireflies with a moon dial, wind, and a day/night fade.
+  - Saving: IndexedDB autosave plus JSON export/import.
+  - Embedding: bridge protocol v1 (postMessage, `window.KongjingHost` and the WKWebView handler), documented in `garden/EMBED.md`.
+  - Input: touch gestures, plus automatic quality downgrade.
+- **Tests.**
+  - `npm run test`: 24/24 vitest.
+  - `npm run build`: tsc plus vite, OK; JS bundle 676 KB / 178 KB gzip.
+  - `npm run smoke`: Playwright drives every brush in swiftshader Chromium. 15/15 passed on the dev server and on the `vite preview` build: ring→pond, water widening, undo, open-world streaming to (400,-350), save round trip, bridge errors and saves, no page errors.
+- **Not verified.** Real-GPU frame rate and behaviour on a physical phone (swiftshader measures about 20 fps, which says nothing about real performance). Integration into any APP.
+- **Next.** User playtest and feel tuning. Then v2 building mode (asset library, gizmo, grid-snapped building modules, GLB import). APK/APP integration is a separate release task under the signing rules above.

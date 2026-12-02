@@ -1,0 +1,108 @@
+@import '@fontsource/patrick-hand/400.css';
+
+:root {
+  --panel: rgba(44, 34, 92, 0.78);
+  --panel-edge: rgba(255, 255, 255, 0.08);
+  --ink: #fbf8ff;
+  --fill: #d9ef8a;
+  --font: 'Patrick Hand', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #2a2650; font-family: var(--font); color: var(--ink); }
+body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+canvas#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: none; outline: none; }
+button { font-family: inherit; color: inherit; }
+
+/* ---------- 加载 ---------- */
+.loader { position: fixed; inset: 0; display: grid; place-items: center; background: #2a2650; z-index: 50; transition: opacity 0.8s ease; font-size: 22px; letter-spacing: 1px; }
+.loader.hide { opacity: 0; pointer-events: none; }
+.loader .dots span { display: inline-block; width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: #e6ff8c; box-shadow: 0 0 12px #e6ff8c; animation: blink 1.2s infinite ease-in-out; }
+.loader .dots span:nth-child(2) { animation-delay: 0.2s; }
+.loader .dots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes blink { 0%, 100% { opacity: 0.2; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-4px); } }
+
+/* ---------- 十字准星 ---------- */
+.crosshair { position: fixed; left: -9px; top: -9px; width: 18px; height: 18px; pointer-events: none; z-index: 30; display: none; }
+.crosshair::before, .crosshair::after { content: ''; position: absolute; background: #fff; border-radius: 1px; box-shadow: 0 0 2px rgba(0,0,0,0.35); }
+.crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
+.crosshair::after { top: 8px; left: 0; height: 2px; width: 18px; }
+
+/* ---------- 工具栏 ---------- */
+.ui { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+.toolbar { position: absolute; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; pointer-events: auto; padding: 6px 10px; }
+.tool { position: relative; width: 46px; height: 46px; border: 0; padding: 0; background: none; cursor: pointer; transition: transform 0.18s cubic-bezier(.3,1.6,.5,1); }
+.tool.group { margin-left: 14px; }
+.tool .disc { position: absolute; inset: 4px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 -3px 0 rgba(0,0,0,0.18), 0 3px 8px rgba(10, 5, 40, 0.35); transition: transform 0.18s, filter 0.18s; }
+.tool .disc svg { width: 78%; height: 78%; }
+.tool:hover .disc { transform: translateY(-2px); filter: brightness(1.08); }
+.tool.active { transform: scale(1.22); z-index: 2; }
+.tool.active::before { content: ''; position: absolute; inset: -9px; border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, rgba(255,240,180,0.95) 0deg 7deg, transparent 7deg 30deg);
+  -webkit-mask: radial-gradient(circle, transparent 58%, #000 60%, #000 72%, transparent 74%);
+  mask: radial-gradient(circle, transparent 58%, #000 60%, #000 72%, transparent 74%);
+  animation: spin 12s linear infinite; }
+.tool.bump .disc { animation: bump 0.35s cubic-bezier(.3,1.6,.5,1); }
+@keyframes bump { 0% { transform: scale(0.85); } 100% { transform: scale(1); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- 悬停提示 ---------- */
+.tip { position: fixed; transform: translate(-50%, -100%); background: rgba(36, 26, 78, 0.92); padding: 3px 10px 4px; border-radius: 8px; font-size: 17px; white-space: nowrap; opacity: 0; transition: opacity 0.15s; pointer-events: none; }
+.tip.show { opacity: 1; }
+.tip kbd { font-family: inherit; display: inline-block; margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 5px; background: rgba(255,255,255,0.16); border-bottom: 2px solid rgba(0,0,0,0.25); text-align: center; font-size: 14px; }
+
+/* ---------- 属性面板 ---------- */
+.panel { position: fixed; pointer-events: auto; background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px; padding: 10px 14px 12px; min-width: 200px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 8px 24px rgba(12, 6, 40, 0.35); opacity: 0; transform: translateY(6px); transition: opacity 0.18s, transform 0.18s; }
+.panel.show { opacity: 1; transform: none; }
+.panel .rows { display: flex; flex-direction: column; gap: 6px; }
+.panel .row { display: grid; grid-template-columns: 86px 1fr; align-items: center; gap: 10px; min-height: 26px; }
+.panel label { font-size: 18px; line-height: 1; white-space: nowrap; }
+.with-dial { display: flex; gap: 14px; align-items: center; }
+.slider { position: relative; height: 22px; width: 130px; cursor: pointer; touch-action: none; }
+.slider::before { content: ''; position: absolute; left: 0; right: 0; top: 9px; height: 5px; border-radius: 3px; background: rgba(10, 6, 40, 0.55); }
+.slider .fill { position: absolute; left: 0; top: 9px; height: 5px; border-radius: 3px; background: var(--fill); }
+.slider .thumb { position: absolute; top: 4px; width: 15px; height: 15px; margin-left: -7.5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.35); transition: transform 0.12s; }
+.slider.drag .thumb, .slider:hover .thumb { transform: scale(1.2); }
+.dots { display: flex; gap: 9px; }
+.dot { position: relative; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.25); background: var(--c); cursor: pointer; padding: 0; transition: transform 0.15s; }
+.dot:hover { transform: scale(1.12); }
+.dot.on { transform: scale(1.18); border-color: #fff; }
+.dot.on::after { content: ''; position: absolute; inset: -7px; border-radius: 50%;
+  background: repeating-conic-gradient(rgba(255,240,180,0.95) 0deg 10deg, transparent 10deg 45deg);
+  -webkit-mask: radial-gradient(circle, transparent 60%, #000 62%, #000 76%, transparent 78%);
+  mask: radial-gradient(circle, transparent 60%, #000 62%, #000 76%, transparent 78%); }
+.dial { position: relative; width: 78px; height: 78px; border-radius: 50%; background: radial-gradient(circle at 50% 45%, rgba(255,255,255,0.12), rgba(10,6,40,0.5)); border: 2px solid rgba(255,255,255,0.18); cursor: grab; touch-action: none; flex: none; }
+.dial.small { width: 44px; height: 44px; }
+.dial .dial-icon { position: absolute; inset: 28%; opacity: 0.9; }
+.dial .dial-icon svg { width: 100%; height: 100%; }
+.dial .knob { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #ffe58a; box-shadow: 0 0 10px #ffe58a; }
+.dial.small .knob { width: 10px; height: 10px; margin: -5px 0 0 -5px; }
+.icon-btn { width: 30px; height: 30px; border-radius: 50%; border: 0; background: #e88a3a; cursor: pointer; padding: 5px; }
+.icon-btn svg { width: 100%; height: 100%; }
+
+/* ---------- 菜单 ---------- */
+.menu { position: fixed; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); pointer-events: auto; }
+.menu-btn { width: 42px; height: 42px; border-radius: 50%; border: 0; background: var(--panel); cursor: pointer; padding: 6px; box-shadow: 0 4px 12px rgba(10,5,40,0.3); }
+.menu-btn svg { width: 100%; height: 100%; }
+.menu-list { position: absolute; right: 0; top: 50px; display: none; flex-direction: column; min-width: 170px; background: var(--panel); border-radius: 14px; padding: 6px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.menu-list.show { display: flex; }
+.menu-item { text-align: left; border: 0; background: none; padding: 8px 12px; font-size: 18px; border-radius: 9px; cursor: pointer; }
+.menu-item:hover { background: rgba(255,255,255,0.1); }
+
+/* ---------- 提示条 ---------- */
+.toast { position: fixed; left: 50%; top: max(18px, env(safe-area-inset-top)); transform: translate(-50%, -8px); background: rgba(36, 26, 78, 0.85); padding: 7px 16px 8px; border-radius: 12px; font-size: 18px; opacity: 0; transition: opacity 0.3s, transform 0.3s; pointer-events: none; max-width: calc(100vw - 120px); text-align: center; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (max-width: 720px) {
+  .toolbar { gap: 1px; padding: 2px; bottom: max(10px, env(safe-area-inset-bottom)); }
+  .tool { --s: min(38px, calc((100vw - 28px) / 12.5)); width: var(--s); height: var(--s); flex: none; }
+  .tool .disc { inset: 2px; }
+  .tool.group { margin-left: 4px; }
+  .tool.active { transform: scale(1.15); }
+  .tool.active::before { inset: -6px; }
+  .panel { padding: 8px 12px 10px; }
+  .panel .row { grid-template-columns: 70px 1fr; }
+  .slider { width: 112px; }
+  .panel label { font-size: 16px; }
+  .dial { width: 64px; height: 64px; }
+}
