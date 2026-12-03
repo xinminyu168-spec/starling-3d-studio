@@ -9,6 +9,7 @@ cd garden
 npm install
 npm run dev        # 开发：http://localhost:5173
 npm run build      # 产物在 dist/（相对路径，可放进任意 WebView / 静态目录）
+npm run build:web  # 在线试玩版：dist-web/，three.js 走 jsdelivr CDN（固定 0.187.0），只含本项目代码
 npm run test       # 单元测试（vitest）
 npm run smoke      # 端到端冒烟：先 build，再用浏览器驱动每个画笔并截图
 ```

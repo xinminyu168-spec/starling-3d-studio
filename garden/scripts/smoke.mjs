@@ -15,7 +15,9 @@ mkdirSync(OUT, { recursive: true });
 let server = null;
 let base = process.env.SMOKE_URL;
 if (!base) {
-  server = spawn('npx', ['vite', 'preview', '--port', '4173', '--strictPort'], { stdio: 'ignore' });
+  // SMOKE_DIST=dist-web 测试网页版构建（three.js 走 CDN）
+  const outDir = process.env.SMOKE_DIST || 'dist';
+  server = spawn('npx', ['vite', 'preview', '--port', '4173', '--strictPort', '--outDir', outDir], { stdio: 'ignore' });
   base = 'http://localhost:4173/';
   await new Promise((r) => setTimeout(r, 2500));
 }
@@ -31,6 +33,23 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, dev
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+
+// SMOKE_CDN_MAP=1：测试环境无法访问 CDN 时，把 jsdelivr 上同版本的 three.js 映射到本地 node_modules
+if (process.env.SMOKE_CDN_MAP) {
+  const { readFile } = await import('node:fs/promises');
+  const THREE_DIR = resolve('node_modules/three');
+  const version = JSON.parse(await readFile(resolve(THREE_DIR, 'package.json'), 'utf8')).version;
+  await page.route('https://cdn.jsdelivr.net/npm/three@*/**', async (route) => {
+    const url = new URL(route.request().url());
+    const m = url.pathname.match(/^\/npm\/three@([^/]+)\/(.+)$/);
+    if (!m || m[1] !== version) return route.fulfill({ status: 404, body: `version mismatch: page wants ${m?.[1]}, local ${version}` });
+    try {
+      const body = await readFile(resolve(THREE_DIR, m[2]));
+      await route.fulfill({ status: 200, body, headers: { 'content-type': 'text/javascript', 'access-control-allow-origin': '*' } });
+    } catch { await route.fulfill({ status: 404, body: 'not found' }); }
+  });
+  await page.route('https://fonts.googleapis.com/**', (route) => route.fulfill({ status: 200, body: '', headers: { 'content-type': 'text/css' } }));
+}
 
 try {
   await page.goto(`${base}?autosave=0&quality=low&lang=zh`);

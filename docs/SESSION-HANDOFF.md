@@ -207,3 +207,15 @@ User request (2026-12-02): reproduce, and if possible surpass, a demo video of a
   - `npm run smoke`: Playwright drives every brush in swiftshader Chromium. 15/15 passed on the dev server and on the `vite preview` build: ring→pond, water widening, undo, open-world streaming to (400,-350), save round trip, bridge errors and saves, no page errors.
 - **Not verified.** Real-GPU frame rate and behaviour on a physical phone (swiftshader measures about 20 fps, which says nothing about real performance). Integration into any APP.
 - **Next.** User playtest and feel tuning. Then v2 building mode (asset library, gizmo, grid-snapped building modules, GLB import). APK/APP integration is a separate release task under the signing rules above.
+- **Online playable build (2026-12-03).**
+  - Command: `npm run build:web` (config `garden/vite.web.config.ts`), output to `garden/dist-web/` (gitignored).
+  - three.js loads from jsdelivr, pinned to `three@0.187.0`, through an importmap. The font comes from Google Fonts. The bundle contains only project code and is not minified.
+  - Published as a private claude.ai artifact titled 「空境花园」 at https://claude.ai/artifact/75crUkyadgJsAdegNHByqd (slug `313be6fc-2679-4a4d-b2c3-4438d7c72dd4`, version `1796258605-0666`). The offline build (`npm run build`, three bundled) is unchanged for app embedding.
+  - Sandbox fixes:
+    - `localStorage` access is guarded.
+    - "New world" now uses tap-twice confirmation instead of `confirm()`.
+    - Export inside an iframe copies the save to the clipboard instead of downloading it.
+  - Verification:
+    - `SMOKE_DIST=dist-web SMOKE_CDN_MAP=1 node scripts/smoke.mjs` passed 15/15 with no page errors. The CDN was mapped to local `node_modules/three` of the same version, because this sandbox cannot reach jsdelivr.
+    - `npm test` passed 24/24, and `npm run build` succeeded.
+  - Not verified: the live artifact page in a real browser. The CDN is unreachable from this sandbox.

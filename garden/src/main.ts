@@ -1,3 +1,4 @@
+import '@fontsource/patrick-hand/400.css';
 import './ui/styles.css';
 import { Game } from './game';
 import { UI } from './ui/ui';
@@ -14,10 +15,15 @@ const embedParam = params.get('embed') === '1';
 const uiMode = (params.get('ui') === 'minimal' ? 'minimal' : 'full') as 'full' | 'minimal';
 const autosave = params.get('autosave') !== '0' && !embedParam;
 const langParam = params.get('lang');
-setLang(langParam === 'en' || langParam === 'zh' ? langParam : (localStorage.getItem('kg-lang') as 'zh' | 'en') || (navigator.language.startsWith('zh') ? 'zh' : 'en'));
+// 沙箱 iframe 里 localStorage 可能被禁用（访问即抛错）：统一走安全封装
+const store = {
+  get(k: string): string | null { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* 忽略 */ } },
+};
+setLang(langParam === 'en' || langParam === 'zh' ? langParam : (store.get('kg-lang') as 'zh' | 'en') || (navigator.language.startsWith('zh') ? 'zh' : 'en'));
 
 function pickQuality(): Quality {
-  const q = params.get('quality') || localStorage.getItem('kg-quality');
+  const q = params.get('quality') || store.get('kg-quality');
   if (q === 'high' || q === 'low') return q;
   const mobile = matchMedia('(pointer: coarse)').matches;
   return mobile || (navigator.hardwareConcurrency ?? 8) <= 4 ? 'low' : 'high';
@@ -54,7 +60,18 @@ async function boot() {
 
   const exportFile = async () => {
     const data = await serialize(game);
-    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const json = JSON.stringify(data);
+    // 在网页/沙箱 iframe 中下载会被拦截：改为复制到剪贴板（导入时可粘贴保存成 .json 文件）
+    if (window.parent !== window) {
+      try {
+        await navigator.clipboard.writeText(json);
+        ui.toast(t('copied'));
+      } catch {
+        ui.toast(t('exportBlocked'));
+      }
+      return;
+    }
+    const blob = new Blob([json], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `garden-${new Date().toISOString().slice(0, 10)}.json`;
@@ -80,8 +97,8 @@ async function boot() {
       game.initWorld((Math.random() * 2 ** 31) >>> 0, true);
       void doSave();
     },
-    setQuality: (q) => { game.setQuality(q); localStorage.setItem('kg-quality', q); },
-    toggleLang: () => { localStorage.setItem('kg-lang', getLang() === 'zh' ? 'en' : 'zh'); location.reload(); },
+    setQuality: (q) => { game.setQuality(q); store.set('kg-quality', q); },
+    toggleLang: () => { store.set('kg-lang', getLang() === 'zh' ? 'en' : 'zh'); location.reload(); },
     home: () => game.rig.setFocus(0, 0),
   }, uiMode);
   const ctrl = new Controller(game, ui, canvas);
@@ -150,7 +167,7 @@ async function boot() {
       const fps = fpsN / fpsAcc;
       (window as unknown as { __fps: number }).__fps = fps;
       slowSecs = fps < 32 ? slowSecs + 1 : 0;
-      if (slowSecs >= 4 && game.quality === 'high' && !params.get('quality') && !localStorage.getItem('kg-quality')) {
+      if (slowSecs >= 4 && game.quality === 'high' && !params.get('quality') && !store.get('kg-quality')) {
         game.setQuality('low');
         slowSecs = 0;
       }

@@ -22,6 +22,8 @@ export const T = {
   export: { zh: '导出存档', en: 'Export' },
   import: { zh: '导入存档', en: 'Import' },
   imported: { zh: '已读取存档', en: 'Save loaded' },
+  copied: { zh: '存档已复制到剪贴板', en: 'Save copied to clipboard' },
+  exportBlocked: { zh: '此页面不允许下载，请在本地版导出', en: 'Downloads are blocked here — export from the local build' },
   newWorld: { zh: '新的世界', en: 'New world' },
   confirmNew: { zh: '再点一次「新的世界」确认：当前花园会被替换（可先导出）', en: 'Tap “New world” again to confirm — the current garden will be replaced' },
   quality: { zh: '画质', en: 'Quality' },

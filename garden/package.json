@@ -10,7 +10,8 @@
     "preview": "vite preview --port 4173 --strictPort",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "build:web": "tsc --noEmit && vite build --config vite.web.config.ts"
   },
   "dependencies": {
     "@fontsource/patrick-hand": "^5.3.0",
