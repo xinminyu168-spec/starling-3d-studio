@@ -219,3 +219,11 @@ User request (2026-12-02): reproduce, and if possible surpass, a demo video of a
     - `SMOKE_DIST=dist-web SMOKE_CDN_MAP=1 node scripts/smoke.mjs` passed 15/15 with no page errors. The CDN was mapped to local `node_modules/three` of the same version, because this sandbox cannot reach jsdelivr.
     - `npm test` passed 24/24, and `npm run build` succeeded.
   - Not verified: the live artifact page in a real browser. The CDN is unreachable from this sandbox.
+- **Moved to an independent open-source repository (2026-12-03).**
+  - User decision: open-source only the garden plus the 风蚀之境 scene, in a new standalone repo, MIT licence, authorisation confirmed by the user.
+  - Repo `xinminyu168-spec/kongjing-garden`, created private; the user switches it to public. Fresh history:
+    - `b9209b3` initial commit: garden at the repo root, `worlds/wind-erosion/` copied from `origin/wind-erosion:realtime/wind-erosion/`, plus LICENSE, README, CONTRIBUTING (DCO, generator-version rule, asset licensing), CODE_OF_CONDUCT, SECURITY, THIRD_PARTY_NOTICES, ROADMAP, ARCHITECTURE, CHANGELOG, CODEOWNERS, CI and Pages workflows, issue/PR templates.
+    - `a527608` makes the Pages deploy skip while the repo is private.
+  - Excluded from the new repo: `AGENTS.md`, this handoff file, `.agents/`, and every signing/release/APK file. A grep for e-mails, private drive links, keystore/secret/password, internal paths and model identifiers found nothing.
+  - Verification in a clean clone: `npm ci`, typecheck OK, `npm test` 24/24, `build` and `build:web` OK, smoke 15/15. GitHub CI run 47052375431 succeeded. Pages run 47052375314 failed at deploy because Pages is not enabled on a private repo (expected).
+  - From now on, garden development (M1 vertical slice: unified realistic engine, region-based continent) happens in that repo. `garden/` here is frozen at b32744d. APP integration later takes the offline build artifact from the open-source repo and remains a separate release task under the rules above.
