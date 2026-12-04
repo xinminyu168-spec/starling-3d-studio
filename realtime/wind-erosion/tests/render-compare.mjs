@@ -17,6 +17,7 @@ try {
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
+    await page.route('**/favicon.ico', route => route.fulfill({status:204,body:''}));
     await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**', route => {
       const file=resolve(threeRoot,route.request().url().split('three@0.160.0/')[1]);
       return route.fulfill({body:readFileSync(file),contentType:'text/javascript',headers:{'access-control-allow-origin':'*'}});
