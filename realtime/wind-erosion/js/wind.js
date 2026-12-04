@@ -1,10 +1,11 @@
 // P07 WindField：一个数学风场驱动沙纹、颗粒、碎屑、沙尘墙。JS 与 GLSL 用同一组常数和同一个阵风公式。
 import * as THREE from "three";
 import { clamp } from "./noise.js";
+import { gustFactor } from "./wind-travel.mjs";
 
 export const GLSL_GUST = /* glsl */`
 // 阵风 G(t)：两个不同周期的正弦叠加，幅度 ±30%
-float gustAt(float t, float period, float amp){ return 1. + amp*(.6*sin(6.2832*t/period) + .4*sin(6.2832*t/(period*.37) + 1.3)); }`;
+float gustAt(float t, float period, float amp){ return 1. + amp*(.6*sin(6.283185307179586*t/period) + .4*sin(6.283185307179586*t/(period*.37) + 1.3)); }`;
 
 export class WindField {
   constructor(cfg, noise) {
@@ -15,7 +16,7 @@ export class WindField {
     this.noise = noise;
     this.shelters = [];                        // 岩柱背风区：{x, z, R}
   }
-  gust(t) { return 1 + this.gustAmp * (0.6 * Math.sin(2 * Math.PI * t / this.gustPeriod) + 0.4 * Math.sin(2 * Math.PI * t / (this.gustPeriod * 0.37) + 1.3)); }
+  gust(t) { return gustFactor(t, this.gustPeriod, this.gustAmp); }
 
   // 背风区衰减：点在岩柱下风方向 6R 以内时，风速最多减 65%
   shelter(x, z) {

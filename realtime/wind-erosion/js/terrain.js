@@ -113,6 +113,9 @@ export class DuneField {
       g.fillStyle = grd; g.beginPath(); g.arc(px, py, rr, 0, Math.PI * 2); g.fill();
     }
     const tex = new THREE.CanvasTexture(cv);
+    // Canvas rows increase with world Z, just like the shader texture V.
+    // Disable the upload-time vertical flip; heightTexture uses the same convention.
+    tex.flipY = false;
     tex.colorSpace = THREE.NoColorSpace;
     tex.userData.bounds = new THREE.Vector4(xMin, zMin, xMax - xMin, zMax - zMin);
     return tex;

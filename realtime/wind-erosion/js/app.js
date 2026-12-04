@@ -11,6 +11,7 @@ import { DuneField } from "./terrain.js";
 import { erosionProfile, scatterPillars, scatterButtes, pillarMatrix, fractureMesh, debrisPrototypes, scatterDebris } from "./rocks.js";
 import { shared, bakeDetailTextures, sandstoneMaterial, sandMaterial } from "./materials.js";
 import { WindField } from "./wind.js";
+import { WindTravel } from "./wind-travel.mjs";
 import { makeGrains, makeDustSheets, ErosionEvents } from "./particles.js";
 import { Atmosphere, makeDustWall } from "./atmosphere.js";
 import { TIERS, ORDER, initialTier, Watchdog } from "./quality.js";
@@ -296,6 +297,8 @@ async function boot() {
 
   // ---------- 界面 ----------
   let paused = params.has("pause"), simT = Number(params.get("t") || 0), presetIdx = 0;
+  const grainTravel = new WindTravel(wind.gustPeriod, wind.gustAmp, wind.speed, simT);
+  grains.material.uniforms.uWindDistance.value = grainTravel.distance;
   const toastEl = $("#toast"); let toastTimer = 0;
   function toast(msg) { toastEl.textContent = msg; toastEl.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (toastEl.hidden = true), 2600); }
   $("#btn-view").addEventListener("click", () => { presetIdx = (presetIdx + 1) % presets.length; goPreset(presetIdx); $("#view-name").textContent = presets[presetIdx].name; });
@@ -331,6 +334,7 @@ async function boot() {
     const realDt = Math.min(clock.getDelta(), 0.5);
     const dt = paused ? 0 : Math.min(realDt, 0.05);              // 单帧上限 50 ms：切后台回来不会「跳」
     simT += dt;
+    grains.material.uniforms.uWindDistance.value = grainTravel.advanceTo(simT, wind.speed);
     shared.uTime.value = simT;
     shared.uGust.value = wind.gust(simT);
     shared.uWindSpeed.value = wind.speed;
@@ -408,7 +412,7 @@ async function boot() {
     preset: i => goPreset(i, true),
     setTier: n => applyTier(n, { manual: true }),
     setSun: e => { sunElev = e; atm.setSun(e, cfg.sun.azimuth); },
-    setTime: t => { simT = t; },
+    setTime: t => { simT = t; grains.material.uniforms.uWindDistance.value = grainTravel.seek(t, wind.speed); },
     pause: p => { paused = p; },
     // 主画面三角形（不含阴影贴图那一遍）：临时关掉阴影更新、单独渲一次统计
     mainPass() { const au = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false; renderer.info.reset(); renderer.render(scene, camera); const r = { triangles: renderer.info.render.triangles, calls: renderer.info.render.calls }; renderer.shadowMap.autoUpdate = au; return r; },

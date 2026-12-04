@@ -4,6 +4,7 @@ import { rngOf, lerp } from "./noise.js";
 import { shared } from "./materials.js";
 import { GLSL_NOISE } from "./noise.js";
 import { GLSL_GUST } from "./wind.js";
+import { gustFactor } from "./wind-travel.mjs";
 
 const AERIAL = /* glsl */`
 vec3 aerial(vec3 col, vec3 wp){ vec3 v = wp - cameraPosition; float d = length(v);
@@ -25,9 +26,10 @@ export function makeGrains(count, heightTex, cfg) {
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
     uniforms: { ...shared, uHeight: { value: heightTex }, uHBounds: { value: heightTex.userData.bounds },
-      uCenter: { value: new THREE.Vector2() }, uWin: { value: 70 }, uPx: { value: 1 }, uViewH: { value: 400 }, uGustPeriod: { value: cfg.wind.gustPeriod }, uGustAmp: { value: cfg.wind.gust } },
+      uCenter: { value: new THREE.Vector2() }, uWin: { value: 70 }, uPx: { value: 1 }, uViewH: { value: 400 }, uGustPeriod: { value: cfg.wind.gustPeriod }, uGustAmp: { value: cfg.wind.gust },
+      uWindDistance: { value: 0 }, uSeedTravel: { value: 50 * cfg.wind.speed * gustFactor(0, cfg.wind.gustPeriod, cfg.wind.gust) } },
     vertexShader: /* glsl */`
-      uniform float uTime, uWindSpeed, uPx, uWin, uGustPeriod, uGustAmp, uViewH; uniform vec2 uWindDir, uCenter;
+      uniform float uTime, uWindSpeed, uPx, uWin, uGustPeriod, uGustAmp, uViewH, uWindDistance, uSeedTravel; uniform vec2 uWindDir, uCenter;
       uniform sampler2D uHeight; uniform vec4 uHBounds;
       attribute vec4 aSeed; attribute float aClass;
       varying float vA; varying vec3 vW; varying float vCls;
@@ -37,17 +39,19 @@ export function makeGrains(count, heightTex, cfg) {
         vec2 wd = normalize(uWindDir);
         float spd = uWindSpeed * gustAt(uTime, uGustPeriod, uGustAmp);
         float t = uTime + aSeed.w*50.;
+        // 随机初相只改变起点，不把过去的路程乘上此刻的阵风速度。
+        float travel = uWindDistance + aSeed.w*uSeedTravel;
         float along, y0, lift = 0.;
         if(aClass < .5){                       // 滚动：贴地，速度最慢
-          along = t * spd * .05 * (.5 + aSeed.z);
+          along = travel * .05 * (.5 + aSeed.z);
         } else if(aClass < 1.5){               // 跃移：抛物线跳跃，落地后再起跳
           float H = mix(.02, .3, aSeed.z) * clamp(spd/8., .3, 1.6);   // 起跳高度 0.02–0.3 m（手册 P08）
           float T = 2.*sqrt(2.*H/9.81) * 2.2;                        // 飞行时间（视觉上放慢 2.2 倍，记录在案）
           float f = fract(t/T);
           lift = 4.*H*f*(1.-f);
-          along = t * spd * .32;
+          along = travel * .32;
         } else {                               // 悬浮：细沙跟着风飘，带一点上下起伏
-          along = t * spd * .85;
+          along = travel * .85;
           lift = mix(.4, 7., aSeed.z*aSeed.z) + .6*sin(t*.7 + aSeed.x*20.);
         }
         vec2 base = (aSeed.xy - .5) * uWin;
