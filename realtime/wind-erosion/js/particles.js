@@ -45,8 +45,11 @@ export function makeGrains(count, heightTex, cfg) {
         if(aClass < .5){                       // 滚动：贴地，速度最慢
           along = travel * .05 * (.5 + aSeed.z);
         } else if(aClass < 1.5){               // 跃移：抛物线跳跃，落地后再起跳
-          float H = mix(.02, .3, aSeed.z) * clamp(spd/8., .3, 1.6);   // 起跳高度 0.02–0.3 m（手册 P08）
-          float T = 2.*sqrt(2.*H/9.81) * 2.2;                        // 飞行时间（视觉上放慢 2.2 倍，记录在案）
+          float baseH = mix(.02, .3, aSeed.z);                       // P08 基准起跳高度（8 m/s）
+          float H = baseH * clamp(spd/8., .3, 1.6);                    // 阵风只改变跳跃幅度
+          // 固定每粒沙的基准飞行周期（视觉放慢 2.2 倍）。
+          // 用当前 H 计算 T 会把整个历史时间重新除以瞬时周期，随场景年龄产生高频闪烁。
+          float T = 2.*sqrt(2.*baseH/9.81) * 2.2;
           float f = fract(t/T);
           lift = 4.*H*f*(1.-f);
           along = travel * .32;

@@ -36,20 +36,25 @@ try {
       geo.setAttribute('aSeed',new T.Float32BufferAttribute([0.5,0.5,0.5,0],4));
       geo.setAttribute('aClass',new T.Float32BufferAttribute([0],1));
       const original=w.grains.material;
-      // Probe only the output: actual production vertex shader computes along.
+      // Instrument the actual production vertex shader, retaining its phase and lift calculation.
+      // The phase expression must match exactly; fail loudly if the probe needs updating.
+      const phaseExpr='float f = fract(t/T);';
+      if(original.vertexShader.split(phaseExpr).length!==2) throw Error('saltation phase probe not installed');
       const source=original.vertexShader
-        .replace('varying float vA;', 'varying float vAlong; varying float vA;')
-        .replace('vW = p; vCls = aClass;', 'vW = p; vCls = aClass; vAlong=along; gl_Position=vec4(0.,0.,0.,1.); gl_PointSize=1.;');
-      if(!source.includes('vAlong=along')) throw Error('grain shader probe not installed');
+        .replace('varying float vA;', 'varying float vAlong; varying float vPhase; varying float vLift; varying float vA;')
+        .replace('float along, y0, lift = 0.;', 'float along, y0, lift = 0.; vPhase=0.;')
+        .replace(phaseExpr, 'vPhase=t/T; float f = fract(vPhase);')
+        .replace('vW = p; vCls = aClass;', 'vW = p; vCls = aClass; vAlong=along; vLift=lift; gl_Position=vec4(0.,0.,0.,1.); gl_PointSize=1.;');
+      if(!source.includes('vAlong=along') || !source.includes('vPhase=0.') || !source.includes('vPhase=t/T') || !source.includes('vLift=lift')) throw Error('grain shader probe not installed');
       const material=new T.ShaderMaterial({ uniforms:original.uniforms,vertexShader:source,
-        fragmentShader:'varying float vAlong; void main(){gl_FragColor=vec4(vAlong,0.,0.,1.);}',depthTest:false,depthWrite:false,toneMapped:false });
+        fragmentShader:'varying float vAlong; varying float vPhase; varying float vLift; void main(){gl_FragColor=vec4(vAlong,vPhase,vLift,1.);}',depthTest:false,depthWrite:false,toneMapped:false });
       const point=new T.Points(geo,material); point.frustumCulled=false; scene.add(point);
-      function read(s){
+      function read(s, channel=0){
         const prev=R.getRenderTarget();
         R.setRenderTarget(target); R.clear(); R.render(s,cam);
         R.readRenderTargetPixels(target,0,0,1,1,pixel); R.setRenderTarget(prev);
-        if(!Number.isFinite(pixel[0]) || pixel[3]<0.99) throw Error('invalid GPU readback: '+pixel);
-        return pixel[0];
+        if(!Array.from(pixel).every(Number.isFinite) || pixel[3]<0.99) throw Error('invalid GPU readback: '+pixel);
+        return pixel[channel];
       }
       const velocity=[];
       for(const t of [60,120]){
@@ -67,6 +72,27 @@ try {
       w.setTime(120); await frame(); const a=read(scene);
       const slider=document.querySelector('#wind'); slider.value='12'; slider.dispatchEvent(new Event('input'));
       await frame(); const b=read(scene);
+      slider.value=String(w.cfg.wind.speed); slider.dispatchEvent(new Event('input')); await frame();
+      // Read the unwrapped phase (not its fractional part) from actual GPU execution.
+      // At age 600 s the old phase advances about 101 cycles/s for the middle seed.
+      geo.attributes.aClass.setX(0,1); geo.attributes.aClass.needsUpdate=true;
+      const phaseSamples=[];
+      for(const t of [60,600,3600]){
+        for(const z of [0,0.5,1]){
+          for(const seed of [0,0.73]){
+            geo.attributes.aSeed.setZ(0,z); geo.attributes.aSeed.setW(0,seed);
+            geo.attributes.aSeed.needsUpdate=true;
+            w.setTime(t); await frame(); const phaseA=read(scene,1), liftA=pixel[2];
+            w.setTime(t+0.05); await frame(); const phaseB=read(scene,1), liftB=pixel[2];
+            phaseSamples.push({t,z,seed,rate:(phaseB-phaseA)/0.05,liftA,liftB});
+          }
+        }
+      }
+      geo.attributes.aSeed.setZ(0,0.5); geo.attributes.aSeed.setW(0,0);
+      geo.attributes.aSeed.needsUpdate=true;
+      w.setTime(600); await frame(); const phaseBefore=read(scene,1);
+      slider.value='12'; slider.dispatchEvent(new Event('input')); await frame();
+      const phaseAfter=read(scene,1);
       slider.value=String(w.cfg.wind.speed); slider.dispatchEvent(new Event('input')); await frame();
       const tex=w.dunes.contactTexture([{x:2,z:44,r:8,strength:0.8}],512);
       const bounds=tex.userData.bounds;
@@ -91,10 +117,12 @@ try {
       mapTarget.dispose();mapMat.dispose();mapScene.children[0].geometry.dispose();
       target.dispose();geo.dispose();material.dispose();quad.geometry.dispose();sampleMat.dispose();tex.dispose();
       w.setTime(120);await frame();
-      return {velocity,pausedSliderJump:b-a,contact,mapPNG};
+      return {velocity,pausedSliderJump:b-a,phaseSamples,pausedPhaseJump:phaseAfter-phaseBefore,contact,mapPNG};
     });
     writeFileSync(resolve(out,version+'-contact-map.png'),Buffer.from(result.mapPNG.split(',')[1],'base64')); delete result.mapPNG;
     await page.screenshot({path:resolve(out,version+'-scene-120s.png')});
+    await page.evaluate(async()=>{window.__wind.setTime(600); await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
+    await page.screenshot({path:resolve(out,version+'-scene-600s.png')});
     report[version]={...result,errors};
     writeFileSync(resolve(out,'results.json'),JSON.stringify(report,null,2));
     await page.close();
@@ -105,6 +133,16 @@ try {
     assert.ok(v>=8*k*0.7-0.02 && v<=8*k*1.3+0.02, 'GPU velocity outside bounds: '+v);
   }
   assert.ok(Math.abs(report.after.pausedSliderJump)<0.001);
+  const referenceRate=z=>1/(2*Math.sqrt(2*(0.02+0.28*z)/9.81)*2.2);
+  assert.ok(report.before.phaseSamples.some(s=>s.t===600 && s.z===0.5 && s.seed===0 && Math.abs(s.rate)>10*referenceRate(s.z)), 'baseline must reproduce age-dependent saltation flicker');
+  assert.ok(report.after.phaseSamples.length===18);
+  for(const s of report.after.phaseSamples){
+    const expected=referenceRate(s.z);
+    assert.ok(s.rate>0 && Math.abs(s.rate-expected)<0.06, 'GPU hop rate outside fixed-period tolerance: '+JSON.stringify(s));
+    const maxHeight=(0.02+0.28*s.z)*1.6;
+    for(const h of [s.liftA,s.liftB]) assert.ok(h>=-1e-6 && h<=maxHeight+1e-6, 'GPU lift outside amplitude bounds: '+h);
+  }
+  assert.ok(Math.abs(report.after.pausedPhaseJump)<0.001,'paused wind slider must not rewrite the hop phase');
   assert.ok(report.before.contact.actual>0.95 && report.before.contact.mirror<0.3);
   assert.ok(report.after.contact.actual<0.3 && report.after.contact.mirror>0.95);
   for(const r of Object.values(report)) assert.deepEqual(r.errors,[]);
