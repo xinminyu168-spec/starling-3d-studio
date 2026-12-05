@@ -97,10 +97,10 @@ export function makeDustWall(cfg) {
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.FrontSide,
     uniforms: { ...shared, uBoxMin: { value: new THREE.Vector3(-210, -4, z0) }, uBoxMax: { value: new THREE.Vector3(210, D.height - 4, z1) },
-      uDensity: { value: D.density }, uG: { value: D.anisotropy }, uSteps: { value: 12 }, uShadowSteps: { value: 2 }, uFront: { value: z1 } },
+      uDensity: { value: D.density }, uG: { value: D.anisotropy }, uSteps: { value: 12 }, uShadowSteps: { value: 2 }, uJitter: { value: 1 }, uFront: { value: z1 } },
     vertexShader: "varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }",
     fragmentShader: /* glsl */`
-      uniform float uTime, uWindSpeed, uGust, uDensity, uG, uSteps, uShadowSteps, uFront, uFogDensity, uFogHeight;
+      uniform float uTime, uWindSpeed, uGust, uDensity, uG, uSteps, uShadowSteps, uJitter, uFront, uFogDensity, uFogHeight;
       uniform vec2 uWindDir; uniform vec3 uSunDir, uSunColor, uFogColor, uFogSun, uBoxMin, uBoxMax;
       varying vec3 vW;
       ${GLSL_NOISE}
@@ -138,7 +138,9 @@ export function makeDustWall(cfg) {
         if(t1 <= t0) discard;
         int N = int(uSteps);
         float dt = (t1 - t0) / uSteps;
-        float jitter = hash12(gl_FragCoord.xy + fract(uTime)*37.);       // 抖动起点，去掉步进条纹
+        // 固定屏幕像素的采样相位：避免每帧重抽噪声造成整片天幕闪烁。
+        // 低档向步长中点收敛，减少稀疏采样产生的颗粒感；不改变密度、轮廓或光照。
+        float jitter = mix(.5, hash12(gl_FragCoord.xy), uJitter);
         float T = 1.; vec3 L = vec3(0.);
         float cosT = dot(rd, uSunDir);
         float phase = hg(cosT, uG) * 12.566;

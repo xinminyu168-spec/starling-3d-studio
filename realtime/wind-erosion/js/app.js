@@ -14,7 +14,7 @@ import { WindField } from "./wind.js";
 import { WindTravel } from "./wind-travel.mjs";
 import { makeGrains, makeDustSheets, ErosionEvents } from "./particles.js";
 import { Atmosphere, makeDustWall } from "./atmosphere.js";
-import { TIERS, ORDER, initialTier, Watchdog } from "./quality.js";
+import { TIERS, ORDER, initialTier, renderPixelRatio, Watchdog } from "./quality.js";
 import { buildExportScene, prototypeLibrary, exportGLB, download, toBase64 } from "./export.js";
 
 const $ = s => document.querySelector(s);
@@ -162,7 +162,7 @@ async function boot() {
     const cx = camera.position.x, cz = camera.position.z;
     [...pillNear, ...pillFar].forEach(m => (m.count = 0));
     pillars.forEach((p, i) => {
-      const near = Math.hypot(p.x - cx, p.z - cz) < cfg.pillars.lodNearDistance + p.R * 2;
+      const near = Math.hypot(p.x - cx, p.z - cz) < cfg.pillars.lodNearDistance * tier.pillarLOD + p.R * 2;
       const m = (near ? pillNear : pillFar)[p.proto];
       m.setMatrixAt(m.count, pillarMats[i]);
       m.setColorAt(m.count, tintColor.setRGB(p.tint, p.tint * 0.98, p.tint * 0.96));
@@ -171,9 +171,9 @@ async function boot() {
     [...debNear, ...debFar, ...debSmall].forEach(m => (m.count = 0));
     debris.forEach((d, i) => {
       const dist = Math.hypot(d.x - cx, d.z - cz);
-      if (d.cls === 2 && dist > 30) return;
-      if (d.cls === 1 && dist > 95) return;
-      const m = (d.cls === 2 ? debSmall : dist < 22 ? debNear : debFar)[d.proto];
+      if (d.cls === 2 && dist > tier.smallRange) return;
+      if (d.cls === 1 && dist > tier.mediumRange) return;
+      const m = (d.cls === 2 ? debSmall : dist < tier.debrisLOD ? debNear : debFar)[d.proto];
       m.setMatrixAt(m.count++, debMats[i]);
     });
     [...pillNear, ...pillFar, ...debNear, ...debFar, ...debSmall].forEach(m => { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
@@ -207,7 +207,7 @@ async function boot() {
   // ---------- 后期 ----------
   let composer = null, bloom = null, finish = null;
   function buildPost() {
-    if (!usePost) return;
+    if (!usePost || !tier.post || composer) return;
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: tier.msaa });
     composer = new EffectComposer(renderer, rt);
     composer.addPass(new RenderPass(scene, camera));
@@ -219,7 +219,12 @@ async function boot() {
     finish.enabled = STAGE >= 5;
     composer.addPass(finish);
   }
-  buildPost();
+  function disposePost() {
+    if (!composer) return;
+    for (const pass of composer.passes) pass.dispose?.();
+    composer.dispose();
+    composer = bloom = finish = null;
+  }
 
   // ---------- 相机与交互 ----------
   const controls = new OrbitControls(camera, canvas);
@@ -259,15 +264,23 @@ async function boot() {
   const dustU = dust.material.uniforms;
   function applyTier(name, { manual = false } = {}) {
     tierName = name; tier = { ...TIERS[name] };
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, tier.dpr));
     dustU.uSteps.value = tier.dustSteps; dustU.uShadowSteps.value = tier.dustShadow;
+    dustU.uJitter.value = tier.dustJitter;
     grains.geometry.setDrawRange(0, cfg.particles[tier.particles]);
     sheets.visible = tier.sheets;
-    shadowProxy.castShadow = name !== "low";
-    if (composer) {
-      [composer.renderTarget1, composer.renderTarget2].forEach(rt => { rt.samples = tier.msaa; rt.dispose(); });
+    shadowProxy.castShadow = shadowProxy.visible = name !== "low";
+    // 流畅档远处小碎石依旧有烘焙接触阴影，无需重复实时投影。
+    debFar.forEach(m => { m.castShadow = name !== "low"; });
+    if (usePost && tier.post) {
+      buildPost();
+      [composer.renderTarget1, composer.renderTarget2].forEach(rt => {
+        if (rt.samples !== tier.msaa) { rt.samples = tier.msaa; rt.dispose(); }
+      });
       bloom.enabled = STAGE >= 5 && tier.bloom;
+    } else {
+      disposePost(); // 走已有的直接上屏色调映射路径，释放 HDR/MSAA/辉光缓冲
     }
+    updateLOD(true);
     resize();
     $("#tier").textContent = tier.label;
     if (manual) watchdog.enabled = false;           // 手动选过就不再自动降档
@@ -286,6 +299,8 @@ async function boot() {
     // 竖屏时把纵向视角放宽，横向至少还能看到 ~37°，岩柱林和天幕都留在画面里
     camera.fov = clamp(cfg.camera.fov / Math.pow(Math.min(1, camera.aspect), 0.45), cfg.camera.fov, 72);
     camera.updateProjectionMatrix();
+    const dpr = renderPixelRatio(w, h, devicePixelRatio, tier);
+    if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr);
     renderer.setSize(w, h);
     if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); }
     finish && (finish.uniforms.uAspect.value = w / h);
@@ -330,8 +345,13 @@ async function boot() {
   const fwd = new THREE.Vector3(), center = new THREE.Vector3();
   let frames = 0, statT = 0, statFrames = 0;
   const statsEl = $("#stats");
+  document.addEventListener("visibilitychange", () => {
+    clock.getDelta(); // 丢弃后台停留时间，不误触发降档
+    watchdog.resetWindow(); statT = 0; statFrames = 0;
+  });
   function frame() {
-    const realDt = Math.min(clock.getDelta(), 0.5);
+    const realDt = clock.getDelta();
+    if (document.hidden) { requestAnimationFrame(frame); return; }
     const dt = paused ? 0 : Math.min(realDt, 0.05);              // 单帧上限 50 ms：切后台回来不会「跳」
     simT += dt;
     grains.material.uniforms.uWindDistance.value = grainTravel.advanceTo(simT, wind.speed);
@@ -340,7 +360,7 @@ async function boot() {
     shared.uWindSpeed.value = wind.speed;
 
     if (tween) {
-      tween.k = Math.min(1, tween.k + realDt / 1.6);
+      tween.k = Math.min(1, tween.k + Math.min(realDt, 0.5) / 1.6);
       const e = tween.k < 0.5 ? 4 * tween.k ** 3 : 1 - (-2 * tween.k + 2) ** 3 / 2;
       camera.position.lerpVectors(tween.from.p, tween.to.p, e); controls.target.lerpVectors(tween.from.t, tween.to.t, e);
       if (tween.k >= 1) tween = null;
@@ -363,9 +383,11 @@ async function boot() {
 
     watchdog.tick(realDt);
     statT += realDt; statFrames++;
-    if (statT > 0.5 && !statsEl.hidden) {
-      const i = renderer.info.render;
-      statsEl.textContent = `${(statFrames / statT).toFixed(0)} fps · ${(i.triangles / 1000).toFixed(0)}k 三角形 · ${i.calls} 次绘制 · ${tier.label} · ${renderer.domElement.width}×${renderer.domElement.height}`;
+    if (statT > 0.5) {
+      if (!statsEl.hidden) {
+        const i = renderer.info.render;
+        statsEl.textContent = `${(statFrames / statT).toFixed(0)} fps · ${(i.triangles / 1000).toFixed(0)}k 三角形 · ${i.calls} 次绘制 · ${tier.label} · ${renderer.domElement.width}×${renderer.domElement.height}`;
+      }
       statT = 0; statFrames = 0;
     }
     if (++frames === 3) { $("#loading").hidden = true; document.body.dataset.ready = "1"; }
@@ -400,6 +422,7 @@ async function boot() {
     async exportB64(kind = "instanced") { const r = await exportFile(kind); return { b64: toBase64(r.buffer), file: r.file, bytes: r.buffer.byteLength, stats: r.stats }; },
     THREE, renderer, scene, camera, controls, shared, cfg, dunes, wind, pillars, buttes, debris, erosion, atm, dust, grains, sheets, terrain, platform,
     get composer() { return composer; }, get tier() { return tierName; },
+    qualityStats() { return { tier: tierName, post: !!composer, dpr: renderer.getPixelRatio(), width: renderer.domElement.width, height: renderer.domElement.height, nearPillars: pillNear.reduce((a,m)=>a+m.count,0), farPillars: pillFar.reduce((a,m)=>a+m.count,0), smallDebris: debSmall.reduce((a,m)=>a+m.count,0), farDebris: debFar.reduce((a,m)=>a+m.count,0), dustSteps: dustU.uSteps.value, dustJitter: dustU.uJitter.value, shadowProxy: shadowProxy.visible, farDebrisShadows: debFar.some(m=>m.castShadow) }; },
     toggle(name, on) {
       const t = { bloom, finish, dust, grains, sheets, sky: atm.sky, terrain, platform, erosion: erosion.mesh }[name];
       if (name === "shadows") { atm.sun.castShadow = on ?? !atm.sun.castShadow; return atm.sun.castShadow; }
