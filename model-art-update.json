@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "enabled": true,
+  "revision": "R2",
+  "sourceSha256": "c661f095cc5794bbefc75768f958413913afbcd9c1ea492ed1d67b3a4c529aaa",
+  "recipe": "opaque-jpeg-pbr-lod-v2",
+  "detail": 0.18,
+  "roughnessDelta": 0.025,
+  "note": "R2：延续 R1 原始图集微对比精修和粗糙度调整；保留 4K 贴图、UV、法线，手机本地减面目标约 40% 原三角面，误差超限则取消，不覆盖原模型。需 V9.1 或以上。"
+}

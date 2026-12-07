@@ -108,12 +108,73 @@ class ModelLibraryTest {
     }
 
     private fun openLibrary() {
-        val control = device.wait(Until.findObject(By.text("模型库")), 10_000)
+        val control = device.wait(Until.findObject(By.clazz("android.widget.Button").text("模型库")), 10_000)
         assertNotNull("Missing model library button", control)
         control!!.click()
     }
 
     private fun modelRow(label: String) = device.wait(Until.findObject(By.textStartsWith(label)), 10_000)
+
+    @Test fun libraryNamesAndDependentSourceProtection() {
+        val tag=SystemClock.elapsedRealtime().toString()
+        val bytes=fixture("name-"+tag)
+        val source=ModelFiles.install(context,bytes.inputStream())
+        val child=ModelFiles.install(context,fixture("child-"+tag).inputStream())
+        val projects=context.getSharedPreferences("studio_model_projects",0)
+        try {
+            assertEquals("角色 素材.glb",ModelFiles.rename(context,source.name,"角色 素材"))
+            assertEquals("角色 素材.glb",context.getSharedPreferences("studio_ui",0).getString("model-name-"+source.name,null))
+            assertArrayEquals(bytes,source.readBytes())
+            assertTrue(runCatching{ModelFiles.rename(context,source.name,"  ")}.isFailure)
+            projects.edit().putString("art-parent-"+child.name,source.name).commit()
+            assertTrue(ModelFiles.hasDerived(context,source.name))
+            assertTrue(runCatching{ModelFiles.remove(context,source.name)}.isFailure)
+            assertTrue(source.exists())
+            ModelFiles.remove(context,child.name)
+            assertFalse(ModelFiles.hasDerived(context,source.name))
+            ModelFiles.remove(context,source.name)
+            assertNull(ModelFiles.find(context,source.name))
+            assertNull(context.getSharedPreferences("studio_ui",0).getString("model-name-"+source.name,null))
+            assertTrue(runCatching{ModelFiles.remove(context,"../studio-assets/full.glb")}.isFailure)
+        } finally {
+            projects.edit().remove("art-parent-"+child.name).commit()
+            source.delete();child.delete()
+        }
+    }
+
+    @Test fun trashPreservesBytesNamesAndProjectAndProtectsParent() {
+        val tag=SystemClock.elapsedRealtime().toString()
+        val bytes=fixture("trash-parent-"+tag)
+        val parent=ModelFiles.install(context,bytes.inputStream())
+        val childBytes=fixture("trash-child-"+tag)
+        val child=ModelFiles.install(context,childBytes.inputStream())
+        val projects=context.getSharedPreferences("studio_model_projects",0)
+        val prefs=context.getSharedPreferences("studio_ui",0)
+        try {
+            ModelFiles.rename(context,child.name,"回收测试")
+            projects.edit().putString("art-parent-"+child.name,parent.name).putString("project-"+child.name,"test-project").commit()
+            assertTrue(runCatching{ModelFiles.trash(context,parent.name)}.isFailure)
+            ModelFiles.trash(context,child.name)
+            assertNull(ModelFiles.find(context,child.name))
+            assertTrue(ModelFiles.trashed(context).any{it.name==child.name})
+            assertTrue(ModelFiles.hasDerived(context,parent.name))
+            assertTrue(runCatching{ModelFiles.trash(context,parent.name)}.isFailure)
+            assertEquals("test-project",projects.getString("project-"+child.name,null))
+            assertEquals("回收测试.glb",prefs.getString("model-name-"+child.name,null))
+            val restored=ModelFiles.restoreTrashed(context,child.name)
+            assertArrayEquals(childBytes,restored.readBytes())
+            assertEquals("test-project",projects.getString("project-"+child.name,null))
+            ModelFiles.trash(context,child.name)
+            assertEquals(child,ModelFiles.install(context,childBytes.inputStream()))
+            assertArrayEquals(childBytes,child.readBytes())
+            assertTrue(ModelFiles.trashed(context).none{it.name==child.name})
+        } finally {
+            projects.edit().remove("art-parent-"+child.name).remove("project-"+child.name).commit()
+            prefs.edit().remove("model-name-"+child.name).commit()
+            parent.delete();child.delete()
+            File(context.filesDir,"user-models-trash/"+child.name).delete()
+        }
+    }
 
     @Test fun importsPersistAndSwitchWithOriginalAfterRelaunch() {
         val tag = SystemClock.elapsedRealtime().toString()
@@ -179,9 +240,33 @@ class ModelLibraryTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 loaded(scenario, secondFile)
-                openLibrary()
-                assertNotNull(modelRow(secondName))
-                assertNotNull(modelRow("原模型"))
+                // Immersive mode hides controls without replacing the renderer or loaded model.
+                device.wait(Until.findObject(By.text("全屏预览")),10_000)!!.click()
+                scenario.onActivity {
+                    assertEquals(true,value(it,"previewMode"))
+                    assertEquals(View.GONE,(value(it,"standaloneBar") as View).visibility)
+                    assertEquals(secondFile,value(it,"loadedModelFile"))
+                }
+                device.wait(Until.findObject(By.desc("退出全屏预览")),10_000)!!.click()
+                scenario.onActivity {
+                    assertEquals(false,value(it,"previewMode"))
+                    assertEquals(View.VISIBLE,(value(it,"standaloneBar") as View).visibility)
+                }
+                device.wait(Until.findObject(By.text("全屏预览")),10_000)!!.click()
+                device.pressBack()
+                scenario.onActivity {
+                    assertEquals(false,value(it,"previewMode"))
+                    assertEquals(secondFile,value(it,"loadedModelFile"))
+                }
+                // Background network polling must never block opening the local library.
+                scenario.onActivity { field(it,"artCheckBusy").setBoolean(it,true) }
+                try {
+                    openLibrary()
+                    assertNotNull("Imported model row missing from visible library",modelRow(secondName))
+                    assertNotNull("Original model row missing",modelRow("原模型"))
+                } finally {
+                    scenario.onActivity { field(it,"artCheckBusy").setBoolean(it,false) }
+                }
                 val firstRow = modelRow(firstName)
                 assertNotNull(firstRow)
                 firstRow!!.click()
@@ -212,6 +297,55 @@ class ModelLibraryTest {
                 loaded(scenario, firstFile)
                 assertEquals(secondFile, second.inputStream().use { ModelFiles.install(context, it) })
                 assertArrayEquals(second, secondFile.readBytes())
+
+                // Same list: long-press, inline rename, protection, trash and undo.
+                openLibrary()
+                assertNotNull(device.wait(Until.findObject(By.text("导入素材")), 10_000))
+                modelRow(firstName)!!.longClick()
+                device.wait(Until.findObject(By.text("重命名")), 10_000)!!.click()
+                val editor=device.wait(Until.findObject(By.clazz("android.widget.EditText")),10_000)
+                assertNotNull(editor)
+                waitUntil(scenario,"Rename field did not receive window focus and open software keyboard"){
+                    val input=value(it,"libraryRenameEditor") as? android.widget.EditText
+                    input!=null && input.hasFocus() && input.hasWindowFocus() &&
+                        (android.os.Build.VERSION.SDK_INT<30 || input.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime())==true)
+                }
+                editor!!.text="Renamed-"+tag
+                device.wait(Until.findObject(By.text("保存")),10_000)!!.click()
+                val newName="Renamed-"+tag+".glb"
+                modelRow(newName)!!.longClick()
+                val blocked=device.wait(Until.findObject(By.text("使用中 · 不可删除")),10_000)
+                assertNotNull("Active model protection action missing",blocked)
+                blocked!!.click()
+                assertTrue("Active model must stay in library",firstFile.exists())
+                assertFalse(ModelFiles.trashed(context).any{it.name==firstFile.name})
+                assertArrayEquals(first,firstFile.readBytes())
+                scenario.onActivity { assertEquals(firstFile,value(it,"loadedModelFile")) }
+                modelRow("原模型")!!.click()
+                loaded(scenario, originalFile)
+                openLibrary()
+                val savedProject=projects.getString("project-"+firstFile.name,null)
+                modelRow(newName)!!.longClick()
+                device.wait(Until.findObject(By.text("移入回收站")),10_000)!!.click()
+                waitUntil(scenario,"Trashed model still in active library"){!firstFile.exists()}
+                assertNull(ModelFiles.find(context,firstFile.name))
+                assertEquals(savedProject,projects.getString("project-"+firstFile.name,null))
+                assertTrue(ModelFiles.trashed(context).any{it.name==firstFile.name})
+                device.wait(Until.findObject(By.text("撤销")),10_000)!!.click()
+                waitUntil(scenario,"Undo did not restore file"){ firstFile.isFile && ModelFiles.trashed(context).none{it.name==firstFile.name} }
+                assertArrayEquals(first,firstFile.readBytes())
+                assertNotNull(modelRow(newName))
+                modelRow(newName)!!.longClick()
+                device.wait(Until.findObject(By.text("移入回收站")),10_000)!!.click()
+                device.wait(Until.findObject(By.text("回收站")),10_000)!!.click()
+                assertNotNull(modelRow(newName))
+                device.wait(Until.findObject(By.desc("恢复 "+newName)),10_000)!!.click()
+                waitUntil(scenario,"Recycle-bin restore did not complete"){ firstFile.isFile && ModelFiles.trashed(context).none{it.name==firstFile.name} }
+                assertArrayEquals(first,firstFile.readBytes())
+                assertEquals(savedProject,projects.getString("project-"+firstFile.name,null))
+                assertArrayEquals(second,secondFile.readBytes())
+                assertArrayEquals(originalBytes,originalFile.readBytes())
+                assertNull(ModelFiles.find(context,originalFile.name))
             }
         } finally {
             for (uri in listOf(firstUri, secondUri, invalidUri)) {

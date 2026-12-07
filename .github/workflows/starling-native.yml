@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - 'native-v3/**'
+      - 'godot-migration/**'
       - '.github/workflows/starling-native.yml'
   pull_request:
     paths:
       - 'native-v3/**'
+      - 'godot-migration/**'
       - '.github/workflows/starling-native.yml'
 permissions:
   contents: read

@@ -1,0 +1,605 @@
+extends Node3D
+## Read-only Godot runtime adapter. Android host must verify the path and content hash.
+## Only an explicit save writes a one-use pose result; Android owns project persistence.
+
+var active_model: Node3D
+var active_id: String = ""
+var last_error: int = OK
+var pose: Dictionary = {"yaw": 0.0, "pitch": 0.0, "zoom": 1.0, "x": 0.0, "y": 0.0}
+var pivot: Node3D
+var camera: Camera3D
+var touches: Dictionary = {}
+var gesture_changed: bool = false
+var fit_radius: float = 0.8
+var mesh_index: Dictionary = {}
+var source_parents: Array[int] = []
+var visibility_supported: bool = false
+var hidden_nodes: Dictionary = {}
+var solo_node: int = -1
+var visibility_note: String = ""
+var parts_status: Label
+var material_index: Dictionary = {}
+var hidden_materials: Dictionary = {}
+var material_supported: bool = false
+var invisible_surface: ShaderMaterial
+var pose_result_path: String = ""
+var pose_session: String = ""
+var save_view: Button
+
+# Tag the live importer nodes before Godot replaces ImporterMeshInstance3D.
+# The built-in conversion copies node metadata; the old state's scene_nodes
+# pointers are not safe to use after generate_scene returns.
+class SourceIndexExtension extends GLTFDocumentExtension:
+	var source_ids: Dictionary = {}
+	var marker: StringName
+
+	func _import_post_parse(state: GLTFState) -> Error:
+		source_ids.clear()
+		var nodes := state.get_nodes()
+		for i in range(nodes.size()):
+			source_ids[nodes[i]] = i
+		return OK
+
+	func _import_node(_state: GLTFState, gltf_node: GLTFNode, _json: Dictionary, node: Node) -> Error:
+		if gltf_node.mesh >= 0 and source_ids.has(gltf_node) and node is ImporterMeshInstance3D:
+			node.set_meta(marker, source_ids[gltf_node])
+		return OK
+
+func _ready() -> void:
+	pivot = Node3D.new()
+	add_child(pivot)
+	camera = Camera3D.new()
+	camera.position = Vector3(0, 0, 4)
+	camera.fov = 55.0
+	camera.near = 0.02
+	camera.far = 100.0
+	camera.current = true
+	add_child(camera)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-40, -35, 0)
+	add_child(light)
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_COLOR
+	env.environment.background_color = Color("#171f2b")
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color = Color.WHITE
+	env.environment.ambient_light_energy = 0.6
+	add_child(env)
+	var args := OS.get_cmdline_user_args()
+	if args.size() == 6 and args[0] == "starling-preview":
+		pose_result_path = args[4]
+		pose_session = args[5]
+		var result := open_verified_glb(args[1], args[2])
+		if result == OK:
+			var parsed: Variant = JSON.parse_string(args[3])
+			if parsed is Dictionary:
+				apply_pose(parsed)
+				apply_legacy_visibility(parsed)
+				apply_legacy_materials(parsed)
+			print("STARLING_GODOT_ANDROID_MODEL_READY")
+		else:
+			push_error("STARLING_GODOT_ANDROID_MODEL_FAILED:" + str(result))
+		_add_preview_controls()
+		if result == OK:
+			await RenderingServer.frame_post_draw
+			# Canvas coordinates are logical, not Android physical pixels. The
+			# test maps them into the actual screenshot's letterboxed viewport.
+			var center := save_view.get_global_transform_with_canvas() * (save_view.size * 0.5)
+			var canvas_size := get_viewport().get_visible_rect().size
+			print("STARLING_GODOT_SAVE_BUTTON_CANVAS:", roundi(center.x), ",", roundi(center.y), ",", roundi(canvas_size.x), ",", roundi(canvas_size.y))
+			print("STARLING_GODOT_ANDROID_FRAME_READY")
+
+func _add_preview_controls() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var bar := HBoxContainer.new()
+	layer.add_child(bar)
+	bar.position = Vector2(12, 16)
+	var back := Button.new()
+	back.text = "返回工作台"
+	back.custom_minimum_size = Vector2(160, 56)
+	back.pressed.connect(func(): get_tree().quit())
+	bar.add_child(back)
+	var reset := Button.new()
+	reset.text = "复位"
+	reset.custom_minimum_size = Vector2(80, 56)
+	reset.pressed.connect(func(): apply_pose({}))
+	bar.add_child(reset)
+	var title := Label.new()
+	title.text = "Godot 预览" if last_error == OK else "模型加载失败"
+	bar.add_child(title)
+	var parts := Button.new()
+	parts.text = "部件"
+	parts.custom_minimum_size = Vector2(80, 56)
+	parts.disabled = not visibility_supported
+	parts.pressed.connect(_show_parts)
+	bar.add_child(parts)
+	parts_status = Label.new()
+	parts_status.position = Vector2(12, 80)
+	layer.add_child(parts_status)
+	var materials := Button.new()
+	materials.position = Vector2(12, 114)
+	materials.custom_minimum_size = Vector2(160, 56)
+	materials.text = "材质层" if material_supported else "材质映射未验证"
+	materials.disabled = not material_supported
+	materials.pressed.connect(_show_materials)
+	layer.add_child(materials)
+	save_view = Button.new()
+	save_view.position = Vector2(12, 180)
+	save_view.custom_minimum_size = Vector2(260, 56)
+	save_view.text = "保存视角并返回"
+	save_view.disabled = last_error != OK or pose_result_path.is_empty() or pose_session.is_empty()
+	save_view.pressed.connect(func():
+		var result := write_pose_result(pose_result_path, pose_session)
+		print("STARLING_GODOT_POSE_SAVE_RESULT:", result)
+		if result == OK:
+			print("STARLING_GODOT_POSE_EXPLICIT_SAVE")
+			get_tree().quit()
+		else:
+			save_view.text = "保存失败，请重试"
+	)
+	layer.add_child(save_view)
+	_update_parts_status()
+
+# Write a one-use result via same-directory rename. No legacy store access.
+# A normal exit never calls this method.
+func write_pose_result(path: String, session: String) -> Error:
+	if not is_instance_valid(active_model) or active_id.is_empty() or path.is_empty() or session.is_empty():
+		return ERR_INVALID_PARAMETER
+	var pending := path + ".part"
+	var out := FileAccess.open(pending, FileAccess.WRITE)
+	if out == null:
+		return FileAccess.get_open_error()
+	out.store_string(JSON.stringify({"schema": 1, "session": session, "model": active_id, "pose": pose}))
+	out.flush()
+	var result := out.get_error()
+	out.close()
+	if result != OK:
+		DirAccess.remove_absolute(pending)
+		return result
+	result = DirAccess.rename_absolute(pending, path)
+	if result != OK:
+		DirAccess.remove_absolute(pending)
+	return result
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		get_tree().quit()
+
+func open_verified_glb(model_id: String, validated_path: String) -> int:
+	# Only the host can assert trust; this preliminary adapter checks format and existence.
+	if not model_id.ends_with(".glb") or not validated_path.to_lower().ends_with(".glb"):
+		last_error = ERR_INVALID_PARAMETER
+		return last_error
+	if not FileAccess.file_exists(validated_path):
+		last_error = ERR_FILE_NOT_FOUND
+		return last_error
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var index_extension := SourceIndexExtension.new()
+	# Instance IDs may be negative signed 64-bit values; metadata keys must be identifiers.
+	index_extension.marker = StringName("starling_source_" + str(index_extension.get_instance_id()).replace("-", "n"))
+	GLTFDocument.register_gltf_document_extension(index_extension, true)
+	last_error = doc.append_from_file(validated_path, state)
+	if last_error != OK:
+		GLTFDocument.unregister_gltf_document_extension(index_extension)
+		return last_error
+	var candidate := doc.generate_scene(state)
+	GLTFDocument.unregister_gltf_document_extension(index_extension)
+	if not candidate is Node3D:
+		if candidate != null:
+			candidate.free()
+		last_error = ERR_INVALID_DATA
+		return last_error
+	var source := candidate as Node3D
+	var bounds := _collect_mesh_bounds(source, Transform3D.IDENTITY)
+	if bounds.is_empty():
+		source.free()
+		last_error = ERR_INVALID_DATA
+		return last_error
+	var box: AABB = bounds["box"]
+	var radius := box.size.length() * 0.5
+	if not box.position.is_finite() or not box.size.is_finite() or not is_finite(radius) or radius < 0.00000001:
+		source.free()
+		last_error = ERR_INVALID_DATA
+		return last_error
+	# Normalize a wrapper only, leaving every imported node and source GLB unchanged.
+	var next_model := Node3D.new()
+	var normalize := Node3D.new()
+	next_model.add_child(normalize)
+	var factor := fit_radius / radius
+	normalize.scale = Vector3.ONE * factor
+	normalize.position = -box.get_center() * factor
+	normalize.add_child(source)
+	# Commit only after complete parse and scene generation.
+	pivot.add_child(next_model)
+	if is_instance_valid(active_model):
+		pivot.remove_child(active_model)
+		active_model.queue_free()
+	active_model = next_model
+	active_id = model_id
+	_index_source_meshes(state, source, index_extension.marker)
+	_index_source_materials(state)
+	hidden_nodes.clear()
+	solo_node = -1
+	apply_pose(pose)
+	last_error = OK
+	return OK
+
+# Use source indices captured in the official import extension, not generated names.
+# If a conversion changes the mesh mapping (e.g. some skin hierarchies), refuse
+# visibility edits rather than hiding the wrong part.
+func _index_source_meshes(state: GLTFState, source: Node3D, marker: StringName) -> void:
+	mesh_index.clear()
+	source_parents.clear()
+	visibility_supported = false
+	visibility_note = "当前模型的部件映射未验证"
+	var nodes := state.get_nodes()
+	if nodes.size() > 16384:
+		return
+	for node in nodes:
+		source_parents.append(node.parent)
+	var pending: Array[Node] = [source]
+	var expected: Dictionary = {}
+	for i in range(nodes.size()):
+		if nodes[i].mesh >= 0:
+			expected[i] = true
+	while not pending.is_empty():
+		var node: Node = pending.pop_back()
+		for child in node.get_children():
+			pending.append(child)
+		if not node is MeshInstance3D:
+			continue
+		var mesh := node as MeshInstance3D
+		if not mesh.has_meta(marker):
+			mesh_index.clear()
+			return
+		var id: Variant = mesh.get_meta(marker)
+		mesh.remove_meta(marker)
+		if not id is int or not expected.has(id) or mesh_index.has(id) or mesh.mesh == null:
+			mesh_index.clear()
+			return
+		mesh_index[id] = {"mesh": mesh, "layers": mesh.layers, "shadow": mesh.cast_shadow, "label": nodes[id].original_name}
+	# Fail closed on missing/duplicated or converted/skinned mappings until verified.
+	if mesh_index.is_empty() or mesh_index.size() != expected.size():
+		mesh_index.clear()
+		return
+	visibility_supported = true
+	visibility_note = ""
+
+# Validate source primitive indices AND the exact imported material resource.
+# No matching by name, no geometry duplication, no silent remapping of extensions.
+func _index_source_materials(state: GLTFState) -> void:
+	material_index.clear()
+	hidden_materials.clear()
+	material_supported = false
+	if not visibility_supported:
+		return
+	var materials := state.get_materials()
+	var source_materials: Array = state.json.get("materials", [])
+	var nodes: Array = state.json.get("nodes", [])
+	var meshes: Array = state.json.get("meshes", [])
+	if materials.size() != source_materials.size() or materials.size() > 2048:
+		return
+	var candidate: Dictionary = {}
+	for id in mesh_index:
+		var mesh: MeshInstance3D = mesh_index[id].mesh
+		if id >= nodes.size() or mesh.material_override != null:
+			return
+		var mesh_id: int = nodes[id].get("mesh", -1)
+		if mesh_id < 0 or mesh_id >= meshes.size():
+			return
+		var primitives: Array = meshes[mesh_id].get("primitives", [])
+		if mesh.mesh.get_surface_count() != primitives.size():
+			return
+		for surface in range(primitives.size()):
+			var material_id: int = primitives[surface].get("material", -1)
+			# Default/unassigned or transformed materials need their own verified mapping.
+			if material_id < 0 or material_id >= materials.size():
+				return
+			if materials[material_id] == null or mesh.get_active_material(surface) != materials[material_id]:
+				return
+			if not candidate.has(material_id):
+				candidate[material_id] = []
+			candidate[material_id].append({"mesh": mesh, "surface": surface, "original": mesh.get_surface_override_material(surface), "label": source_materials[material_id].get("name", "")})
+	if candidate.is_empty():
+		return
+	material_index = candidate
+	if invisible_surface == null:
+		var shader := Shader.new()
+		shader.code = "shader_type spatial; render_mode unshaded, depth_draw_never, shadows_disabled; void fragment() { discard; }"
+		invisible_surface = ShaderMaterial.new()
+		invisible_surface.shader = shader
+	material_supported = true
+
+func apply_legacy_materials(values: Dictionary) -> bool:
+	if not material_supported:
+		return false
+	var raw: Variant = values.get("hiddenLayers", [])
+	if not raw is Array or raw.size() > 2048:
+		return false
+	var next_hidden: Dictionary = {}
+	for value in raw:
+		if not (value is int or value is float):
+			return false
+		if not is_finite(float(value)) or float(value) != floorf(float(value)):
+			return false
+		var id := int(value)
+		if not material_index.has(id):
+			return false
+		next_hidden[id] = true
+	hidden_materials = next_hidden
+	for id in material_index:
+		for entry in material_index[id]:
+			var mesh: MeshInstance3D = entry.mesh
+			var original: Material = entry.original
+			mesh.set_surface_override_material(int(entry.surface), invisible_surface if hidden_materials.has(id) else original)
+	return true
+
+func _show_materials() -> void:
+	if not material_supported:
+		return
+	var dialog := AcceptDialog.new()
+	dialog.title = "材质层 · 仅预览"
+	var column := VBoxContainer.new()
+	dialog.add_child(column)
+	var all := Button.new()
+	all.text = "显示全部材质"
+	all.pressed.connect(func(): apply_legacy_materials({}); dialog.hide())
+	column.add_child(all)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(300, 340)
+	column.add_child(scroll)
+	var rows := VBoxContainer.new()
+	scroll.add_child(rows)
+	var ids := material_index.keys()
+	ids.sort()
+	for id in ids:
+		var label := str(material_index[id][0].label)
+		var toggle := Button.new()
+		toggle.text = ("%s #%d · %s" % ["显示" if hidden_materials.has(id) else "隐藏", id + 1, label if not label.is_empty() else "材质"]).left(48)
+		toggle.pressed.connect(func():
+			var next := hidden_materials.duplicate()
+			if next.has(id):
+				next.erase(id)
+			else:
+				next[id] = true
+			apply_legacy_materials({"hiddenLayers":next.keys()})
+			dialog.hide()
+		)
+		rows.add_child(toggle)
+	add_child(dialog)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
+	dialog.popup_centered()
+
+func _is_descendant_or_self(id: int, ancestor: int) -> bool:
+	var current := id
+	for step in range(source_parents.size()):
+		if current == ancestor:
+			return true
+		if current < 0 or current >= source_parents.size():
+			return false
+		current = source_parents[current]
+	return false
+
+func apply_legacy_visibility(values: Dictionary) -> bool:
+	if not visibility_supported:
+		_update_parts_status()
+		return false
+	var next_hidden: Dictionary = {}
+	var raw: Variant = values.get("hiddenNodes", [])
+	if not raw is Array or raw.size() > 16384:
+		return false
+	for v in raw:
+		if not (v is int or v is float):
+			return false
+		if not is_finite(float(v)) or float(v) != floorf(float(v)):
+			return false
+		var id := int(v)
+		if id < 0 or id >= source_parents.size():
+			return false
+		next_hidden[id] = true
+	var raw_solo: Variant = values.get("soloNode", -1)
+	if not (raw_solo is int or raw_solo is float):
+		return false
+	if not is_finite(float(raw_solo)) or float(raw_solo) != floorf(float(raw_solo)):
+		return false
+	var next_solo := int(raw_solo)
+	if next_solo < -1 or next_solo >= source_parents.size():
+		return false
+	hidden_nodes = next_hidden
+	solo_node = next_solo
+	_refresh_visibility()
+	return true
+
+func _mesh_allowed(id: int) -> bool:
+	if solo_node >= 0 and not _is_descendant_or_self(id, solo_node):
+		return false
+	var current := id
+	for step in range(source_parents.size()):
+		if current < 0 or current >= source_parents.size():
+			return true
+		if hidden_nodes.has(current):
+			return false
+		current = source_parents[current]
+	return current < 0
+
+func _refresh_visibility() -> void:
+	for id in mesh_index:
+		var entry: Dictionary = mesh_index[id]
+		var mesh: MeshInstance3D = entry.mesh
+		var allowed := _mesh_allowed(id)
+		# Do not hide a parent Node3D: its renderable child may be isolated.
+		mesh.layers = int(entry.layers) if allowed else 0
+		mesh.cast_shadow = int(entry.shadow) if allowed else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_update_parts_status()
+
+func _update_parts_status() -> void:
+	if not is_instance_valid(parts_status):
+		return
+	var count := 0
+	for id in mesh_index:
+		if _mesh_allowed(id):
+			count += 1
+	parts_status.text = "几何部件 %d / %d · 仅预览" % [count, mesh_index.size()] if visibility_supported else visibility_note
+
+func _show_parts() -> void:
+	if not visibility_supported:
+		return
+	var dialog := AcceptDialog.new()
+	dialog.title = "几何部件 · 仅预览"
+	var column := VBoxContainer.new()
+	dialog.add_child(column)
+	var all := Button.new()
+	all.text = "显示全部"
+	all.pressed.connect(func(): apply_legacy_visibility({}); dialog.hide())
+	column.add_child(all)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(300, 340)
+	column.add_child(scroll)
+	var rows := VBoxContainer.new()
+	scroll.add_child(rows)
+	for id in mesh_index:
+		var entry: Dictionary = mesh_index[id]
+		var label := str(entry.label)
+		if label.is_empty():
+			label = "部件"
+		var row := HBoxContainer.new()
+		rows.add_child(row)
+		var toggle := Button.new()
+		toggle.text = ("%s #%d · %s" % ["显示" if not _mesh_allowed(id) else "隐藏", id + 1, label]).left(48)
+		toggle.pressed.connect(func():
+			if _mesh_allowed(id):
+				hidden_nodes[id] = true
+			else:
+				solo_node = -1
+				var parent: int = id
+				for step in range(source_parents.size()):
+					if parent < 0 or parent >= source_parents.size():
+						break
+					hidden_nodes.erase(parent)
+					parent = source_parents[parent]
+			_refresh_visibility()
+			dialog.hide()
+		)
+		row.add_child(toggle)
+		var isolate := Button.new()
+		isolate.text = "隔离"
+		isolate.pressed.connect(func(): hidden_nodes.clear(); solo_node = id; _refresh_visibility(); dialog.hide())
+		row.add_child(isolate)
+	add_child(dialog)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
+	dialog.popup_centered()
+
+func _collect_mesh_bounds(node: Node, parent: Transform3D) -> Dictionary:
+	var transform := parent
+	if node is Node3D:
+		transform = parent * (node as Node3D).transform
+	var result: Dictionary = {}
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		result["box"] = transform * (node as MeshInstance3D).get_aabb()
+	for child in node.get_children():
+		var part := _collect_mesh_bounds(child, transform)
+		if not part.is_empty():
+			var child_box: AABB = part["box"]
+			if result.has("box"):
+				var current: AABB = result["box"]
+				result["box"] = current.merge(child_box)
+			else:
+				result["box"] = child_box
+	return result
+
+func rotate_by(delta: Vector2) -> void:
+	var next := pose.duplicate()
+	next["yaw"] = wrapf(float(pose.yaw) + delta.x * 0.35, -180.0, 180.0)
+	next["pitch"] = float(pose.pitch) + delta.y * 0.35
+	apply_pose(next)
+
+func pinch_pan(old_a: Vector2, old_b: Vector2, new_a: Vector2, new_b: Vector2) -> void:
+	var next := pose.duplicate()
+	var old_distance := old_a.distance_to(old_b)
+	var new_distance := new_a.distance_to(new_b)
+	if old_distance > 2.0 and new_distance > 2.0:
+		next["zoom"] = float(pose.zoom) * new_distance / old_distance
+	var center_delta := (new_a + new_b - old_a - old_b) * 0.5
+	var view_height := maxf(get_viewport().get_visible_rect().size.y, 1.0)
+	next["x"] = float(pose.x) + center_delta.x * 4.0 / view_height
+	next["y"] = float(pose.y) - center_delta.y * 4.0 / view_height
+	apply_pose(next)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_instance_valid(active_model):
+		return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			if touches.is_empty():
+				gesture_changed = false
+			touches[event.index] = event.position
+		else:
+			touches.erase(event.index)
+			if touches.is_empty() and gesture_changed:
+				gesture_changed = false
+				print("STARLING_GODOT_GESTURE_APPLIED")
+				_report_gesture_frame()
+	elif event is InputEventScreenDrag and touches.has(event.index):
+		var old: Vector2 = touches[event.index]
+		var now: Vector2 = event.position
+		if touches.size() == 1:
+			rotate_by(now - old)
+			gesture_changed = true
+		elif touches.size() == 2:
+			var other: Vector2
+			for key in touches:
+				if key != event.index:
+					other = touches[key]
+			pinch_pan(old, other, now, other)
+			gesture_changed = true
+		touches[event.index] = now
+
+func _report_gesture_frame() -> void:
+	# Only emit the rendered marker after the next real frame, not on input receipt.
+	await RenderingServer.frame_post_draw
+	print("STARLING_GODOT_GESTURE_FRAME_READY")
+
+func _bounded(values: Dictionary, key: String, default_value: float, low: float, high: float) -> float:
+	var raw: Variant = values.get(key, default_value)
+	if not (raw is float or raw is int):
+		return default_value
+	var value := float(raw)
+	return clampf(value, low, high) if is_finite(value) else default_value
+
+func apply_pose(values: Dictionary) -> void:
+	# Mirror existing schema=1 numeric bounds; physical lens/matrix equivalence is not yet asserted.
+	pose = {
+		"yaw": _bounded(values, "yaw", 0.0, -360.0, 360.0),
+		"pitch": _bounded(values, "pitch", 0.0, -85.0, 85.0),
+		"zoom": _bounded(values, "zoom", 1.0, 0.3, 2.5),
+		"x": _bounded(values, "x", 0.0, -1.5, 1.5),
+		"y": _bounded(values, "y", 0.0, -1.5, 1.5)
+	}
+	pivot.rotation_degrees = Vector3(pose.pitch, pose.yaw, 0.0)
+	pivot.position = Vector3(pose.x, pose.y, 0.0)
+	pivot.scale = Vector3.ONE * float(pose.zoom)
+
+func close_model() -> void:
+	if is_instance_valid(active_model):
+		pivot.remove_child(active_model)
+		active_model.queue_free()
+	active_model = null
+	material_index.clear()
+	hidden_materials.clear()
+	material_supported = false
+	mesh_index.clear()
+	source_parents.clear()
+	hidden_nodes.clear()
+	solo_node = -1
+	visibility_supported = false
+	touches.clear()
+	gesture_changed = false
+	active_id = ""
+	last_error = OK

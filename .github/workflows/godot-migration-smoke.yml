@@ -1,0 +1,36 @@
+name: Godot migration smoke
+on:
+  pull_request:
+    branches: [main]
+    paths: ['godot-migration/**', '.github/workflows/godot-migration-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  headless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download pinned official Godot 4.5.1
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 'https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip' -o /tmp/godot.zip
+          echo '02ec53d1cc7dbb9cc6355393c61b9ab43d1244751a124f10248a4802830788cd  /tmp/godot.zip' | sha256sum -c -
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.5.1-stable_linux.x86_64
+      - name: Verify runtime GLB adapter (no private assets)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import base64, hashlib
+          a=base64.b64decode(Path('tests/android/pbr-calibration.glb.b64').read_text().strip(),validate=True)
+          assert hashlib.sha256(a).hexdigest()=='83d4438eb0f70154973aab081075cf2fc9a3a3b558c08faa8988a388bb2656e9'
+          Path('/tmp/starling-fixture.glb').write_bytes(a)
+          PY
+          python godot-migration/tests/generate-parts-fixture.py /tmp/starling-fixture.glb /tmp/starling-parts.glb
+          godot=/tmp/godot/Godot_v4.5.1-stable_linux.x86_64
+          "$godot" --headless --path godot-migration --script res://tests/smoke.gd -- /tmp/starling-fixture.glb 2>&1 | tee /tmp/godot-smoke.log
+          grep -Fx GODOT_MIGRATION_SMOKE_OK /tmp/godot-smoke.log
