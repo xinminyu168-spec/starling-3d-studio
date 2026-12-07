@@ -1,0 +1,47 @@
+name: Wind erosion render regression (preview only)
+on:
+  push:
+    branches: [wind-erosion]
+    paths:
+      - 'realtime/wind-erosion/**'
+      - '.github/workflows/wind-erosion-regression.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test integrated wind travel
+        run: node --test realtime/wind-erosion/tests/wind-travel.test.mjs realtime/wind-erosion/tests/wind-history.test.mjs
+      - name: Prepare exact baseline and current scene
+        run: |
+          mkdir -p "$RUNNER_TEMP/wind-compare/before" "$RUNNER_TEMP/wind-compare/after/realtime"
+          git archive 2ba0c0838ea3980947b5108c2241ee3192d0a116 realtime/wind-erosion | tar -x -C "$RUNNER_TEMP/wind-compare/before"
+          cp -a realtime/wind-erosion "$RUNNER_TEMP/wind-compare/after/realtime/"
+      - name: Install pinned WebGL test dependencies
+        working-directory: realtime/wind-erosion/tests
+        run: |
+          npm install --no-save --no-package-lock playwright@1.51.1 three@0.160.0
+          npx playwright install --with-deps chromium
+      - name: Render and read back real WebGL frames
+        run: |
+          mkdir -p "$RUNNER_TEMP/wind-erosion-results"
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory "$RUNNER_TEMP/wind-compare" &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
+          node realtime/wind-erosion/tests/render-compare.mjs http://127.0.0.1:8765 "$RUNNER_TEMP/wind-erosion-results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wind-erosion-render-comparison
+          path: ${{ runner.temp }}/wind-erosion-results
+          if-no-files-found: warn
