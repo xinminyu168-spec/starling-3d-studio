@@ -312,6 +312,8 @@ async function boot() {
 
   // ---------- 界面 ----------
   let paused = params.has("pause"), simT = Number(params.get("t") || 0), presetIdx = 0;
+  // 沙尘墙、流沙带、沙纹按累计风程推进：改风速只改之后的速度，不改已经走过的距离
+  let windDist = simT * wind.speed;
   const grainTravel = new WindTravel(wind.gustPeriod, wind.gustAmp, wind.speed, simT);
   grains.material.uniforms.uWindDistance.value = grainTravel.distance;
   const toastEl = $("#toast"); let toastTimer = 0;
@@ -358,6 +360,7 @@ async function boot() {
     shared.uTime.value = simT;
     shared.uGust.value = wind.gust(simT);
     shared.uWindSpeed.value = wind.speed;
+    windDist += dt * wind.speed; shared.uWindDist.value = windDist;
 
     if (tween) {
       tween.k = Math.min(1, tween.k + Math.min(realDt, 0.5) / 1.6);
@@ -427,7 +430,7 @@ async function boot() {
       const t = { bloom, finish, dust, grains, sheets, sky: atm.sky, terrain, platform, erosion: erosion.mesh }[name];
       if (name === "shadows") { atm.sun.castShadow = on ?? !atm.sun.castShadow; return atm.sun.castShadow; }
       if (name === "fog") { shared.uFogDensity.value = (on ?? shared.uFogDensity.value === 0) ? 0.0032 : 0; return shared.uFogDensity.value; }
-      if (name === "env") { scene.environment = (on ?? !scene.environment) ? atm.envRT.texture : null; return !!scene.environment; }
+      if (name === "env") { scene.environment = (on ?? !scene.environment) && atm.envRT ? atm.envRT.texture : null; return !!scene.environment; }
       if (!t) return "未知通道";
       const key = "enabled" in t && !t.isObject3D ? "enabled" : "visible";
       t[key] = on ?? !t[key]; return t[key];
@@ -435,13 +438,13 @@ async function boot() {
     preset: i => goPreset(i, true),
     setTier: n => applyTier(n, { manual: true }),
     setSun: e => { sunElev = e; atm.setSun(e, cfg.sun.azimuth); },
-    setTime: t => { simT = t; grains.material.uniforms.uWindDistance.value = grainTravel.seek(t, wind.speed); },
+    setTime: t => { simT = t; windDist = t * wind.speed; grains.material.uniforms.uWindDistance.value = grainTravel.seek(t, wind.speed); },
     pause: p => { paused = p; },
     // 主画面三角形（不含阴影贴图那一遍）：临时关掉阴影更新、单独渲一次统计
     mainPass() { const au = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false; renderer.info.reset(); renderer.render(scene, camera); const r = { triangles: renderer.info.render.triangles, calls: renderer.info.render.calls }; renderer.shadowMap.autoUpdate = au; return r; },
     stats() { const i = renderer.info.render; return { triangles: i.triangles, calls: i.calls, dpr: renderer.getPixelRatio(), tier: tierName, pillars: pillars.length, buttes: buttes.length, debris: debris.length, cells: frac.centers.length, lastErosion: erosion.lastSource && { x: +erosion.lastSource.x.toFixed(2), y: +erosion.lastSource.y.toFixed(2), z: +erosion.lastSource.z.toFixed(2) } }; },
   };
-  if (params.has("preset")) goPreset(clamp(parseInt(params.get("preset"), 10) || 0, 0, presets.length - 1), true);
+  if (params.has("preset")) { presetIdx = clamp(parseInt(params.get("preset"), 10) || 0, 0, presets.length - 1); goPreset(presetIdx, true); $("#view-name").textContent = presets[presetIdx].name; }
   requestAnimationFrame(frame);
 }
 

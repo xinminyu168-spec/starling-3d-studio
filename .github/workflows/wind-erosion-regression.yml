@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: '22'
       - name: Test integrated wind travel
-        run: node --test realtime/wind-erosion/tests/wind-travel.test.mjs
+        run: node --test realtime/wind-erosion/tests/wind-travel.test.mjs realtime/wind-erosion/tests/wind-history.test.mjs
       - name: Prepare exact baseline and current scene
         run: |
           mkdir -p "$RUNNER_TEMP/wind-compare/before" "$RUNNER_TEMP/wind-compare/after/realtime"

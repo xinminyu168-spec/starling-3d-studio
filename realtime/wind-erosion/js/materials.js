@@ -8,7 +8,7 @@ export const PALETTE = { umber: "#2A2420", sienna: "#6B4E3A", ochre: "#B07850", 
 
 // 所有自定义材质共享的「全局」uniform：时间、风、太阳、雾、贴图
 export const shared = {
-  uTime: { value: 0 }, uWindDir: { value: new THREE.Vector2(1, 0) }, uWindSpeed: { value: 8 }, uGust: { value: 1 },
+  uTime: { value: 0 }, uWindDir: { value: new THREE.Vector2(1, 0) }, uWindSpeed: { value: 8 }, uWindDist: { value: 0 }, uGust: { value: 1 },
   uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: { value: new THREE.Color(1, 0.85, 0.65) },
   uFogColor: { value: new THREE.Color(0.8, 0.7, 0.6) }, uFogSun: { value: new THREE.Color(1, 0.8, 0.55) },
   uFogDensity: { value: 0.0032 }, uFogHeight: { value: 0.07 },
@@ -63,7 +63,7 @@ export function bakeDetailTextures(renderer, size = 1024) {
 
 // ---------------- 共享 GLSL ----------------
 const COMMON = /* glsl */`
-uniform float uTime, uWindSpeed, uGust, uFogDensity, uFogHeight, uGray, uRipples;
+uniform float uTime, uWindSpeed, uWindDist, uGust, uFogDensity, uFogHeight, uGray, uRipples;
 uniform vec2 uWindDir; uniform vec3 uSunDir, uSunColor, uFogColor, uFogSun;
 uniform sampler2D uDetail, uDetailN, uContact; uniform vec4 uContactBounds;
 varying vec3 vWPos; varying vec3 vWNorm;
@@ -194,7 +194,7 @@ export function sandMaterial() {
       float s = dot(vWPos.xz, wd);
       float warp = 1.6*fbm2(vWPos.xz*.25) + .6*vnoise2(vWPos.xz*1.3);
       float lam = .14;
-      float ph = (s/lam - .05*uTime*uWindSpeed*.1) + warp*3.;
+      float ph = (s/lam - .05*uWindDist*.1) + warp*3.;
       // 不对称波形：迎风缓、背风陡（和沙丘一样）
       float fr = fract(ph);
       float rip = fr < .75 ? fr/.75 : (1.-fr)/.25;

@@ -101,7 +101,7 @@ export function makeDustSheets(heightTex) {
         void main(){ vec2 xz = uCenter + position.xz; float gy = texture2D(uHeight, (xz - uHBounds.xy)/uHBounds.zw).r;
           vW = vec3(xz.x, gy + uOff, xz.y); vL = position.xz; gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.); }`,
       fragmentShader: /* glsl */`
-        uniform float uTime, uWindSpeed, uSpd, uAlpha, uSeed, uFogDensity, uFogHeight, uGust; uniform vec2 uWindDir;
+        uniform float uTime, uWindSpeed, uWindDist, uSpd, uAlpha, uSeed, uFogDensity, uFogHeight, uGust; uniform vec2 uWindDir;
         uniform vec3 uSunDir, uSunColor, uFogColor, uFogSun;
         varying vec3 vW; varying vec2 vL;
         ${GLSL_NOISE}
@@ -109,7 +109,7 @@ export function makeDustSheets(heightTex) {
         void main(){
           vec2 wd = normalize(uWindDir), sd = vec2(-wd.y, wd.x);
           vec2 q = vec2(dot(vW.xz, wd), dot(vW.xz, sd));
-          q.x -= uTime * uWindSpeed * uSpd;                       // 沿风向流动
+          q.x -= uWindDist * uSpd;                             // 沿风向流动
           float n = fbm2(vec2(q.x*.08, q.y*.6) + uSeed);           // 沿风向拉长 → 一条条流沙
           float streak = smoothstep(.48, .78, n) * (.6 + .4*vnoise2(vec2(q.x*.5, q.y*3.)));
           float edge = 1. - smoothstep(25., 40., length(vL));

@@ -40,6 +40,7 @@ export class Atmosphere {
     this.skyScene = new THREE.Scene(); this.skyClone = new Sky(); this.skyClone.scale.setScalar(4500);
     this.skyClone.material = this.sky.material; this.skyScene.add(this.skyClone);
     this.pmrem = new THREE.PMREMGenerator(renderer);
+    // PMREM 要渲染到半精度浮点缓冲；设备不支持时不烘环境反射，只用太阳和天空直射
     this.sunDir = new THREE.Vector3();
     this.sun = new THREE.DirectionalLight(0xffffff, 3.2);
     this.sun.castShadow = true;
@@ -66,6 +67,8 @@ export class Atmosphere {
   }
   // 环境反射：把同一片天空烘成 PMREM（材质的 IBL）。拖滑杆时不重烘，松手后再烘一次
   bakeEnv() {
+    const r = this.renderer.extensions;
+    if (!r.has("EXT_color_buffer_float") && !r.has("EXT_color_buffer_half_float")) return;
     if (this.envRT) this.envRT.dispose();
     this.envRT = this.pmrem.fromScene(this.skyScene, 0.0, 1, 1000);
     this.scene.environment = this.envRT.texture;
@@ -100,7 +103,7 @@ export function makeDustWall(cfg) {
       uDensity: { value: D.density }, uG: { value: D.anisotropy }, uSteps: { value: 12 }, uShadowSteps: { value: 2 }, uJitter: { value: 1 }, uFront: { value: z1 } },
     vertexShader: "varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }",
     fragmentShader: /* glsl */`
-      uniform float uTime, uWindSpeed, uGust, uDensity, uG, uSteps, uShadowSteps, uJitter, uFront, uFogDensity, uFogHeight;
+      uniform float uTime, uWindSpeed, uWindDist, uGust, uDensity, uG, uSteps, uShadowSteps, uJitter, uFront, uFogDensity, uFogHeight;
       uniform vec2 uWindDir; uniform vec3 uSunDir, uSunColor, uFogColor, uFogSun, uBoxMin, uBoxMax;
       varying vec3 vW;
       ${GLSL_NOISE}
@@ -109,7 +112,7 @@ export function makeDustWall(cfg) {
       // DustDensity：前沿由低频噪声塑形、沿风向推进；顶部是翻滚的「蘑菇头」轮廓；内部是成团的噪声
       float density(vec3 p){
         vec2 wd = normalize(uWindDir);
-        vec3 q = p - vec3(wd.x, 0., wd.y) * uTime * uWindSpeed * .35;
+        vec3 q = p - vec3(wd.x, 0., wd.y) * uWindDist * .35;
         q.y -= uTime * .4;                                                     // 缓慢翻滚上升
         float b = vnoise3(q*.016)*.6 + vnoise3(q*.045 + 3.1)*.28 + vnoise3(q*.11 + 7.)*.12;
         float front = uFront - 12. - 22.*vnoise2(vec2(p.x*.011, uTime*.015));        // 前沿起伏
@@ -122,7 +125,7 @@ export function makeDustWall(cfg) {
       // 阴影光线用的低配版：只取最低一层噪声（手机上省一半计算）
       float densityLo(vec3 p){
         vec2 wd = normalize(uWindDir);
-        vec3 q = p - vec3(wd.x, 0., wd.y) * uTime * uWindSpeed * .35; q.y -= uTime * .4;
+        vec3 q = p - vec3(wd.x, 0., wd.y) * uWindDist * .35; q.y -= uTime * .4;
         float b = vnoise3(q*.016)*.6 + .2;
         float topH = 28. + 52.*vnoise2(vec2(p.x*.014 + 3.7, uTime*.01));
         return (.25 + 1.1*smoothstep(.28, .72, b)) * (1. - smoothstep(topH - 16., topH + 6., p.y));
