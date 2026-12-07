@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>风蚀之境</title>
+<meta name="claude:search" content="实时三维沙漠场景：风蚀岩柱林、碎裂石板平台和翻滚推进的沙尘天幕，全部由程序生成。打开时镜头从沙暴里落下，沙幕顺风吹散后露出岩柱林；之后可拖动旋转、切换视角、调节太阳高度和风速。">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -116,6 +117,9 @@ input[type="range"] { width: 100%; accent-color: var(--ochre); min-width: 0; }
   .bar .lbl { display: none; }
   .brand .units { display: none; }
 }
+/* 开场过渡时先藏起标题和按钮，沙散尽再浮现 */
+.brand, .dock { transition: opacity .9s ease; }
+body.intro .brand, body.intro .dock { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { #load-bar { transition: none; } }
 .exp { display: flex; gap: 6px; flex-wrap: wrap; }
 .exp button { appearance: none; border: 1px solid var(--faint); border-radius: var(--r); min-height: 34px; padding: 0 12px; background: transparent; color: var(--ink); font: 500 13px var(--font-body); cursor: pointer; }

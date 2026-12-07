@@ -15,6 +15,7 @@ import { WindTravel } from "./wind-travel.mjs";
 import { makeGrains, makeDustSheets, ErosionEvents } from "./particles.js";
 import { Atmosphere, makeDustWall } from "./atmosphere.js";
 import { TIERS, ORDER, initialTier, renderPixelRatio, Watchdog } from "./quality.js";
+import { makeVeil, Intro } from "./intro.js";
 import { buildExportScene, prototypeLibrary, exportGLB, download, toBase64 } from "./export.js";
 
 const $ = s => document.querySelector(s);
@@ -237,10 +238,14 @@ async function boot() {
 
   const presets = cfg.camera.presets;
   let tween = null;
-  function goPreset(i, instant = false) {
+  function presetPose(i) {
     const P = presets[i];
     const to = { p: new THREE.Vector3().fromArray(P.position), t: new THREE.Vector3().fromArray(P.target) };
     if (camera.aspect < 0.8) to.t.y -= 3.5;          // 竖屏：镜头略低头，少一点空天、多一点地面
+    return to;
+  }
+  function goPreset(i, instant = false) {
+    const to = presetPose(i);
     if (instant) { camera.position.copy(to.p); controls.target.copy(to.t); controls.update(); tween = null; return; }
     tween = { from: { p: camera.position.clone(), t: controls.target.clone() }, to, k: 0 };
   }
@@ -342,6 +347,17 @@ async function boot() {
   status("编译着色器", 92); await yieldUI();
   try { await renderer.compileAsync(scene, camera); } catch (e) { /* 部分浏览器不支持并行编译，首帧再编译 */ }
 
+  // ---------- 开场过渡 ----------
+  // 截图、调试和分阶段查看时不播，直接进主镜头
+  let intro = null;
+  if (STAGE === 5 && !GRAY && !["pause", "t", "preset"].some(k => params.has(k))) {
+    const veil = makeVeil(); scene.add(veil);
+    intro = new Intro(camera, controls, veil, presetPose(0), { reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches });
+    document.body.classList.add("intro");
+    canvas.addEventListener("pointerdown", () => intro && intro.skip());
+  }
+  const windScreen = new THREE.Vector2(), wa = new THREE.Vector3(), wb = new THREE.Vector3();
+
   // ---------- 主循环 ----------
   const clock = new THREE.Clock();
   const fwd = new THREE.Vector3(), center = new THREE.Vector3();
@@ -362,6 +378,13 @@ async function boot() {
     shared.uWindSpeed.value = wind.speed;
     windDist += dt * wind.speed; shared.uWindDist.value = windDist;
 
+    if (intro && frames >= 3) {
+      wa.copy(camera.position).addScaledVector(camera.getWorldDirection(wb), 30);
+      wb.set(wind.dir.x, 0, wind.dir.y).multiplyScalar(6).add(wa);
+      wa.project(camera); wb.project(camera);
+      windScreen.set((wb.x - wa.x) * camera.aspect, wb.y - wa.y);
+      if (intro.update(Math.min(realDt, 0.05), windScreen, camera.aspect)) { intro = null; document.body.classList.remove("intro"); }
+    }
     if (tween) {
       tween.k = Math.min(1, tween.k + Math.min(realDt, 0.5) / 1.6);
       const e = tween.k < 0.5 ? 4 * tween.k ** 3 : 1 - (-2 * tween.k + 2) ** 3 / 2;
@@ -436,6 +459,7 @@ async function boot() {
       t[key] = on ?? !t[key]; return t[key];
     },
     preset: i => goPreset(i, true),
+    intro: () => (intro ? intro.k : 1),
     setTier: n => applyTier(n, { manual: true }),
     setSun: e => { sunElev = e; atm.setSun(e, cfg.sun.azimuth); },
     setTime: t => { simT = t; windDist = t * wind.speed; grains.material.uniforms.uWindDistance.value = grainTravel.seek(t, wind.speed); },
