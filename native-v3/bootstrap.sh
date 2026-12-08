@@ -94,6 +94,39 @@ class MainActivity : Activity() {
  private var version = ""
  private var lastCheck = 0L
  private var lastPreviewFrame=0L
+ private var importedAnimationChecked=false
+ private var importedAnimationIndex=-1
+ private var importedAnimationSeconds=0f
+ private var importedAnimationDuration=0f
+ private var importedAnimationFault=false
+ // R08: opt in only for the authored Snowy River loop; preserve other imported models.
+ private fun resetImportedAnimation(){
+  importedAnimationChecked=false;importedAnimationIndex=-1;importedAnimationSeconds=0f;importedAnimationDuration=0f;importedAnimationFault=false
+ }
+ private fun advanceImportedAnimation(dt:Float){
+  if(selected!="imported"||loading||exportBusy||importedAnimationFault)return
+  val animator=viewer.animator?:return
+  try{
+   if(!importedAnimationChecked){
+    importedAnimationChecked=true
+    for(i in 0 until animator.animationCount){
+     if(animator.getAnimationName(i)=="R05_Winter_River_Loop_24s"){
+      val d=animator.getAnimationDuration(i)
+      if(d.isFinite()&&d>0f){importedAnimationIndex=i;importedAnimationDuration=d}
+      break
+     }
+    }
+   }
+   if(importedAnimationIndex<0)return
+   val step=if(dt.isFinite())dt.coerceIn(0f,.1f) else 0f
+   importedAnimationSeconds=(importedAnimationSeconds+step)%importedAnimationDuration
+   animator.applyAnimation(importedAnimationIndex,importedAnimationSeconds)
+   animator.updateBoneMatrices()
+  }catch(e:Exception){
+   importedAnimationFault=true
+   android.util.Log.e("StarlingAnimation","Imported animation stopped; retaining the loaded model",e)
+  }
+ }
  private var smoothPreview=true
  private var pendingPose=false
  private var pendingProjectSave=false
@@ -112,6 +145,7 @@ class MainActivity : Activity() {
     if(spinning&&!exportBusy){yaw=(yaw+27f*dt)%360f;pendingPose=true}
     if(pendingPose){pendingPose=false;applyTransform()}
     if(viewer.view.viewport.width!=lastLensW||viewer.view.viewport.height!=lastLensH)applyLensProjection()
+    advanceImportedAnimation(dt)
     viewer.render(t)
     loadProgress()
    }
@@ -2883,6 +2917,7 @@ class MainActivity : Activity() {
  }
  private fun discardLoadedModel(){
   loading=false
+  resetImportedAnimation()
   viewer.destroyModel()
   clearExplicit()
   loadBuffer=null
@@ -2963,6 +2998,7 @@ class MainActivity : Activity() {
    }
    b.rewind()
    val input=if(diagnostic&&!nativeLocal)diagnosticGlb(b,doc,jsonSize) else b
+   resetImportedAnimation()
    viewer.destroyModel()
    loadedModelFile=null
    clearExplicit()
