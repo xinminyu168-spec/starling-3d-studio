@@ -1101,7 +1101,7 @@ class MainActivity : Activity() {
    },LinearLayout.LayoutParams(dp(92),dp(48)))
    val files=row()
    action(files,"模型库"){showModelLibrary()}
-   action(files,"导入模型",true){Controls().send("modelImport","{}")}
+   action(files,"导入模型/工程",true){Controls().send("modelImport","{}")}
    action(files,"导出模型"){beginModelExport()}
    action(files,"设置"){showStandaloneSettings()}
    val tools=row()
@@ -3062,11 +3062,7 @@ class MainActivity : Activity() {
      runOnUiThread{
       candidateImporting=false
       if(isDestroyed||isFinishing)return@runOnUiThread
-      if(projectPrefs.contains("project-"+project.file.name)){
-       android.app.AlertDialog.Builder(this).setTitle("恢复已存在的模型工程？")
-        .setMessage("源模型已在本地。确认后用备份中的渲染设置替换这个模型的当前设置；不会覆盖模型文件。")
-        .setNegativeButton("保留当前设置",null).setPositiveButton("恢复备份"){_,_->if(!loading&&!candidateImporting&&!exportBusy)activateProject(project)}.show()
-      }else activateProject(project)
+      confirmProjectImport(project)
      }
     }catch(e:Exception){runOnUiThread{candidateImporting=false;if(!isDestroyed)status.text="工程导入失败："+e.message}}
    }.start();return
@@ -3160,27 +3156,54 @@ class MainActivity : Activity() {
    Toast.makeText(this,status.text,Toast.LENGTH_LONG).show()
   }
  }
+ // R11: share the explicit project-restore confirmation across both file pickers.
+ private fun confirmProjectImport(project:ProjectArchive.Snapshot){
+  if(projectPrefs.contains("project-"+project.file.name)){
+   android.app.AlertDialog.Builder(this).setTitle("恢复已存在的模型工程？")
+    .setMessage("源模型已在本地。确认后用备份中的渲染设置替换这个模型的当前设置；不会覆盖模型文件。")
+    .setNegativeButton("保留当前设置",null).setPositiveButton("恢复备份"){_,_->if(!modelBusy())activateProject(project)}.show()
+  }else activateProject(project)
+ }
+ private data class PickedImport(val file:File,val name:String,val project:ProjectArchive.Snapshot?=null)
  private fun startPendingModelImport(){
   val uri=pendingModelImport?:return
   if(!initialized||modelBusy())return
   pendingModelImport=null
   candidateImporting=true
-  status.text="正在读取并保存 GLB"
+  status.text="正在识别 GLB 模型或工程 ZIP"
   Thread{
    val result=runCatching{
     val displayName=runCatching{contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null}}.getOrNull()
-    val name=ModelFiles.safeDisplayName(displayName)
-    val file=(contentResolver.openInputStream(uri)?:error("无法读取所选文件")).use{ModelFiles.install(this,it)}
-    // Reimporting an identical GLB must not overwrite a user-chosen display name.
-    val savedName=prefs.getString("model-name-"+file.name,null)?.takeIf{it.isNotBlank()}?:name
-    require(prefs.edit().putString("model-name-"+file.name,savedName).commit()){"素材名称保存失败"}
-    android.util.Log.i("StarlingModel","local model verified; bytes="+file.length())
-    file to savedName
+    // Use the actual magic bytes, not the extension or the provider's MIME claim.
+    // Rewind only the four-byte prefix; keep the existing bounded streaming validators.
+    (contentResolver.openInputStream(uri)?:error("无法读取所选文件")).buffered().use{input->
+     input.mark(4)
+     val prefix=IntArray(4){input.read()}
+     input.reset()
+     when{
+      prefix.contentEquals(intArrayOf(0x67,0x6c,0x54,0x46))->{
+       val file=ModelFiles.install(this,input)
+       val name=ModelFiles.safeDisplayName(displayName)
+       val savedName=prefs.getString("model-name-"+file.name,null)?.takeIf{it.isNotBlank()}?:name
+       require(prefs.edit().putString("model-name-"+file.name,savedName).commit()){"素材名称保存失败"}
+       android.util.Log.i("StarlingModel","local model verified; bytes="+file.length())
+       PickedImport(file,savedName)
+      }
+      prefix.contentEquals(intArrayOf(0x50,0x4b,0x03,0x04))->{
+       val project=ProjectArchive.read(this,input)
+       PickedImport(project.file,project.name,project)
+      }
+      else->error("不支持的文件格式，请选择 GLB 模型或完整工程 .starling.zip")
+     }
+    }
    }
    runOnUiThread{
     candidateImporting=false
     if(isDestroyed||isFinishing)return@runOnUiThread
-    result.fold(onSuccess={(file,name)->openImportedNow(file,name)},onFailure={
+    result.fold(onSuccess={picked->
+     val project=picked.project
+     if(project!=null)confirmProjectImport(project) else openImportedNow(picked.file,picked.name)
+    },onFailure={
      val message="导入失败："+(it.message?:"模型文件无法读取")
      status.text=message
      Toast.makeText(this,message,Toast.LENGTH_LONG).show()
