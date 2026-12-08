@@ -1,0 +1,57 @@
+{
+  "name": "snowy-river-isolated-preview",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "author": "Felix Yang <https://github.com/felixpy>",
+  "homepage": "https://felixpy.com/vitrine",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/felixpy/vitrine.git"
+  },
+  "description": "Isolated restoration of Vitrine's snowy river scene",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "verify": "node scripts/verify-source.mjs",
+    "dev": "vite --host 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "build": "pnpm run verify && pnpm run typecheck && vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@pixi/3d": "^0.1.0",
+    "@pixi/react": "^8.0.5",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "@ui-sdk/core": "0.1.0-beta.24",
+    "@ui-sdk/react": "0.1.0-beta.24",
+    "lucide-react": "^0.511.0",
+    "pixi.js": "^8.23.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^7.18.7",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.3",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.1",
+    "vite-plugin-glsl": "^1.6.3",
+    "wrangler": "^4.171.0"
+  }
+}

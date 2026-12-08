@@ -1,0 +1,246 @@
+{
+  "repository": "https://github.com/felixpy/vitrine",
+  "commit": "9d76fc1196644748b1b6a87c32aa1238a252dc83",
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 1067,
+      "gitBlobSha": "ed65dd082edcaacd50fd193f5b57ba659079cae1"
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "bytes": 125832,
+      "gitBlobSha": "94dda9b93e148e86b41f259e752d202eeb48f29d"
+    },
+    {
+      "path": "public/assets/three-snowy-river/scene.glb",
+      "bytes": 931408,
+      "gitBlobSha": "d6dcb5bfd0d11b6f8a0732e4af0f9bfd171347ec"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/cedar/arm.webp",
+      "bytes": 34380,
+      "gitBlobSha": "fe9a2fbb3e3a26f841765d144f298095d41b1cff"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/cedar/color.webp",
+      "bytes": 22858,
+      "gitBlobSha": "140f403bef59b2cac944dabd102d0d0b85be42db"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/cedar/normal.webp",
+      "bytes": 161932,
+      "gitBlobSha": "2bd20d01de64ac408612cb573b4280a24a2287cc"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/clay-tile/arm.webp",
+      "bytes": 9078,
+      "gitBlobSha": "9f86004673d47a5fc40ce83f18ac1abc3638f11e"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/clay-tile/color.webp",
+      "bytes": 12742,
+      "gitBlobSha": "1ca74cbe04286d35b4e7bf4ef0b8ee609862bba5"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/clay-tile/normal.webp",
+      "bytes": 34908,
+      "gitBlobSha": "268f8c776fdb290809b42259495d8ce8b256bd0d"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/fern_frond/color.webp",
+      "bytes": 50330,
+      "gitBlobSha": "733933d925e9a0169a67ddc6197fea7167003f59"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/fern_frond/normal.webp",
+      "bytes": 37886,
+      "gitBlobSha": "1dba4fada5211c2244c9f622f5f369bc4e82eda0"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/granite/arm.webp",
+      "bytes": 48300,
+      "gitBlobSha": "e075cf255a6cbdb515fa62581f6051039e85cef7"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/granite/color.webp",
+      "bytes": 35784,
+      "gitBlobSha": "638dc13c6df1ff78c39ddfc7805fa85e13312966"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/granite/normal.webp",
+      "bytes": 105372,
+      "gitBlobSha": "d6f21a64198c0006a0e7063d0df7b24539fb715f"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/pine_bough/color.webp",
+      "bytes": 65776,
+      "gitBlobSha": "389ad3be4ca6196689510eff776a8e3a6ffbeade"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/pine_bough/normal.webp",
+      "bytes": 64482,
+      "gitBlobSha": "41f58b699e0501298c3e46b7fee997433cf92a55"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/riverbed/arm.webp",
+      "bytes": 25870,
+      "gitBlobSha": "8a96b833181cafed073660d2733db1d5ff69dc47"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/riverbed/color.webp",
+      "bytes": 17260,
+      "gitBlobSha": "bd9009287474ce5fd8e3f00e7ba9f451501efeeb"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/riverbed/normal.webp",
+      "bytes": 51480,
+      "gitBlobSha": "8a9ac4ec96746f91fad5b9ca05961b8437172059"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/soil/arm.webp",
+      "bytes": 21164,
+      "gitBlobSha": "30b20b9398ce947293b3228f49ea846b9f5afca0"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/soil/color.webp",
+      "bytes": 18638,
+      "gitBlobSha": "82330700511219986002e0a31facc8a262e52ae1"
+    },
+    {
+      "path": "public/assets/three-snowy-river/textures/soil/normal.webp",
+      "bytes": 123824,
+      "gitBlobSha": "438ae3f1c9b1f61e1a957b0ac7af79e12669def7"
+    },
+    {
+      "path": "public/draco/draco_decoder.js",
+      "bytes": 512465,
+      "gitBlobSha": "7c84b0be2aa46407df9f3f3371d574dc165b55f8"
+    },
+    {
+      "path": "public/draco/draco_decoder.wasm",
+      "bytes": 192420,
+      "gitBlobSha": "469904ebcb7b83523db73913a19c349528105ff8"
+    },
+    {
+      "path": "public/draco/draco_wasm_wrapper.js",
+      "bytes": 58456,
+      "gitBlobSha": "43f15568384c84f9506cd86fc4a8736e1ba2ec1f"
+    },
+    {
+      "path": "public/previews/three-snowy-river.webm",
+      "bytes": 1479623,
+      "gitBlobSha": "a319c12dbf9e0d0e8b38f462b94fd75f6f1574f4"
+    },
+    {
+      "path": "public/previews/three-snowy-river.webp",
+      "bytes": 115610,
+      "gitBlobSha": "d3a6b6617346307a3c2049fc093b073962694cf3"
+    },
+    {
+      "path": "src/app/paths.ts",
+      "bytes": 756,
+      "gitBlobSha": "cd827c535c96d31ca56edbedbab4539bf080ed76"
+    },
+    {
+      "path": "src/app/scene-types.ts",
+      "bytes": 2090,
+      "gitBlobSha": "fb4004d79dca8f268ab1d0af5c810e2f1c3dd1ef"
+    },
+    {
+      "path": "src/engine/core/disposable.ts",
+      "bytes": 2401,
+      "gitBlobSha": "4eac142f0930daabde5355dd208d3f92b0aaf2a1"
+    },
+    {
+      "path": "src/engine/core/inspector.ts",
+      "bytes": 10314,
+      "gitBlobSha": "246f39f872c8780f3e6d8eb0e9b3d3a2c7c230c4"
+    },
+    {
+      "path": "src/engine/core/scene-context.tsx",
+      "bytes": 812,
+      "gitBlobSha": "972f76c6c1417f663004aa9c84676792e93bc926"
+    },
+    {
+      "path": "src/engine/core/soundscape.ts",
+      "bytes": 40733,
+      "gitBlobSha": "29b184d63e08cfecaf65b907e2284887de2d8211"
+    },
+    {
+      "path": "src/engine/core/telemetry.ts",
+      "bytes": 5750,
+      "gitBlobSha": "0e6ba8f2c615b461048e8b07f6f1c9717116edc1"
+    },
+    {
+      "path": "src/engine/core/viewport-controls.ts",
+      "bytes": 9545,
+      "gitBlobSha": "8ea6277260f17a0bbe320368b0f704381d498984"
+    },
+    {
+      "path": "src/engine/three/ThreeWebGPUViewport.tsx",
+      "bytes": 11197,
+      "gitBlobSha": "49a3491caa1e2009a8ee23d6759355850d6dcb14"
+    },
+    {
+      "path": "src/engine/three/assetLoader.ts",
+      "bytes": 8718,
+      "gitBlobSha": "fa89f9095deb6353fd8a7e3542141daac1850df0"
+    },
+    {
+      "path": "src/engine/three/atmosphere.ts",
+      "bytes": 27195,
+      "gitBlobSha": "f964106ad1db97cbf2c65cefc1690b3882710632"
+    },
+    {
+      "path": "src/engine/three/dispose.ts",
+      "bytes": 2021,
+      "gitBlobSha": "7ee4cb4cee20edba2684a2a104a17f97601d8e44"
+    },
+    {
+      "path": "src/engine/three/proceduralBump.ts",
+      "bytes": 1651,
+      "gitBlobSha": "dbb63ed556e8c4dea6ebe3acb098e162aa855755"
+    },
+    {
+      "path": "src/engine/three/volumetricWater.ts",
+      "bytes": 42985,
+      "gitBlobSha": "db34e3fd00f100e1d6b7ad0cd50f962aeb9724e9"
+    },
+    {
+      "path": "src/scenes/three-snowy-river/geometry.ts",
+      "bytes": 142936,
+      "gitBlobSha": "9d1584fb934e42b141743ade107708ea00d347e5"
+    },
+    {
+      "path": "src/scenes/three-snowy-river/index.tsx",
+      "bytes": 5399,
+      "gitBlobSha": "4fde09e5a77fe81abb2a7d2c6cdd70b8c3a902e3"
+    },
+    {
+      "path": "src/scenes/three-snowy-river/meta.ts",
+      "bytes": 2960,
+      "gitBlobSha": "694cb30fd63b2d0615c220b7f9a40f173e7d5669"
+    },
+    {
+      "path": "src/scenes/three-snowy-river/pandaAnglerBuilder.ts",
+      "bytes": 28355,
+      "gitBlobSha": "0a09c9530af255f9d283671273e9f391eb92c92a"
+    },
+    {
+      "path": "src/scenes/three-snowy-river/scene.ts",
+      "bytes": 187842,
+      "gitBlobSha": "bf4d90afd84c258c7d2f1e06a4336b0024b0be69"
+    },
+    {
+      "path": "src/scenes/three-snowy-river/textures.ts",
+      "bytes": 26175,
+      "gitBlobSha": "e52422fb8ca2e5d5e8542b7e2b1088316a9b509e"
+    },
+    {
+      "path": "studio/three-snowy-river/build.py",
+      "bytes": 104782,
+      "gitBlobSha": "7167b904bed3af1681ba55098ee36e2f93d8df9b"
+    }
+  ]
+}
