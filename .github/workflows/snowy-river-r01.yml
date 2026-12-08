@@ -1,4 +1,4 @@
-name: Snowy River R01 isolated reference recovery
+name: Snowy River R02 compatibility probe
 on:
   push:
     branches: [preview/snowy-river-r01]
@@ -54,7 +54,7 @@ jobs:
           cp public/previews/three-snowy-river.webp "$RUNNER_TEMP/r01/upstream-reference.webp"
       - uses: actions/upload-artifact@v4
         with:
-          name: snowy-river-r01-source
+          name: snowy-river-r02-source
           path: ${{ runner.temp }}/r01/
           if-no-files-found: error
       - uses: actions/setup-node@v4
@@ -73,7 +73,7 @@ jobs:
           (cd dist && zip -qr "$RUNNER_TEMP/r01/snowy-river-preview.zip" .)
       - uses: actions/upload-artifact@v4
         with:
-          name: snowy-river-r01-built-preview
+          name: snowy-river-r02-unmodified-build
           path: ${{ runner.temp }}/r01/snowy-river-preview.zip
           if-no-files-found: error
       - name: WebGPU render smoke and evidence
@@ -93,10 +93,28 @@ jobs:
           const path = require('node:path');
           const dir = path.join(process.env.RUNNER_TEMP, 'r01/render');
           (async () => {
-            const events = [], shots = [];
+            const events = [], shots = []; let compatibility = null, browserVersion = null;
             const browser = await chromium.launch({args:['--enable-unsafe-webgpu','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
             try {
+              browserVersion = browser.version();
               const page = await browser.newPage({viewport:{width:1280,height:720},deviceScaleFactor:1});
+              // Compatibility probe only: identity RGBA swizzle equals the default view.
+              // Preserve all non-identity swizzles and all other descriptor fields.
+              await page.addInitScript(() => {
+                window.__snowyCompat = { identitySwizzlesOmitted: 0 };
+                const proto = globalThis.GPUTexture?.prototype;
+                if (!proto || typeof proto.createView !== 'function') return;
+                const original = proto.createView;
+                proto.createView = function(descriptor) {
+                  if (descriptor?.swizzle === 'rgba') {
+                    const copy = {...descriptor};
+                    delete copy.swizzle;
+                    window.__snowyCompat.identitySwizzlesOmitted++;
+                    return original.call(this, copy);
+                  }
+                  return original.call(this, descriptor);
+                };
+              });
               page.on('pageerror', e => events.push({type:'pageerror',message:String(e)}));
               page.on('console', m => { if(m.type()==='error') events.push({type:'console.error',message:m.text()}); });
               page.on('requestfailed', r => events.push({type:'requestfailed',url:r.url(),message:r.failure()?.errorText}));
@@ -110,9 +128,18 @@ jobs:
               const canvas=page.locator('canvas').first();
               await canvas.screenshot({path:path.join(dir,'shot-1.png'),timeout:60000});
               shots.push('shot-1.png');
+              compatibility = await page.evaluate(() => window.__snowyCompat);
               if(events.length) throw Error('Runtime errors detected; inspect report.');
+            } catch (e) {
+              events.push({type:'test_failure',message:String(e)});
+              const page = browser.contexts()[0]?.pages()[0];
+              if (page) {
+                compatibility = await page.evaluate(() => window.__snowyCompat).catch(()=>null);
+                await page.screenshot({path:path.join(dir,'failure-page.png'),timeout:15000}).catch(()=>{});
+              }
+              throw e;
             } finally {
-              fs.writeFileSync(path.join(dir,'render-report.json'),JSON.stringify({events,shots,scope:'Linux software-render smoke only, not Android or visual parity acceptance'},null,2));
+              fs.writeFileSync(path.join(dir,'render-report.json'),JSON.stringify({events,shots,compatibility,browserVersion,scope:'Linux software-render smoke only, not Android or visual parity acceptance'},null,2));
               await browser.close();
             }
           })().catch(e=>{ console.error(e); process.exitCode=1; });
@@ -121,6 +148,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: snowy-river-r01-render-evidence
+          name: snowy-river-r02-render-evidence
           path: ${{ runner.temp }}/r01/render/
           if-no-files-found: ignore
