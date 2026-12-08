@@ -1,0 +1,76 @@
+name: Snowy River R12 ARM64 unified-import offline preview
+on:
+  push:
+    branches: [preview/snowy-river-r11-import]
+    paths: ['.github/workflows/snowy-river-r12-arm64.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: snowy-river-r12-preview
+  cancel-in-progress: false
+jobs:
+  arm64-preview:
+    if: github.ref == 'refs/heads/preview/snowy-river-r11-import'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Prepare already-tested R11 source as offline R12 preview
+        run: |
+          set -euo pipefail
+          git diff --exit-code 15dc91f2a7daca45b073224b3e2ded2afa6f5f40 -- native-v3 tests/snowy-river-r11 tests/snowy-river-r09 tests/snowy-river-r08
+          bash native-v3/bootstrap.sh
+          python tests/snowy-river-r09/prepare_preview.py arm64-v8a
+          python - <<'PY'
+          from pathlib import Path
+          root=Path('native-v3/app')
+          def patch(path,a,b):
+              s=path.read_text(); assert s.count(a)==1,(str(path),a)
+              path.write_text(s.replace(a,b))
+          patch(root/'build.gradle',"versionCode 103","versionCode 104")
+          patch(root/'build.gradle',"versionName '9.9.1-R09-preview'","versionName '9.9.1-R12-preview'")
+          patch(root/'src/main/AndroidManifest.xml','星灵 · R09 雪景测试版','星灵 · R12 雪景测试版')
+          patch(root/'src/main/java/com/starling/filament/AppUpdates.kt','R09 离线测试版，不连接正式更新','R12 离线测试版，不连接正式更新')
+          p=root/'src/main/java/com/starling/filament/MainActivity.kt'
+          s=p.read_text()
+          assert '正在识别 GLB 模型或工程 ZIP' in s
+          assert 'prefix.contentEquals(intArrayOf(0x50,0x4b,0x03,0x04))' in s
+          assert 'ProjectArchive.read(this,input)' in s
+          assert 'advanceImportedAnimation(dt)' in s
+          PY
+          mkdir -p native-v3/app/src/androidTest/java/com/starling/filament
+          cp tests/snowy-river-r09/SnowyRiverFullR09Test.kt native-v3/app/src/androidTest/java/com/starling/filament/
+      - name: Compile ARM64 debug preview and exact scene instrumentation
+        run: gradle -p native-v3 :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Verify package identity, version, ABI, permissions and signature
+        run: |
+          set -euo pipefail
+          tools="$(dirname "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)")"
+          apk=native-v3/app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p r12-out
+          "$tools/aapt" dump badging "$apk" > r12-out/badging.txt
+          "$tools/aapt" dump permissions "$apk" > r12-out/permissions.txt
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > r12-out/signature.txt
+          grep "package: name='com.xs.character.viewer.snowypreview' versionCode='104' versionName='9.9.1-R12-preview'" r12-out/badging.txt
+          grep "native-code: 'arm64-v8a'" r12-out/badging.txt
+          ! grep -E 'android.permission.(INTERNET|REQUEST_INSTALL_PACKAGES)' r12-out/permissions.txt
+          unzip -tq "$apk"
+          cp "$apk" r12-out/starling-snowy-r12-preview.apk
+          cp native-v3/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk r12-out/starling-snowy-r12-tests.apk
+          cp tests/snowy-river-r09/run_exact_device.sh r12-out/
+          git rev-parse HEAD > r12-out/source-commit.txt
+          printf '%s\n' 'R11 source regression: https://github.com/xinminyu168-spec/starling-3d-studio/actions/runs/48129105125' 'ARM64 build checks only; full scene runtime not yet verified.' > r12-out/validation-scope.txt
+          (cd r12-out && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snowy-river-r12-arm64-preview
+          path: r12-out/
+          if-no-files-found: error
