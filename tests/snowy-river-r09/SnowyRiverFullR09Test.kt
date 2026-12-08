@@ -63,17 +63,20 @@ class SnowyRiverFullR09Test {
     @Test fun exactSnowyRiverArchiveLifecycle(){
         assertEquals("com.xs.character.viewer.snowypreview",ctx.packageName)
         val src=File(ctx.filesDir,"r09-input.starling.zip")
-        assertTrue("Stage exact R08 project archive first; no synthetic fallback",src.isFile)
-        val report=JSONObject().put("scope","exact R08 archive on actual test device")
+        assertTrue("Stage exact R08 or R09 project archive first; no synthetic fallback",src.isFile)
+        val report=JSONObject().put("scope","exact R08/R09 archive on actual test device")
         val mem=org.json.JSONArray()
         val out=File(ctx.getExternalFilesDir(null),"r09-evidence").apply{mkdirs()}
         try{
             mem.put(memory("before_import"))
             val project=src.inputStream().use{ProjectArchive.read(ctx,it)}
-            val sha="ade7831ec0a99abefd477b9f1116a296d1e50d9552a9553d62c7b000a17b5543"
-            assertEquals(sha,ModelFiles.digest(project.file))
-            assertEquals(17457928L,project.file.length())
-            report.put("modelSha256",sha)
+            val expected=mapOf(
+                "ade7831ec0a99abefd477b9f1116a296d1e50d9552a9553d62c7b000a17b5543" to Pair("R08",17457928L),
+                "5e8a9f2f098c9230dc252523dad5d5e2284721160adbddff7a409f722eaedf2e" to Pair("R09",16585328L))
+            val sha=ModelFiles.digest(project.file)
+            val spec=expected[sha]?:error("Unexpected model SHA-256: "+sha)
+            assertEquals(spec.second,project.file.length())
+            report.put("modelSha256",sha).put("revision",spec.first).put("modelBytes",spec.second)
             ActivityScenario.launch<MainActivity>(Intent(ctx,MainActivity::class.java)).use{s->
                 waitFor(s,"init"){get(it,"initialized")==true&&(get(it,"surface") as SurfaceView).holder.surface.isValid}
                 val t=SystemClock.elapsedRealtime()
@@ -85,6 +88,18 @@ class SnowyRiverFullR09Test {
                     assertEquals(1,v.animator!!.animationCount)
                     assertEquals(24f,v.animator!!.getAnimationDuration(0),0.001f)
                     assertEquals(false,get(a,"importedAnimationFault"))
+                    val asset=v.asset?:error("No asset")
+                    val rm=v.engine.renderableManager
+                    val morphs=org.json.JSONArray()
+                    for(id in listOf(95,422)){
+                        val entity=asset.entities.first{asset.getName(it)=="Starling_node_"+id}
+                        val instance=rm.getInstance(entity)
+                        assertTrue("Missing water renderable "+id,instance!=0)
+                        val count=rm.getMorphTargetCount(instance)
+                        assertEquals("Water morph target count "+id,4,count)
+                        morphs.put(JSONObject().put("node",id).put("morphTargets",count))
+                    }
+                    report.put("nativeWaterMorphTargets",morphs)
                 }
                 mem.put(memory("loaded"))
                 var y=0f;s.onActivity{y=boatY(it)}

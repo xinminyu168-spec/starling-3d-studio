@@ -3,7 +3,7 @@ set -euo pipefail
 # Run only against the isolated debug preview. Never uninstall or touch the production package.
 APK=${1:?preview app APK}
 TEST=${2:?preview instrumentation APK}
-PROJECT=${3:?exact R08 .starling.zip}
+PROJECT=${3:?exact R08 or R09 .starling.zip}
 PKG=com.xs.character.viewer.snowypreview
 adb get-state
 adb install -r "$APK"
