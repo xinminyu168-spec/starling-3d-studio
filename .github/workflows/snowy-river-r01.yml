@@ -1,0 +1,126 @@
+name: Snowy River R01 isolated reference recovery
+on:
+  push:
+    branches: [preview/snowy-river-r01]
+    paths:
+      - '.github/workflows/snowy-river-r01.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/preview/snowy-river-r01'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      UPSTREAM_SHA: 9d76fc1196644748b1b6a87c32aa1238a252dc83
+    steps:
+      - name: Recover pinned upstream (no app sources or release credentials)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/snowy-river" "$RUNNER_TEMP/r01"
+          git -C "$RUNNER_TEMP/snowy-river" init
+          git -C "$RUNNER_TEMP/snowy-river" remote add origin https://github.com/felixpy/vitrine.git
+          git -C "$RUNNER_TEMP/snowy-river" fetch --depth=1 origin "$UPSTREAM_SHA"
+          git -C "$RUNNER_TEMP/snowy-river" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/snowy-river" rev-parse HEAD)" = "$UPSTREAM_SHA"
+          cd "$RUNNER_TEMP/snowy-river"
+          test "$(git hash-object public/assets/three-snowy-river/scene.glb)" = d6dcb5bfd0d11b6f8a0732e4af0f9bfd171347ec
+          test "$(git hash-object src/scenes/three-snowy-river/scene.ts)" = bf4d90afd84c258c7d2f1e06a4336b0024b0be69
+          git diff --exit-code -- public/assets/three-snowy-river public/draco src/scenes/three-snowy-river studio/three-snowy-river
+          python3 - <<'PY'
+          import json, struct, pathlib, hashlib, os
+          root=pathlib.Path('.')
+          p=root/'public/assets/three-snowy-river/scene.glb'
+          b=p.read_bytes()
+          magic,version,total,length,typ=struct.unpack_from('<4sIIII',b)
+          assert (magic,version,total,typ)==(b'glTF',2,len(b),0x4e4f534a)
+          g=json.loads(b[20:20+length])
+          textures=list((p.parent/'textures').rglob('*.webp'))
+          assert len(textures)==19
+          paths=[p,*textures,*sorted((root/'src/scenes/three-snowy-river').glob('*')),*sorted((root/'public/draco').glob('*')),root/'studio/three-snowy-river/build.py']
+          report={'upstream':'felixpy/vitrine','commit':os.environ['UPSTREAM_SHA'],'nodes':len(g['nodes']),'meshes':len(g['meshes']),'materials':len(g['materials']),'embedded_images':len(g.get('images',[])),'textures':len(textures),'extensions':g.get('extensionsUsed',[]),'snow_particle_count':8192,'files':[{'path':str(f),'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()} for f in paths if f.is_file()]}
+          assert (report['nodes'],report['meshes'],report['materials'])==(105,77,24)
+          (pathlib.Path(os.environ['RUNNER_TEMP'])/'r01'/'asset-audit.json').write_text(json.dumps(report,indent=2))
+          PY
+          # Keep original winter assets, engine and UI; omit the other two scenes.
+          for scene in three-impossible-portals three-leopard-battlefield; do
+            rm -rf "src/scenes/$scene" "public/assets/$scene" "studio/$scene"
+            rm -f "public/previews/$scene.webp" "public/previews/$scene.webm" "docs/previews/$scene.webp"
+          done
+          git diff --exit-code -- LICENSE public/assets/three-snowy-river public/draco src/scenes/three-snowy-river studio/three-snowy-river
+          zip -qr "$RUNNER_TEMP/r01/snowy-river-source.zip" . -x '.git/*' '.github/*'
+          cp LICENSE "$RUNNER_TEMP/r01/LICENSE"
+          cp public/previews/three-snowy-river.webp "$RUNNER_TEMP/r01/upstream-reference.webp"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snowy-river-r01-source
+          path: ${{ runner.temp }}/r01/
+          if-no-files-found: error
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build recovered single-scene application
+        working-directory: ${{ runner.temp }}/snowy-river
+        run: |
+          set -euo pipefail
+          npm install -g pnpm@10
+          pnpm install --frozen-lockfile --ignore-scripts
+          VITE_BASE_PATH=/ pnpm run build
+          test -f dist/index.html
+          test -f dist/assets/three-snowy-river/scene.glb
+          cp LICENSE dist/LICENSE
+          (cd dist && zip -qr "$RUNNER_TEMP/r01/snowy-river-preview.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snowy-river-r01-built-preview
+          path: ${{ runner.temp }}/r01/snowy-river-preview.zip
+          if-no-files-found: error
+      - name: WebGPU render smoke and evidence
+        working-directory: ${{ runner.temp }}/snowy-river
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/r01/render" "$RUNNER_TEMP/r01-qa"
+          npm install --prefix "$RUNNER_TEMP/r01-qa" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/r01-qa/node_modules/.bin/playwright" install --with-deps chromium
+          pnpm exec vite preview --host 127.0.0.1 --port 4173 --strictPort >"$RUNNER_TEMP/r01/render/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:4173/ >/dev/null; then break; fi; sleep 1; done
+          cat > "$RUNNER_TEMP/r01-qa/check.cjs" <<'JS'
+          const { chromium } = require('playwright');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const dir = path.join(process.env.RUNNER_TEMP, 'r01/render');
+          (async () => {
+            const events = [], shots = [];
+            const browser = await chromium.launch({args:['--enable-unsafe-webgpu','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+            try {
+              const page = await browser.newPage({viewport:{width:1280,height:720},deviceScaleFactor:1});
+              page.on('pageerror', e => events.push({type:'pageerror',message:String(e)}));
+              page.on('console', m => { if(m.type()==='error') events.push({type:'console.error',message:m.text()}); });
+              page.on('requestfailed', r => events.push({type:'requestfailed',url:r.url(),message:r.failure()?.errorText}));
+              page.on('response', r => { if(r.status()>=400) events.push({type:'http',status:r.status(),url:r.url()}); });
+              await page.goto('http://127.0.0.1:4173/scenes/three-snowy-river?clean=1&shot=1',{waitUntil:'domcontentloaded'});
+              const gpu = await page.evaluate(async()=>({available:!!navigator.gpu,adapter:!!(navigator.gpu && await navigator.gpu.requestAdapter())}));
+              if(!gpu.adapter) throw Error('No WebGPU adapter in CI; source/build status remains separate.');
+              await page.waitForFunction(()=>window.__STAGE__?.sceneId==='three-snowy-river' && typeof window.__STAGE__.stepFrame==='function' && window.__STAGE__.getCanvas()?.width>0,{},{timeout:120000});
+              await page.evaluate(()=>window.__STAGE__.setManualLoop(true));
+              for(let i=0;i<12;i++) await page.evaluate(()=>window.__STAGE__.stepFrame(1/30));
+              const canvas=page.locator('canvas').first();
+              await canvas.screenshot({path:path.join(dir,'shot-1.png'),timeout:60000});
+              shots.push('shot-1.png');
+              if(events.length) throw Error('Runtime errors detected; inspect report.');
+            } finally {
+              fs.writeFileSync(path.join(dir,'render-report.json'),JSON.stringify({events,shots,scope:'Linux software-render smoke only, not Android or visual parity acceptance'},null,2));
+              await browser.close();
+            }
+          })().catch(e=>{ console.error(e); process.exitCode=1; });
+          JS
+          node "$RUNNER_TEMP/r01-qa/check.cjs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snowy-river-r01-render-evidence
+          path: ${{ runner.temp }}/r01/render/
+          if-no-files-found: ignore
