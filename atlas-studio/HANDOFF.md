@@ -1,0 +1,5 @@
+# Atlas Studio / ATLAS-001
+
+Static Pages release for the interactive landscape, architecture and vehicle gallery. The independent Arbor Earth page was published by commit 21c190905a4e41a4f18b984d6ff498a951dcbaa7 under arbor-earth/ and verified on the live Pages URL. Its Pages deployment run was 48930451856.
+
+This web release is isolated from the other applications in the repository. It does not change the Android app, its updates, or any workflows. The local bundle is generated with Node.js 24, Three.js r187 and Vite 8.4.2. The source ZIP contains source, dependencies manifest and material inputs. Run npm ci then npm run build. Use node tools/web.mjs Atlas.html qa/pages to regenerate cacheable media modules and the entry point. The renderer has been exercised in offline Chrome. Six binary glTF exports passed gltf-validator with no errors or warnings. Narrow layouts were checked through a browser viewport. See README for limits, credits and links.
