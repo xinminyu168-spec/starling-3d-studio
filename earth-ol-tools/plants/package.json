@@ -1,0 +1,19 @@
+{
+  "name": "earth-ol-arbor-export",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepareSource": "node source.mjs",
+    "hd": "node export.mjs HD",
+    "mobile": "node export.mjs Mobile",
+    "proof": "node proof.mjs",
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "fflate": "0.8.4",
+    "gltf-validator": "2.0.0-dev.3.10",
+    "three": "0.187.0"
+  }
+}

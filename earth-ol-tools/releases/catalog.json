@@ -1,0 +1,205 @@
+[
+  {
+    "id": "MAT-LOAM",
+    "name": "森林地表",
+    "source": "forest_ground_04",
+    "title": "Forest Ground 04",
+    "authors": [
+      "Rob Tuytel",
+      "Rico Cilliers"
+    ],
+    "files": [
+      [
+        "loam.jpg",
+        "6ad9df4d731a238299806f739a26af83",
+        "BaseColor"
+      ],
+      [
+        "loam-n.jpg",
+        "a010a0802c2d9a930c6f00d3b1f196d2",
+        "NormalGL"
+      ]
+    ]
+  },
+  {
+    "id": "MAT-ROCKY",
+    "name": "岩石地表",
+    "source": "rocky_terrain_02",
+    "title": "Rocky Terrain 02",
+    "authors": [
+      "Amal Kumar"
+    ],
+    "files": [
+      [
+        "grass.jpg",
+        "cf604d3868398a6a996cb5ba330dd3ab",
+        "BaseColor"
+      ],
+      [
+        "grass-n.jpg",
+        "c1636176f0fa8eb9b924ebdecd47ddfd",
+        "NormalGL"
+      ]
+    ]
+  },
+  {
+    "id": "MAT-LITTER",
+    "name": "林下落叶",
+    "source": "forest_leaves_02",
+    "title": "Forest Leaves 02",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "files": [
+      [
+        "soil-Diffuse.jpg",
+        "13e9bfac07cb72ca143e153cc2f589a8",
+        "BaseColor"
+      ],
+      [
+        "soil-nor_gl.jpg",
+        "72002432222467c74cd9980cbddb25a4",
+        "NormalGL"
+      ]
+    ]
+  },
+  {
+    "id": "MAT-MOSS",
+    "name": "苔藓岩石",
+    "source": "mossy_rock",
+    "title": "Mossy Rock",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "files": [
+      [
+        "moss.jpg",
+        "a57fbbf55269eb64f8d40708fe3af26c",
+        "BaseColor"
+      ],
+      [
+        "moss-n.jpg",
+        "59370f9b3d068271c2bccfb414dc325b",
+        "NormalGL"
+      ]
+    ]
+  },
+  {
+    "id": "MAT-BOULDER",
+    "name": "巨石表面",
+    "source": "boulder_01",
+    "title": "Boulder 01",
+    "authors": [
+      "Rico Cilliers"
+    ],
+    "files": [
+      [
+        "boulder_01_diff_1k.jpg",
+        "25f8a843f13369d56d37f49db05ea8c3",
+        "BaseColor"
+      ],
+      [
+        "boulder_01_nor_gl_1k.jpg",
+        "0c4da644d901144b53e4fe2446f3c389",
+        "NormalGL"
+      ]
+    ]
+  },
+  {
+    "id": "MAT-SAND",
+    "name": "细沙",
+    "source": "sand_03",
+    "title": "Sand 03",
+    "authors": [
+      "Charlotte Baglioni"
+    ],
+    "files": [
+      [
+        "tidal-sand_03-Diffuse.jpg",
+        "84bde2b8bea6351805f67a15682b36b2",
+        "BaseColor"
+      ],
+      [
+        "tidal-sand_03-nor_gl.jpg",
+        "ad8d6ce28344b1d8f241cbd7796243dc",
+        "NormalGL"
+      ]
+    ]
+  },
+  {
+    "id": "MAT-MUD",
+    "name": "湿泥与砾石",
+    "source": "brown_mud_rocks_01",
+    "title": "Brown Mud Rocks 01",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "files": [
+      [
+        "tidal-brown_mud_rocks_01-Diffuse.jpg",
+        "19e4d0066282bd8439bdc713310bbbe4",
+        "BaseColor"
+      ],
+      [
+        "tidal-brown_mud_rocks_01-nor_gl.jpg",
+        "aea4a53ff5a38070e7dbda4feb81a0b9",
+        "NormalGL"
+      ]
+    ]
+  },
+  {
+    "id": "MAT-GRAVEL",
+    "name": "砂砾地",
+    "source": "gravelly_sand",
+    "title": "Gravelly Sand",
+    "authors": [
+      "Dario Barresi"
+    ],
+    "files": [
+      [
+        "dry-Diffuse.jpg",
+        "16b7593a26ce1bd43f1d95e61dc25f05",
+        "BaseColor"
+      ],
+      [
+        "dry-nor_gl.jpg",
+        "92053a3e135c938def2dc974c76e3763",
+        "NormalGL"
+      ]
+    ]
+  },
+  {
+    "id": "HDR-DAY",
+    "name": "日间天空",
+    "source": "kloofendal_48d_partly_cloudy_puresky",
+    "title": "Kloofendal 48d Partly Cloudy (Pure Sky)",
+    "authors": [
+      "Greg Zaal",
+      "Jarod Guest"
+    ],
+    "files": [
+      [
+        "day.hdr",
+        "2eba3a4d7eeb23cbfbeca364c97e7980",
+        "Environment"
+      ]
+    ]
+  },
+  {
+    "id": "HDR-DUSK",
+    "name": "黄昏天空",
+    "source": "kloppenheim_06_puresky",
+    "title": "Kloppenheim 06 (Pure Sky)",
+    "authors": [
+      "Greg Zaal",
+      "Jarod Guest"
+    ],
+    "files": [
+      [
+        "dusk.hdr",
+        "590a829b3cf71216451655e601d542c6",
+        "Environment"
+      ]
+    ]
+  }
+]

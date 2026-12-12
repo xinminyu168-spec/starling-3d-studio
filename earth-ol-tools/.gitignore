@@ -1,0 +1,14 @@
+node_modules/
+vendor/
+release/
+artifacts/
+*.tmp
+*.zip
+*.glb
+*.blend*
+*.ndjson
+.env*
+ASSET_INDEX.json
+PROGRESS.json
+folders.json
+

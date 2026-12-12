@@ -1,0 +1,12 @@
+{
+  "name": "earth-ol-recovery",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "fflate": "0.8.4",
+    "gltf-validator": "2.0.0-dev.3.10"
+  }
+}
